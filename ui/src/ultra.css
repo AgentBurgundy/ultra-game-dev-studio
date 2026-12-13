@@ -1,0 +1,139 @@
+/* Ultra Studio — keep the chrome quiet around the brighter pixel artwork. */
+.studio {
+  --bg:#0f0e1c; --panel:#161425; --line:#2b2942; --line2:#403953;
+  --accent:#be9aff; --good:#6de5cb;
+}
+.studio .topbar{background:linear-gradient(105deg,#211936,#151424 42%,#141326);box-shadow:0 1px 0 #0b0b19}
+.studio .studio-brand{padding:0 15px 0 17px;gap:9px}
+.studio-mark{flex:none;filter:drop-shadow(0 2px #4d3476)}
+.studio .studio-brand .pixel-type{width:134px;min-width:0;filter:drop-shadow(0 2px #291e46)}
+.studio .studio-brand .ver{color:#b5aacf}
+.studio .panel.side{background:linear-gradient(#181628,#121221 72%);position:relative;padding-bottom:0}
+.studio .side .projcard.active{background:linear-gradient(105deg,#2a2343,#1e1c30);border-color:#443862}
+.studio .nav-section,.studio .side .blocktitle{color:#a99dcc}
+.nav-section:after{content:'';height:1px;flex:1;background:linear-gradient(90deg,#403755,transparent);margin-left:12px}
+.studio .side .nav-link{font-weight:520;gap:12px;color:#c3bed7}
+.pixel-glyph{flex:none;filter:drop-shadow(0 2px 0 #09051c55);transition:transform .14s}
+.nav-link:not(.nav-selected):not(:hover) .pixel-glyph{opacity:.83}
+.studio .side .nav-selected{color:#fbf7ff;background:linear-gradient(90deg,#4a3375,#2e244e);box-shadow:inset 3px 0 #cba9ff,inset 0 0 0 1px #8b69ff30}
+.studio .side .nav-link:hover:not(.nav-selected){background:#26213b;color:#fff}
+.studio .side .import-game{background:#242037;border-color:#39334d}
+.studio .side .import-game:hover{background:#33294c}
+.studio .skyline{display:block;object-fit:cover;object-position:50% 50%;image-rendering:pixelated}
+.studio .panorama .skyline{object-position:59% 65%}
+.studio .panorama{height:clamp(170px,21cqw,296px);border-radius:13px}
+.studio .panorama:after{background:linear-gradient(90deg,#100e29f5,#1b1139ce 25%,#24134244 44%,transparent 59%)}
+.studio .director-room{background:radial-gradient(ellipse 90% 70% at 48% 17%,#281c46,transparent 84%),var(--bg)}
+.director-bar,.details-heading{background:#171528de}
+.director-bar>.portrait,.director-name{position:relative}
+.director-name small{color:#bdb3d8}
+.director-bar[data-busy=true] .director-name small{color:#91e4d9}
+.director-cover{width:100%;height:clamp(125px,min(27.4cqw,28vh),264px);margin-inline:auto;border-radius:12px;
+  box-shadow:0 0 0 1px #e3cfff33,0 22px 50px -22px #a556ce65,0 7px 18px #07071875}
+.director-cover .project-cover{position:absolute;inset:0}
+.director-intro{padding:18px 0 24px}
+.director-intro h1{font-weight:720;letter-spacing:-.042em;color:#fcf9ff;text-shadow:0 3px 0 #362353}
+.director-intro p{max-width:465px;color:#c0bad5;text-wrap:pretty}
+.director-kicker{color:#ceb3ff;margin:clamp(16px,3vh,30px) auto 10px}
+.director-kicker:before,.director-kicker:after{content:'';width:26px;height:8px;flex-shrink:0;background:#a989e9;
+  clip-path:polygon(0 40%,76% 40%,76% 22%,84% 22%,84% 0,92% 0,92% 22%,100% 22%,100% 78%,92% 78%,92% 100%,84% 100%,84% 78%,76% 78%,76% 60%,0 60%)}
+.director-kicker:after{transform:rotate(180deg)}
+.studio .idea-buttons .deck-btn{border-radius:8px;background:#272038;border-color:#45385d;color:#f2eaff;gap:7px;
+  height:35px;box-shadow:0 3px 0 #090816,inset 0 -2px #1b142c}
+.studio .idea-buttons .deck-btn:hover{background:#392957;border-color:#8562c4}
+.studio .launch{border-color:#d9c5ff;background:linear-gradient(#d4beff,#ad91ff);box-shadow:inset 0 -3px #8862dc,0 2px 0 #0e0925}
+.studio .launch:not(:disabled):active,.studio .idea-buttons button:active{transform:translateY(2px);box-shadow:none}
+.director-box{background:linear-gradient(115deg,#211d36,#1e1c31);border-color:#514765;border-radius:14px}
+.director-box:focus-within{border-color:#aa83ee;box-shadow:0 0 0 3px #a77bff18,0 8px 40px #100c23}
+.director-tools select{background:#302941;color:#e3daf6}
+.director-foot{color:#afa5c5}
+.dir-you{background:#34234f;border-color:#51367c}
+.game-details{background:linear-gradient(160deg,#181629,#141323)}
+.game-details input,.game-details textarea,.game-details select{background:#100f20;border-color:#34304a}
+.game-details label{color:#d4cde9}
+.game-details .art-section,.concept-note{background:linear-gradient(120deg,#2b2143,#1b192c);border:1px solid #453460;border-radius:10px}
+.concept-note{padding:12px;display:flex;gap:12px;align-items:center}
+.details-footer{background:#141222}
+.studio .class-card{background:linear-gradient(145deg,color-mix(in srgb,var(--tone) 10%,#161424),#19172a 74%);border-color:#36304b}
+.studio .class-card:hover,.studio .class-card.deployed{border-color:color-mix(in srgb,var(--tone) 60%,#201837)}
+.studio .class-card:hover .card-plus{color:var(--tone)}
+.on-shift{display:flex;align-items:center;margin-right:4px}
+.on-shift span{display:grid;place-items:center;width:29px;height:29px;border-radius:8px;background:#24203b;border:1px solid #484167;margin-left:-3px}
+.on-shift span:nth-child(2n) .portrait{animation-delay:-.53s}
+.build-step>summary:has([data-state="Working"]){background:linear-gradient(100deg,#8b68ff1e,transparent)}
+.build-step>summary:has([data-state="Working"]) em{color:#d7beff}
+.build-step>summary:has([data-state="Working"]) em:before,.typing:after{display:inline-block;content:'';width:3px;height:4px;margin:0 12px 1px 0;background:currentColor;box-shadow:5px 0,10px 0}
+.typing:after{margin-left:7px}
+.studio .modaltitle{display:inline-flex;align-items:center;gap:10px}
+.studio .modal,.studio .update-dialog{background:linear-gradient(135deg,#251c40,#171628 56%);border-color:#544379}
+.studio .update-symbol{background:#40345d}
+.rooftop{margin:auto -14px 0;height:86px;position:relative;isolation:isolate;overflow:hidden;border-bottom:5px solid #332955}
+.roof-lights,.rooftop:after{position:absolute;inset:0;pointer-events:none;z-index:-1}
+.roof-lights{background:radial-gradient(ellipse at 23% 113%,#6b418ecc 2%,transparent 68%),linear-gradient(transparent,#211b3b)}
+.roof-lights:before,.roof-lights:after{content:'';position:absolute;top:26px;left:11%;width:2px;height:2px;background:#b6a6fc;
+  box-shadow:21px -10px #bf80a7,63px 8px #a383ff,72px 25px #ada4ff,122px -4px #8274ad,163px 10px #bc84bf,100px -15px #7669b3}
+.roof-lights:after{left:25%;top:42px;background:#ffe4bd;box-shadow:0 -2px #ffe4bd,0 2px #ffe4bd,2px 0 #ffe4bd,-2px 0 #ffe4bd,40px -28px #ffb8a8,122px -19px #8274ad}
+.roof-lights i{position:absolute;bottom:0;width:23px;height:27px;background:#211938;border-top:2px solid #674984;box-shadow:inset 5px 0 #32244e}
+.roof-lights i:before{content:'';position:absolute;left:8px;top:5px;width:3px;height:2px;background:#d17fa7;box-shadow:6px 0 #72519d,0 5px #594283,0 10px #ffaa82,6px 15px #59619c,0 20px #7966b9}
+.roof-lights i:nth-child(1){left:2%;height:31px}
+.roof-lights i:nth-child(2){left:39%;height:18px}
+.roof-lights i:nth-child(3){left:49%;height:31px}
+.roof-lights i:nth-child(4){left:60%;height:40px}
+.roof-lights i:nth-child(5){left:68%;height:21px}
+.rooftop:after{content:'';top:auto;right:66%;height:13px;background:#151124;border-top:2px solid #ca81b9;box-shadow:0 4px #31214a}
+.rooftop>.portrait{position:absolute;bottom:15px;left:13%}
+.motion-control{position:absolute;bottom:14px;right:16px;color:#c5b4f3;background:#221c36;border:1px solid #483b68;border-radius:8px;
+  display:grid;place-items:center;width:30px;height:30px}
+.motion-control:hover{color:white;background:#3c2d5d}
+@keyframes ultra-hop{0%,100%{transform:translateY(0)}35%{transform:translateY(-4px)}70%{transform:translateY(0)}}
+@keyframes ultra-idle{0%,70%,100%{transform:translateY(0)}78%,89%{transform:translateY(-2px)}}
+@keyframes ultra-glint{0%,88%,100%{opacity:1}90%,92%{opacity:.36}}
+@keyframes ultra-dots{0%,100%{box-shadow:5px 0 #baa7eb66,10px 0 #baa7eb33}33%{box-shadow:5px 0,10px 0 #baa7eb66}66%{box-shadow:5px 0,10px 0}}
+@keyframes ultra-arrive{from{transform:translateY(4px);opacity:.5}}
+.studio[data-motion=on] :is(.director-bar>.portrait,.rooftop>.portrait){animation:ultra-idle 4s steps(2) infinite}
+.studio[data-motion=on] :is(.mark-light,.roof-lights:after,[data-ink=m]){animation:ultra-glint 4s steps(2) infinite}
+.studio[data-motion=on] :is(.nav-link:hover,.idea-buttons button:hover,.studio-brand:hover) :is(.pixel-glyph,.studio-mark){animation:ultra-hop .42s steps(4)}
+.studio[data-motion=on] :is(.deployed .portrait,.build-step>summary:has([data-state=Working]) .portrait,.on-shift [data-busy=true] .portrait,.director-bar[data-busy=true]>.portrait){animation-name:ultra-hop;animation-duration:1.8s;animation-iteration-count:infinite;animation-timing-function:steps(4)}
+.studio[data-motion=on] :is(.build-step>summary:has([data-state=Working]) em:before,.typing:after){animation:ultra-dots 1.3s steps(3) infinite}
+.studio[data-motion=on] :is(.director-intro,.class-card,.modal,.update-dialog[open]){animation:ultra-arrive .22s ease-out}
+.studio[data-motion=off] *,.studio[data-motion=off] *:before,.studio[data-motion=off] *:after{animation:none!important;transition:none!important}
+@container(max-width:700px){.on-shift{display:none}}
+@container(max-width:535px){
+  .studio .idea-buttons .deck-btn{height:31px;gap:5px;padding:0 6px;font-size:11px}
+  .director-intro{padding:12px 0 18px}
+  .idea-buttons svg{width:14px}
+}
+@media(max-height:790px){
+  .director-cover{height:clamp(110px,22vh,173px);max-width:100vh}
+  .director-intro{padding:10px 0 14px}
+  .director-intro p{margin:7px auto 12px;font-size:13px}
+  .director-kicker{margin:12px auto 6px}
+  .rooftop{height:63px}
+}
+@media(max-height:660px){
+  .director-cover{height:19vh;max-width:83vh}
+  .director-intro{padding:7px 0}
+  .director-kicker{margin:9px auto 5px}
+  .director-intro p{margin:6px auto 9px}
+}
+
+/* Compact enough to keep navigation and the motion control in reach on a laptop. */
+@media(max-height:755px){
+  .studio .panel.side{padding-top:10px}
+  .studio .side .projlist{max-height:76px}
+  .studio .nav-section{margin-block:9px 4px}
+  .studio .panel.side .nav-link{min-height:30px;height:30px;margin-bottom:0}
+  .studio .side .suppliers{padding:3px 0 7px}
+}
+@media(max-height:650px){
+  .studio .side .projlist{max-height:54px}
+  .studio .panel.side .nav-link{min-height:27px;height:27px}
+  .studio .side .blockhead{margin-bottom:6px}
+  .studio .side .import-game{height:31px}
+  .studio .side .project-actions{padding-bottom:5px}
+  .studio .nav-section{margin-block:6px 3px}
+  .rooftop{height:54px}
+  .rooftop>.portrait{bottom:10px;width:34px;height:34px}
+  .rooftop:after{height:8px}
+  .motion-control{bottom:9px}
+}

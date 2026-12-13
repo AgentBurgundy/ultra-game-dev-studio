@@ -129,7 +129,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
  const warning=board.error&&<button className="deck-error" onClick={()=>{board.setError('');void board.refresh()}}>{board.error} ×</button>;
  return <div className="deck">
   <div className="deck-inner">
-   <div className="panorama"><Banner art={art}/><div className="deck-copy">
+   <div className="panorama"><Banner art={art} deck/><div className="deck-copy">
      <div className="deck-kicker"><span className="lamp"/>{project?(actual==='Auto'?'Workspace ready':actual+' workspace'):'Local workspace'}</div>
      <h1 title={project?.name}>{details.title||project?.name||'Command deck'}</h1>
      <div className="hero-buttons">

@@ -7,6 +7,7 @@ import type {DirectorState} from './useDirector';
 import {DirectorAssets,frames,artFile} from './DirectorAssets';
 import type {Draft,GameIndex} from './game';
 import {ENGINES,roleOf} from './specialists';
+import {Glyph} from './PixelBrand';
 import {Portrait} from './pixel';
 import {Icon,ICONS} from './kit';
 import {Markdown} from './markdown';
@@ -105,11 +106,14 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   };
   return <section className={'director-room'+(open?' with-details':'')} aria-label="Director chat">
     <div className="director-pane">
-      <header className="director-bar">
+      <header className="director-bar" data-busy={d.busy||!!specialists.length}>
         <Portrait role="orchestrator" size={34}/>
         <div className="director-name"><strong>Director</strong><small role="status">{status}</small></div>
         {d.session&&<button className="iconbtn" disabled={d.busy} onClick={()=>void d.disconnect()} title="Disconnect Director" aria-label="Disconnect Director"><Icon d={ICONS.power}/></button>}
         <div className="director-actions">
+          {specialists.length>0&&<div className="on-shift" aria-hidden="true">
+            {specialists.slice(0,4).map(j=><span key={j.id} title={roleOf(j.spec.role).name} data-busy={!j.approvals.length}><Portrait role={j.spec.role} size={23}/></span>)}
+          </div>}
           {review&&<button className="deck-btn" onClick={showReview}>Review art</button>}
           {current&&!review&&<button className="deck-btn" onClick={showTeam}>View team</button>}
           {builds.active&&<button className="deck-btn stop-team" disabled={builds.active.stopped} onClick={()=>{void builds.stop(builds.active!).catch(e=>builds.board.setError(String(e)))}}>Stop team</button>}
@@ -129,9 +133,9 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
           <div className="director-cover"><Banner art={art}/></div>
           <div className="director-kicker">{art.icon&&<img src={art.icon} alt=""/>}{project?title:'New concept'}</div>
           <h1>{lines.length===0&&details.pitch?'Where should we take it next?':'What game do you want to make?'}</h1>
-          <p>Pitch an idea or say “build a prototype”. I’ll direct the concept art, gameplay and playtest.</p>
-          <div className="idea-buttons">{starters.map(([label,seed])=>
-            <button key={label} className="deck-btn" onClick={()=>{d.draft(seed+draft);composer.current?.focus()}}>{label}</button>)}</div>
+          <p>Share an idea or say “build a prototype”. I’ll bring in the artists, developers and playtesters.</p>
+          <div className="idea-buttons">{starters.map(([label,seed],i)=>
+            <button key={label} className="deck-btn" onClick={()=>{d.draft(seed+draft);composer.current?.focus()}}><Glyph name={['wand','loop','dice'][i]} size={16}/>{label}</button>)}</div>
         </div>:<div className="director-messages">
           {lines.map((line,i)=>{
             const plan=line.planId&&builds.board.rows.find(j=>j.id===line.planId);
@@ -183,14 +187,14 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
       </div>
     </div>
     {open&&<aside className="game-details" aria-label="Game details">
-      <div className="details-heading"><h2>{pane==='Details'?'Game details':pane==='Assets'?'Project assets':'Playtest gallery'}</h2>
+      <div className="details-heading"><Glyph name={pane==='Details'?'details':pane==='Assets'?'files':'verify'} size={20}/><h2>{pane==='Details'?'Game details':pane==='Assets'?'Project assets':'Playtest gallery'}</h2>
         <button className="iconbtn" aria-label="Hide game details" title="Hide game details" onClick={()=>toggle(false)}><Icon d={panelIcon} size={17}/></button>
       </div>
       {project&&<div className="director-tabs">{['Details','Assets','Playtests'].map(label=><button key={label} aria-pressed={pane===label} onClick={()=>setPane(label)}>
         {label}{label==='Assets'&&fileCount>0&&<small>{fileCount}</small>}{label==='Playtests'&&captures.length>0&&<small>{captures.length}</small>}
       </button>)}</div>}
       {project&&pane!=='Details'?<DirectorAssets key={pane} id={id} index={index} tests={pane==='Playtests'} testing={testing} refresh={refresh} ask={text=>{d.draft(text);composer.current?.focus()}}/>:<><div className="details-scroll">
-        {project?<Artwork art={art} working={working} create={()=>assign(brandDraft(title,lines,d.provider))}/>:<div className="concept-note">Brainstorm here. Create a project to keep this idea with your game files, plan a prototype and make artwork.</div>}
+        {project?<Artwork art={art} working={working} create={()=>assign(brandDraft(title,lines,d.provider))}/>:<div className="concept-note"><Portrait role="concept" size={31}/>Create a project to save your game files and start making concept art.</div>}
         {edit('title')}
         <label>Engine<select aria-label="Engine" value={engine} onChange={e=>{
           const v=e.target.value;try{localStorage.setItem('engine-'+id,v);setEngine(v);setSaved(true)}catch{setSaveError('Could not save the engine.')}

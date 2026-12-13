@@ -65,8 +65,8 @@ export function useBranding(id:number,index:GameIndex|null,refresh:()=>void){
 }
 export type Branding=ReturnType<typeof useBranding>;
 
-export function Banner({art}:{art:Branding}){
-  return art.cover?<img className="project-cover" alt="" src={art.cover}/>:<Skyline/>;
+export function Banner({art,deck=false}:{art:Branding;deck?:boolean}){
+  return art.cover?<img className="project-cover" alt="" src={art.cover}/>:<Skyline deck={deck}/>;
 }
 
 export function Artwork({art,create,working}:{art:Branding;create:()=>void;working:boolean}){

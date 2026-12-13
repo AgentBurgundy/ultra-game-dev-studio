@@ -1,3 +1,4 @@
+import {Portrait} from './pixel';
 import { useEffect, useRef, useState } from 'react';
 import { ICONS, Icon } from './kit';
 import type { Project } from './types';
@@ -112,7 +113,7 @@ export function NewProjectDialog({
       <div className="modal" role="dialog" aria-modal="true" aria-label="New project">
         <div className="modalhead">
           <span className="modaltitle">
-            <Icon d={ICONS.folder} size={14} />
+            <Portrait role="ninja" size={32}/>
             New project
           </span>
           <button className="iconbtn" onClick={onClose} title="Close">

@@ -1,3 +1,5 @@
+import {Mark,Wordmark,Glyph} from './PixelBrand';
+import {Motion,Portrait,useStudioMotion} from './pixel';
 import {ApprovalBar} from './ApprovalBar';
 import {StudioUpdates} from './StudioUpdates';
 import {DirectorChat} from './DirectorChat';
@@ -23,22 +25,24 @@ import { PreviewPane, PreviewTabs, type PreviewTab } from './previews';
 import { Deck, useBoard } from './deck';
 import type { AgentStatus, ConnectInfo, Ledger, LogEntry, Project, ProjectTotal, PromptOutcome, Role } from './types';
 
+import './ultra.css';
+
 declare global {interface Window {__TAURI__?:any}}
 const invoke=(cmd:string,args?:object)=>window.__TAURI__.core.invoke(cmd,args);
 type Screen=PreviewTab|'director'|'deck'|'map'|'verify';
-const screens:[Screen,string,string][]=[
-  ['director','Director','M3 4h18v13H9l-6 4zM12 6l1.2 3 3 .9-3 1.1-1.2 3-1.2-3-3-1.1 3-.9z'],
-  ['deck','Command deck','M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'],
-  ['map','Game map','M3 4l6-2 6 3 6-2v16l-6 2-6-3-6 2zM9 2v16m6-13v16'],
-  ['verify','Playtests','M4 4v16l16-8z'],
-  ['chat','Direct chat','M4 4h16v13H9l-5 4zm4 5h8m-8 4h5'],
-  ['prompts','Prompt library','M3 5c3-1 6-1 9 1 3-2 6-2 9-1v14c-3-1-6-1-9 1-3-2-6-2-9-1zm9 1v14'],
-  ['files','Project files',ICONS.folder],
-  ['3d','3D models','M12 2 3 7v10l9 5 9-5V7L12 2zM3 7l9 5 9-5m-9 5v10'],
-  ['rig','Rig & animation','M9 5a3 3 0 1 0 6 0 3 3 0 1 0-6 0M3 8l9 3 9-3m-9 3v4l-6 7m6-7 6 7'],
-  ['sprite','Sprite sheets','M3 4h18v16H3zM9 4v16m6-16v16M3 12h18'],
-  ['shader','Shader lab','M9 3h6m-5 0v7l-6 9q-1 2 2 2h12q3 0 2-2l-6-9V3M7 15h10'],
-  ['code','Code','M8 6l-6 6 6 6m8-12 6 6-6 6m-2-15-4 18']
+const screens:[Screen,string][]=[
+  ['director','Director'],
+  ['deck','Command deck'],
+  ['map','Game map'],
+  ['verify','Playtests'],
+  ['chat','Direct chat'],
+  ['prompts','Prompt library'],
+  ['files','Project files'],
+  ['3d','3D models'],
+  ['rig','Rig & animation'],
+  ['sprite','Sprite sheets'],
+  ['shader','Shader lab'],
+  ['code','Code']
 ];
 type Channel={
   conn:ConnectInfo|null; current:Record<string,string>; log:LogEntry[]; connecting:boolean; busy:boolean;
@@ -49,6 +53,7 @@ const builtinNames:Record<string,string>={mcode:'MiniMax Code',codex:'Codex',cla
 const configValues=(info:ConnectInfo)=>Object.fromEntries((info.settings??[]).map(x=>[x.id,x.currentValue]));
 
 export default function App(){
+  const {motion,toggle}=useStudioMotion();
   const [showImport,setImport]=useState(false);
   const [index,setIndex]=useState<GameIndex|null>(null);
   const [adapter,setAdapter]=useState<Adapter|null>(null);
@@ -349,11 +354,10 @@ export default function App(){
     restored.current=pid;
     if(localStorage.getItem('reconnect-'+pid)==='yes')connectBuiltins();
   },[pid,installed,switching]);
-  return <div className="app studio">
+  return <Motion.Provider value={motion}><div className="app studio" data-motion={motion?'on':'off'}>
     <header className="topbar">
       <button className="wordline studio-brand" onClick={()=>setTab('director')} aria-label="Ultra Game Dev Studio">
-        <svg viewBox="0 0 36 32" width="34" height="32" aria-hidden="true"><path fill="#c1acff" d="M2 3h8v18h5v7H7v-4H2zM14 3h8v17h-8z"/><path fill="#8871ff" d="M26 3h8v21h-5v4H15v-7h11z"/><path fill="#66e4d1" d="M26 3h8v7h-8z"/></svg>
-        <span>Ultra<span> Studio</span></span>{version&&<small className="ver">v{version}</small>}
+        <Mark/><Wordmark/>{version&&<small className="ver">v{version}</small>}
       </button>
       <div className="crumb"><Icon d={ICONS.folder} size={16}/><span title={active?.path}>{active?.name??(tab==='director'?'New concept':'No project')}</span><b>/</b>{screens.find(s=>s[0]===tab)?.[1]}</div>
       <div className="topright">
@@ -372,9 +376,9 @@ export default function App(){
         <ProjectsPanel onRemove={removeProjects} activeIcon={art.icon} projects={projects} activeProject={pid} onSelect={switchProject} onNew={newProject}/>
         {active&&<ProjectActions key={active.id} project={active} revision={revision} report={setError}/>}
         <button className="deck-btn import-game" onClick={importGame}><Icon d={ICONS.folder} size={15}/>Import game</button>
-        <nav>{screens.filter(([id])=>active?!['3d','rig','sprite'].includes(id):id!=='files').map(([id,label,d],i)=><div key={id}>
+        <nav>{screens.filter(([id])=>active?!['3d','rig','sprite'].includes(id):id!=='files').map(([id,label],i)=><div key={id}>
           {(i===0||id==='3d'||id==='files')&&<div className="nav-section">{i===0?'Workspace':'Workbench'}</div>}
-          <button data-page={id} onClick={()=>{setTarget('');if(id==='chat'&&!conn&&online.length)setFocus(online[0].id);setTab(id)}} className={'nav-link'+(id===tab?' nav-selected':'')}><Icon d={d} size={17}/>{label}
+          <button data-page={id} aria-current={id===tab?'page':undefined} onClick={()=>{setTarget('');if(id==='chat'&&!conn&&online.length)setFocus(online[0].id);setTab(id)}} className={'nav-link'+(id===tab?' nav-selected':'')}><Glyph name={id}/>{label}
             {id==='deck'&&board.running.length>0&&<span className="small-count">{board.running.length}</span>}
             {id==='chat'&&requesting&&<i className="lamp"/>}
             {id==='director'&&director.session&&<i className="lamp"/>}
@@ -385,6 +389,15 @@ export default function App(){
           <button className="deck-btn connect-all" disabled={switching||(!canConnect&&!!active)} onClick={()=>{if(!active)return newProject();connectBuiltins()}}><Icon d={ICONS.plug}/>{!active?'Add project':pending?'Connecting…':canConnect?'Open direct chats':'Direct chats open'}</button>
           {active&&<label className="remember-connect"><input type="checkbox" checked={remember} onChange={e=>{localStorage.setItem('reconnect-'+pid,e.target.checked?'yes':'no');setRemember(e.target.checked)}}/>Open on project switch</label>}
         </div>}
+        <div className="rooftop">
+          <div className="roof-lights" aria-hidden="true"><i/><i/><i/><i/><i/></div>
+          <Portrait role="ninja" size={39}/>
+          <button type="button" className="motion-control" title={motion?'Pause animations':'Play animations'}
+            aria-label={motion?'Pause animations':'Play animations'} onClick={toggle}>
+            <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><path fill="currentColor"
+              d={motion?'M3 2h3v10H3zM8 2h3v10H8z':'M3 1v12l9-6z'}/></svg>
+          </button>
+        </div>
       </aside>
       <main className="stage">
         {error&&<button className="deck-error" onClick={()=>setError('')}>{error} ×</button>}
@@ -415,5 +428,5 @@ export default function App(){
     </div>
     {showImport&&<ImportGame projects={projects} agents={agents} close={()=>setImport(false)} done={imported}/>}
     {showNew&&<NewProjectDialog onClose={()=>setShowNew(false)} onCreated={created}/>}
-  </div>;
+  </div></Motion.Provider>;
 }

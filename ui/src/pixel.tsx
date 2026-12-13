@@ -1,8 +1,21 @@
-import {memo} from 'react';
+import {createContext,memo,useContext,useEffect,useRef,useState} from 'react';
+import {city,fps,frames} from './skyline';
 import {roleOf} from './specialists';
 
 // Original 16px party portraits. Palettes follow each specialist throughout a run.
 const portraits:Record<string,string[]>={
+ // The specialists have different silhouettes, even when two roles share a palette.
+ concept:['..........ww','.........wwwy','......ccwcccy','...wwwcccccs','..wwccccccccc','.wwcccycccyccs','wcccssssssssccs','.sss########ss','..s#ww####ww#s','..s#cc####cc#s','..cs########sc','..ccsyyyyyyscc','..sscwccccwcss','...wcsccccscw','...ssccccccss','.....ss..ss'],
+ 'character-3d':['...w........w','...cw..ww..wc','...scwwccwwcs','..cwwccyyccwwc','..wwccyyyycccs','.wccssssssssccs','.wc#www##www#cs','.sc##yc##cy##ss','..sc########cs','..ssccswwsccss','...ssccwwccss','..wwsscyycssww','.wcccsccccscccs','.sscsccyyccscss','..ss..cccc..ss'],
+ 'environment-3d':['.......cw','......cwcc','......cwws','...wccwcccscc','..wwccscccsccs','.wwccsscccssccs','wwccsswwcccssccs','.scssccyyccsscs','..ss########ss','...s#ww##ww#s','...s#cc##cc#s','...cs######sc','..cssccyyccssc','..scsccccccscs','...ssccwwccss'],
+ materials:['.......ww','......wwwc','.....wwyccc','....wwyyyycc','...wwyyyyyccs','..wwsyyyyccscs','..wccsycccsscs','..scwscccssscs','...swwscssccs','...sc##cc##cs','....s##cc##s','..wwscsssscsww','..sccscwwscscs','...ssccyyccss','.....ss..ss'],
+ animation:['...w........w','..wcc......ccw','..wccs....sccs','..wcswwwwwccss','..wwccyyccccc','.wcccccccccccs','.ccss######sscs','.ss#ww####ww#ss','..s#cc####cc#s','..ss########ss','...ccyyyyyycc','...scwccccwcs','..ccscwccwcscss','..sscccyyccsccs','...ss....sssss'],
+ 'technical-art':['.......ww','..ww..wccs..ww','.wccwwccccwwccs','.sccccyyyyccccs','..sccyyccyyccs','...scssccsscs','..sc##c##c##cs','.wc#ww#cc#ww#cs','.sc#cy#cc#yc#cs','..ss##s##s##ss','...csscwscss','..ccssccccsscc','..ssscswwscsss','....ccsyyscc','....ss....ss'],
+ audio:['.....wwwwww','...wwcccccccs','..wccssssssccs','.wcs########scs','.wc#yy####yy#cs','wwc##########ccc','wcs#ww####ww#scs','wcs#cc####cc#scs','wcs##########scs','.sscc######ccss','....ssccccss','...ccsyyyyscc','..wcsscyycsscs','..ssccccccccss','....ss....ss'],
+ import:['.......ww','......wccw','.....wccccw','....wccssccs','..wwccs##scccs','.wwccs#yy#scccs','.wcss######sscs','.sc#ww####ww#cs','.ss#cc####cc#ss','..sc########cs','...scccyycccs','..ccsscyycsscc','..ssccswwsccss','....cccccccc','....ss....ss'],
+ economy:['...w...yy...w','...cw.ywwy.wc','...cyyccccyyc','...syyyyyyyys','..wwwccccccccs','.wwcccccccccccs','.wccssssssssccs','.cs#ww####ww#sc','.cs#cy####yc#sc','..ss########ss','...ccwwwwwwcc','...scsccccscs','..yccsyyyysscy','..sscsywwyscss','....sscyycss'],
+ performance:['.ww..........ww','.ccw...ww...wcc','..ccwwwwwcccsc','...swwcccccsc','..wcwwcyyccscc','.wccccyyccccccs','.wssssyyyysssscs','.sc##cy######cs','..c#ww####ww#c','..s#cc####cc#s','...s########s','..cscccyycccsc','..ssccyyccccss','....scccyycs','....ss....ss'],
+ ninja:['.....ssssss','....swwccccs','...swcccssscs','...scsss####ss','..ss#####mmmmm','..sc####mmwwwm','..ss####ssssss','...ss###ccccs','rr..rrrrrrrr','..rrrppppppps','...sccssccsscs','...scmsccccscs','....ssppppsss','....scsssccs','...scs....scs','..sss.....ssss'],
  'post-process':['...........y','....ccc...ywy','..ccwwwcc..y','..sssssss','.ccccccccccccc','.c####ccc####c','.c#ww#ccc#ww#c','.s#cc#sss#cc#s','..s###s.s###s','...sccyyyccs','...scwwwwwcs','..ccscccccscc','..sscyyyyyscs','....ss...ss'],
  orchestrator:['.......yy','......yyyy','.....wwccc','....wwccccs','....wccsccss','...wwcccccsss','..wwcccccccsss','.wwyyyyyyyyyyys','ccssssssssssssss','...s########s','...s#ww##ww#s','...s#cc##cc#s','....########','...scwcyycwcs','..sccscyycsccs','..scsccccccscs'],
  branding:['.......yy','......ywwy','.......yy','...wwccccccww','..wcccsssscccs','.wcs########scs','.wc#ww####ww#cs','.wc#cc####cc#cs','.wc##########cs','..scccyyyycccs','...sscwwwwcss','...cccyyyyccc','..cccsccccsccc','..yyssccccssyy','....ss....ss'],
@@ -17,70 +30,65 @@ const portraits:Record<string,string[]>={
  review:['......wwww','....wwccccww','...wccccccccw','..wccccccccccs','..ccssccccsscs','.ccswwsccswwscc','.ccsw#sccs#wscc','.ccs##sccs##scc','.cccssccccssccc','.scccccyycccccs','..swwccyyccwws','..cswwwccwwwsc','.cccswwwwwwsccc','..ssscssccscss','....sss..sss']
 };
 
-export function Portrait({role,size=44}:{role:string;size?:number}){
+export const Portrait=memo(function Portrait({role,size=44}:{role:string;size?:number}){
  const color=roleOf(role).color;
- role=({concept:'branding',import:'orchestrator',economy:'world',performance:'netcode',animation:'rigging','technical-art':'netcode',audio:'interface',materials:'shaders','character-3d':'model-3d','environment-3d':'world'} as Record<string,string>)[role]??role;
- const shades:Record<string,string>={w:'#fff4f4',c:color,s:'color-mix(in srgb,'+color+' 55%,#302356)',y:'#ffc661','#':'#171329'};
+ const shades:Record<string,string>={w:'#fff4f4',c:role==='ninja'?'#9181dc':color,s:'color-mix(in srgb,'+(role==='ninja'?'#574ea2':color)+' 55%,#302356)',y:'#ffc661','#':'#130e27',m:'#5af6ff',r:'#ff6889',p:'#c12967'};
  const paths:Record<string,string>={};
  (portraits[role]??portraits.code).forEach((row,y)=>[...row].forEach((p,x)=>{
    if(p!=='.')paths[p]=(paths[p]??'')+'M'+x+' '+y+'h1v1h-1z';
  }));
- return <svg width={size} height={size} viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true" className="portrait">
-   {Object.entries(paths).map(([p,d])=><path key={p} fill={shades[p]} d={d}/>)}
+ return <svg width={size} height={size} viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true" data-role={role} className="portrait">
+   {Object.entries(paths).map(([p,d])=><path key={p} data-ink={p} fill={shades[p]} d={d}/>)}
  </svg>;
+});
+
+export const Motion=createContext(true);
+
+export function useStudioMotion(){
+ const [manual,setManual]=useState<boolean|null>(()=>{
+   const saved=localStorage.getItem('studio-motion');
+   return saved===null?null:saved==='on';
+ });
+ const [reduce,setReduce]=useState(()=>matchMedia('(prefers-reduced-motion: reduce)').matches);
+ useEffect(()=>{
+   const query=matchMedia('(prefers-reduced-motion: reduce)');
+   const sync=()=>setReduce(query.matches);
+   query.addEventListener('change',sync);
+   return ()=>query.removeEventListener('change',sync);
+ },[]);
+ const motion=manual??!reduce;
+ function toggle(){
+   setManual(!motion);
+   try{localStorage.setItem('studio-motion',motion?'off':'on')}catch{/* Session-only preference */}
+ }
+ return {motion,toggle};
 }
 
-export const Skyline=memo(function Skyline(){
- let seed=1711;
- const rand=()=>{seed=(seed*16807)%2147483647;return seed/2147483647;};
- const range=(n:number)=>Array.from({length:n},(_,i)=>i);
- function city(layer:number){
-   const blocks=[];let x=-2;
-   while(x<640){
-     const w=Math.floor(6+rand()*10+layer*3),h=Math.floor(8+rand()*(32-7*layer)+Math.abs(x-460)/10+Math.max(0,x-500)/6);
-     const y=113-h+layer*5;
-     const ink=['#733e97','#392771','#171633'][layer];
-     const glow=['#d478bc','#a059bc','#583793'][layer];
-     blocks.push(<g key={x}>
-       <path d={'M'+x+' 117V'+y+'h'+w+'V117Z'} fill={ink}/>
-       <rect x={x} y={y} width={w} height="1" fill={glow}/>
-       <rect x={x} y={y} width={Math.floor(w*.28)} height="65" fill="#1b1645" opacity=".26"/>
-       {rand()<.54&&<><rect x={x+3} y={y-4} width={Math.floor(w*.55)} height={5} fill={ink}/><rect x={x+4} y={y-10} width="1" height="7" fill={ink}/><rect x={x+4} y={y-11} width="1" height="1" fill="#ff89a9"/></>}
-       {range(Math.min(12,Math.floor(h/4))).map(r=>range(Math.floor(w/4)-1).map(c=>rand()<.49?<rect key={r*100+c} x={x+2+c*4} y={y+3+r*4} width={rand()>.78?3:2} height={rand()>.7?2:1} fill={rand()<.22?'#ffc098':rand()<.2?'#78cbff':glow}/>:null))}
-     </g>);
-     x+=w+Math.floor(rand()*3);
-   }
-   return blocks;
- }
- return <svg className="skyline" viewBox="0 0 640 112" preserveAspectRatio="xMaxYMid slice" aria-hidden="true" shapeRendering="crispEdges">
-   <defs>
-     <linearGradient id="dusk" x2="0" y2="1"><stop stopColor="#302063"/><stop offset=".32" stopColor="#7245b7"/><stop offset=".62" stopColor="#dc6dba"/><stop offset=".86" stopColor="#ff9e86"/></linearGradient>
-     <linearGradient id="sun" x2="0" y2="1"><stop stopColor="#fff4b6"/><stop offset=".54" stopColor="#ffbe85"/><stop offset="1" stopColor="#ff82a2"/></linearGradient>
-     <radialGradient id="haze"><stop stopColor="#ff887d" stopOpacity=".82"/><stop offset="1" stopColor="#ff8096" stopOpacity="0"/></radialGradient>
-   </defs>
-   <rect width="640" height="112" fill="url(#dusk)"/>
-   <ellipse cx="462" cy="62" rx="142" ry="109" fill="url(#haze)"/>
-   {range(128).map(i=><rect key={i} x={Math.floor(rand()*640)} y={Math.floor(rand()*54)} width="1" height="1" fill="white" opacity={rand()*.87}/>)}
-   {[[366,20],[523,13],[419,7],[391,33],[568,27],[623,9],[277,24]].map(([x,y])=><path key={x} d={`M${x} ${y}h1v2h2v1h-2v2h-1v-2h-2v-1h2z`} fill="#ffe1dd"/>)}
-   <circle cx="462" cy="53" r="32" fill="url(#sun)"/>
-   {[53,58,64,71,79].map((y,i)=><rect key={y} x="430" width="64" y={y} height={1+i*.5} fill="#e880a9"/>)}
-   {range(16).map(i=><g key={i} fill={i%2?'#fc91c6':'#ae67cf'} opacity=".55" transform={`translate(${Math.floor(230+rand()*400)} ${Math.floor(20+rand()*44)})`}>
-    <path d="M0 0h14v-2h9v-2h8v2h5v2h13v1H0Z"/><path d="M-6 3h30v1H-6Z"/></g>)}
-   <path d="M269 95L354 52 390 71 419 56 481 92 508 59 523 68 572 27 640 81V112H250Z" fill="#884aa3"/>
-   {city(0)}{city(1)}
-   <g fill="#241b51">
-     <path d="M528 98V39h3v-7h3v-6h3v-9h1v9h4v7h4v6h3v59Z"/><path fill="#ff86b9" d="M528 39h2v39h-2zm5-7h10v1h-10zm4-17h1v2h-1z"/>
-     <path d="M552 93V52h15V33h2V18h2v15h12v17h5v43z"/><path fill="#755acc" d="M567 33h15v2h-13v32h-2z"/>
-     {range(8).map(i=><path key={i} d={`M534 ${42+4*i}h9v1h-9z M572 ${38+i*3}h8v1h-8z`} fill={i%2?'#ba6ce2':'#9064e3'}/>)}
-   </g>
-   {city(2)}
-   <path d="M345 112v-9h19v-6h30v-8h36v3h5v5h-14v15zm200 0V90h24V77h25V66h46v46z" fill="#0f1026"/>
-   <path d="M394 89h36v1h-36zM545 90h23v1h-23zM569 77h24v1h-24z" fill="#e882b5"/>
-   <g transform="translate(403,65)" fill="#111128">
-     <path d="M2 24v-3h1v-7H1V7h2V3h1V0h7v2h2v5h-2v2h2v6h-2v5h1v2h2v2H9l-2-8-1 8z"/>
-     <path fill="#ffaf9d" d="M6 0h6v2h1v2h-1V2H6zm5 8h1v2h-1zm1 2h1v5h-1z"/>
-     <path fill="#66edff" d="M9 4h4v1H9z"/><path fill="#f96294" d="M2 7h9v2H0v2h-6v2h-9v-2h-6V9h6v1h7V9h7V8h3z"/>
-   </g>
-   <path d="M570 47Q600 67 638 44M580 45Q615 73 642 54" stroke="#1b1537" fill="none"/>
- </svg>;
+export const Skyline=memo(function Skyline({deck=false}:{deck?:boolean}){
+ const ref=useRef<HTMLCanvasElement>(null);
+ const motion=useContext(Motion);
+ const frame=useRef(0);
+ const draw=useRef<(i:number)=>void>();
+ useEffect(()=>{
+   draw.current=city(ref.current!,deck?'poster':'studio');
+   draw.current(frame.current);
+   return ()=>{draw.current=undefined};
+ },[deck]);
+ useEffect(()=>{
+   const canvas=ref.current!;
+   if(!motion)return;
+   let inView=false,timer:number|undefined;
+   const repaint=()=>{
+     frame.current=(frame.current+1)%frames;
+     draw.current?.(frame.current);
+   };
+   const sync=()=>{
+     window.clearInterval(timer);
+     if(inView&&!document.hidden)timer=window.setInterval(repaint,1000/fps);
+   };
+   const observer=new IntersectionObserver(([entry])=>{inView=entry.isIntersecting;sync()});
+   observer.observe(canvas);document.addEventListener('visibilitychange',sync);
+   return ()=>{observer.disconnect();window.clearInterval(timer);document.removeEventListener('visibilitychange',sync)};
+ },[motion]);
+ return <canvas ref={ref} className="skyline" aria-hidden="true"/>;
 });

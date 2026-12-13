@@ -1,3 +1,4 @@
+import {Portrait} from './pixel';
 import {useEffect,useRef,useState} from 'react';
 import {call} from './game';
 import {Icon,ICONS} from './kit';
@@ -45,6 +46,7 @@ export function StudioUpdates({version,busy,draft}:Props){
     dialog.current?.showModal();
     if(!offer||error)void check();
   };
+  const notes=offer?.notes.replace(/^\*\*Full Changelog\*\*:\s*https:\/\/github\.com\/\S+\s*$/gim,'').trim();
   return <>
     <button className={'studio-updates'+(offer?' available':'')} type="button" onClick={open}
       aria-label={offer?'Update Studio to v'+offer.version:'Check for Studio updates'} title={offer?'Studio v'+offer.version+' available':'Check for updates'}>
@@ -52,7 +54,7 @@ export function StudioUpdates({version,busy,draft}:Props){
     </button>
     <dialog className="update-dialog" ref={dialog} aria-labelledby="updates-title" onCancel={event=>{if(installing)event.preventDefault()}}>
       <header>
-        <span className="update-symbol"><Icon d={download} size={22}/></span>
+        <span className="update-symbol"><Portrait role="ninja" size={35}/></span>
         <div><h2 id="updates-title">Studio updates</h2><small>Installed v{version} · Windows x64</small></div>
         <button className="iconbtn" disabled={installing} aria-label="Close updates" onClick={()=>dialog.current?.close()}><Icon d={ICONS.x}/></button>
       </header>
@@ -61,7 +63,7 @@ export function StudioUpdates({version,busy,draft}:Props){
           offer?'Version '+offer.version+' available':error?'Unable to check for updates':checked?'No newer release found':'Check for a new release'}
       </div>
       {offer&&<>
-        {offer.notes&&<div className="update-notes">{offer.notes}</div>}
+        {notes&&<div className="update-notes">{notes}</div>}
         <p>{(offer.bytes/1048576).toFixed(1)} MB · Studio will verify the download, keep a backup and restart. Your projects and saved chats stay in place.</p>
         {!installing&&busy&&<p className="update-wait">Finish active tasks and chats before restarting Studio.</p>}
         {!installing&&!busy&&draft&&<p className="update-wait">Send or clear your unsent chat draft before restarting.</p>}
