@@ -20,7 +20,7 @@ function load(id:number):Thread {
   return thread;
 }
 export function carryConcept(id:number) {
-  for(const key of ['director-','design-','engine-','direction-']){
+  for(const key of ['director-','design-','engine-','direction-','routing-']){
     const value=localStorage.getItem(key+'0');
     if(value!==null){
       localStorage.setItem(key+id,value);

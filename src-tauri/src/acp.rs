@@ -249,6 +249,7 @@ pub struct ConnectInfo {
     pub session_id: String,
     pub agent_info: Value,
     pub models: Vec<String>,
+    pub model_hints: std::collections::BTreeMap<String,String>,
     pub applied: Vec<String>,
     pub warnings: Vec<String>,
     pub settings: Value,
@@ -600,10 +601,13 @@ impl AcpManager {
 
         let mut settings = sess.get("configOptions").cloned().unwrap_or(json!([]));
         let mut models = Vec::new();
+        let mut model_hints=std::collections::BTreeMap::new();
         if let Some(list) = sess.pointer("/models/availableModels").and_then(|v| v.as_array()) {
             for m in list {
                 if let Some(id) = m.get("modelId").and_then(|v| v.as_str()) {
                     models.push(id.to_string());
+                    let hint=format!("{} {}",m["name"].as_str().unwrap_or_default(),m["description"].as_str().unwrap_or_default());
+                    if !hint.trim().is_empty(){model_hints.insert(id.to_string(),hint.chars().take(300).collect());}
                 }
             }
         }
@@ -700,6 +704,7 @@ impl AcpManager {
             session_id: conn.session_id.clone(),
             agent_info: conn.agent_info.clone(),
             models,
+            model_hints,
             applied,
             warnings,
             settings,

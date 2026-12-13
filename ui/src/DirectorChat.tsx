@@ -1,6 +1,9 @@
 import {useEffect,useRef,useState} from 'react';
 import {Artwork,Banner,brandDraft,type Branding} from './branding';
-import {fields,keys,getDetails,saveDetails,type Details,type Key} from './design';
+import {fields,keys,getDetails,saveDetails,intent,type Details,type Key} from './design';
+import {buildEngine,requestedEngine,saveEngine,seedAnswers,shouldInterview,type Answers} from './planning';
+import {TeamModels} from './TeamModels';
+import {PlanningCard} from './PlanningCard';
 import {ConceptReview,DirectorPlan} from './director';
 import type {Builds} from './useBuilds';
 import type {DirectorState} from './useDirector';
@@ -22,13 +25,14 @@ const starters=[
 type Props={
   index:GameIndex|null;refresh:()=>void;builds:Builds; director:DirectorState; project:Project|null; detected:string; art:Branding;
   models:Record<string,ConnectInfo>; working:boolean; assign:(draft:Draft)=>void;
-  create:()=>void; rescan:()=>void; scanning:boolean;
+  create:()=>void; rescan:()=>void; scanning:boolean;connectModels?:()=>void;
 };
 const panelIcon='M3 4h18v16H3zM15 4v16';
-export function DirectorChat({index,refresh,builds,director:d,project,detected,art,models,working,assign,create,rescan,scanning}:Props){
+export function DirectorChat({index,refresh,builds,director:d,project,detected,art,models,working,assign,create,rescan,scanning,connectModels}:Props){
   const id=project?.id??0;
   const [details,setDetails]=useState(()=>getDetails(id));
   const [engine,setEngine]=useState(()=>localStorage.getItem('engine-'+id)||'Auto');
+  const [interview,setInterview]=useState<'edit'|'ask'>();
   const [pane,setPane]=useState('Details');
   const testing=builds.board.running.some(j=>j.spec.role==='review');
   const captures=frames(index);
@@ -42,7 +46,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const composer=useRef<HTMLTextAreaElement>(null);
   const stick=useRef(true);
   const {lines,draft}=d.thread;
-  const actual=engine==='Auto'?detected:engine;
+  const actual=buildEngine(engine,details.planning,detected);
   const options=Array.from(new Set([...(d.session?.models||[]),...(models[d.provider]?.models||[]),d.thread.model].filter(Boolean)));
   const review=builds.pending;
   const current=builds.active?builds.board.rows.find(j=>j.id===builds.active!.id):review??builds.paused;
@@ -68,7 +72,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const title=details.title?.trim()||project?.name||'Untitled game';
   const toggle=(show:boolean)=>{setOpen(show);localStorage.setItem('details-open',show?'yes':'no')};
   useEffect(()=>{if(review){if(!draft)composer.current?.blur();showReview();refresh()}},[review?.id]);
-  const status=review?'Waiting for art review':d.phase==='starting'?'Starting…':builds.active?teamStatus:d.phase==='connecting'?'Connecting…':d.phase==='closing'?'Disconnecting…':d.phase==='thinking'?'Thinking…':
+  const status=interview?'Planning the game':review?'Waiting for art review':d.phase==='starting'?'Starting…':builds.active?teamStatus:d.phase==='connecting'?'Connecting…':d.phase==='closing'?'Disconnecting…':d.phase==='thinking'?'Thinking…':
     builds.paused?'Build paused':d.selected?d.selected.name:scanning?'Finding providers…':'Choose a provider';
   useEffect(()=>{
     if(stick.current&&scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight;
@@ -96,7 +100,24 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   }
   function send(){
     if(!ready)return;
-    setConfirm(false);stick.current=true;void d.send(details,actual);
+    setConfirm(false);stick.current=true;
+    if(shouldInterview(intent(draft),draft,!!details.planning,!!current||!!builds.lastBuild)){
+      setInterview('ask');return;
+    }
+    const explicit=requestedEngine(draft);
+    if(explicit&&explicit!==engine){
+      try{saveEngine(id,explicit);setEngine(explicit)}catch{setSaveError('Could not save the engine.');return}
+    }
+    void d.send(details,buildEngine(explicit||engine,details.planning,detected));
+  }
+  function finishInterview(a:Answers){
+    const {engine:choice='Auto',...planning}=a;
+    const next={...details,planning};
+    try{saveEngine(id,choice);saveDetails(id,next)}
+    catch{setSaveError('Could not save the game plan.');return}
+    setEngine(choice);setDetails(next);setSaved(true);setSaveError('');setUndo(undefined);
+    setInterview(undefined);
+    if(interview==='ask')void d.send(next,buildEngine(choice,planning,detected));
   }
   const edit=(k:Key)=>{
     const [label,placeholder,maxLength]=fields[k];
@@ -114,6 +135,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
           {specialists.length>0&&<div className="on-shift" aria-hidden="true">
             {specialists.slice(0,4).map(j=><span key={j.id} title={roleOf(j.spec.role).name} data-busy={!j.approvals.length}><Portrait role={j.spec.role} size={23}/></span>)}
           </div>}
+          <button className="deck-btn" onClick={()=>{toggle(true);setPane(pane==='Models'&&open?'Details':'Models')}}>Team models</button>
           {review&&<button className="deck-btn" onClick={showReview}>Review art</button>}
           {current&&!review&&<button className="deck-btn" onClick={showTeam}>View team</button>}
           {builds.active&&<button className="deck-btn stop-team" disabled={builds.active.stopped} onClick={()=>{void builds.stop(builds.active!).catch(e=>builds.board.setError(String(e)))}}>Stop team</button>}
@@ -126,6 +148,9 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
         <button className="deck-btn" onClick={()=>setConfirm(false)}>Cancel</button>
         <button className="deck-btn" onClick={()=>{setConfirm(false);void d.clear()}}>Clear chat</button>
       </div>}
+      {interview?<PlanningCard initial={seedAnswers(interview==='ask'?draft:'',engine,details.planning)}
+        action={interview==='edit'?'Save choices':intent(draft)==='chat'?'Send idea':!project?'Choose project':intent(draft)==='plan'?'Plan only':'Start build'}
+        cancel={()=>setInterview(undefined)} finish={finishInterview}/>:<>
       <div className="director-log" role="log" ref={scroll} onScroll={e=>{
         const el=e.currentTarget;stick.current=el.scrollHeight-el.scrollTop-el.clientHeight<90;
       }}>
@@ -185,20 +210,23 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
         </div>
         <div className="director-foot">{project?'Build requests run agents in this folder. ':''}Chat and details go to {d.selected?.name||'the selected provider'}.</div>
       </div>
+      </>}
     </div>
     {open&&<aside className="game-details" aria-label="Game details">
-      <div className="details-heading"><Glyph name={pane==='Details'?'details':pane==='Assets'?'files':'verify'} size={20}/><h2>{pane==='Details'?'Game details':pane==='Assets'?'Project assets':'Playtest gallery'}</h2>
+      <div className="details-heading"><Glyph name={pane==='Details'?'details':pane==='Assets'?'files':'verify'} size={20}/><h2>{pane==='Models'?'Team models':pane==='Details'?'Game details':pane==='Assets'?'Project assets':'Playtest gallery'}</h2>
         <button className="iconbtn" aria-label="Hide game details" title="Hide game details" onClick={()=>toggle(false)}><Icon d={panelIcon} size={17}/></button>
       </div>
-      {project&&<div className="director-tabs">{['Details','Assets','Playtests'].map(label=><button key={label} aria-pressed={pane===label} onClick={()=>setPane(label)}>
+      <div className="director-tabs">{(project?['Details','Models','Assets','Playtests']:['Details','Models']).map(label=><button key={label} aria-pressed={pane===label} onClick={()=>setPane(label)}>
         {label}{label==='Assets'&&fileCount>0&&<small>{fileCount}</small>}{label==='Playtests'&&captures.length>0&&<small>{captures.length}</small>}
-      </button>)}</div>}
-      {project&&pane!=='Details'?<DirectorAssets key={pane} id={id} index={index} tests={pane==='Playtests'} testing={testing} refresh={refresh} ask={text=>{d.draft(text);composer.current?.focus()}}/>:<><div className="details-scroll">
+      </button>)}</div>
+      {pane==='Models'?<TeamModels id={id} connect={project?connectModels:undefined} providers={builds.catalog(d.provider)} director={{agent:d.provider,model:d.thread.model||null}}/>:project&&pane!=='Details'?<DirectorAssets key={pane} id={id} index={index} tests={pane==='Playtests'} testing={testing} refresh={refresh} ask={text=>{d.draft(text);composer.current?.focus()}}/>:<><div className="details-scroll">
         {project?<Artwork art={art} working={working} create={()=>assign(brandDraft(title,lines,d.provider))}/>:<div className="concept-note"><Portrait role="concept" size={31}/>Create a project to save your game files and start making concept art.</div>}
+        <button className="deck-btn interview-link" disabled={d.busy||!!interview||!!builds.active} onClick={()=>setInterview('edit')}>{details.planning?'Edit game plan':'Plan with Director'}</button>
+        {details.planning?.release&&<small>{[details.planning.release,details.planning.portal,details.planning.sdk].filter(Boolean).join(' · ')}</small>}
         {edit('title')}
-        <label>Engine<select aria-label="Engine" value={engine} onChange={e=>{
-          const v=e.target.value;try{localStorage.setItem('engine-'+id,v);setEngine(v);setSaved(true)}catch{setSaveError('Could not save the engine.')}
-        }}>{ENGINES.map(v=><option key={v} value={v}>{v==='Auto'&&actual!=='Auto'?'Auto'+(detected!=='Auto'?' · '+detected:''):v}</option>)}</select></label>
+        <label>Engine<select aria-label="Engine" value={engine} disabled={!!interview} onChange={e=>{
+          const v=e.target.value;try{saveEngine(id,v);setEngine(v);setSaved(true)}catch{setSaveError('Could not save the engine.')}
+        }}>{ENGINES.map(v=><option key={v} value={v}>{v==='Auto'&&actual!=='Auto'?'Auto · '+actual:v}</option>)}</select></label>
         <div className="details-pair">{edit('genre')}{edit('platform')}</div>
         {keys.slice(3).map(edit)}
       </div>

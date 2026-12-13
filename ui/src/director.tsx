@@ -1,4 +1,5 @@
 import {useRef,useState} from 'react';
+import {modelStatus,roleKey} from './modelRouting';
 import {Picture} from './DirectorAssets';
 import {call} from './game';
 import {Portrait} from './pixel';
@@ -96,7 +97,7 @@ export function DirectorPlan({job,builds,inChat=false}:{job:Job;builds:Builds;in
  return <section className="build-card" data-plan={job.id} aria-label="Director progress">
    <div className="build-head">
      <div><small className={pending||issue||verdict==='Needs fixes'||verdict==='Untested'?'attention':run.active||planning?'pulse':''} role="status">{state}</small>
-       <strong>{taskTitle(job)}</strong></div>
+       <strong>{taskTitle(job)}</strong><small className="model-caption">{job.spec.agent} · {modelStatus(job).model} · {job.spec.engine}</small></div>
      {(run.active||live)&&<button className="deck-btn stop-build" onClick={stop} disabled={run.stopped}>Stop</button>}
    </div>
    {running.length>1&&running.some(j=>!j.approvals.length)&&<p className="build-note" role="status">Working now · {running.filter(j=>!j.approvals.length).map(j=>stepName(items[tasks.indexOf(j)])).join(', ')}</p>}
@@ -105,6 +106,8 @@ export function DirectorPlan({job,builds,inChat=false}:{job:Job;builds:Builds;in
    {board.error&&live&&<p className="build-issue">{board.error}</p>}
    {items.map((item,i)=>{
      const t=tasks[i];
+     const planned=builds.route(roleKey(item),run.agent?{agent:run.agent,model:run.model??null}:job.spec);
+     const model=t?modelStatus(t):null;
      const waiting=item.dependsOn.filter(n=>!finished(tasks[n-1]));
      const label=item.role==='concept'&&run.review?(reviewing?'Review art':'Approved'):!t?(run.stopped?'Stopped':run.planOnly?'Planned':waiting.length||reviewing?'Waiting':'Queued'):
        run.missing?.[t.id]?'Missing output':jobLabel(t);
@@ -112,6 +115,7 @@ export function DirectorPlan({job,builds,inChat=false}:{job:Job;builds:Builds;in
        <details className="build-step">
          <summary><Portrait role={item.role} size={30}/>
            <span><b>{i+1}. {stepName(item)}{item.scope.startsWith('Art/UI/')?' · HUD only':item.role==='textures'&&items.some(t=>t.role==='model-3d')?' · Effects':''}</b><small>{taskSummary(item)}</small>
+            <small className="model-caption" title={t?'Requested '+model!.requested:planned.reason}>{t?model!.label:'Planned'} · {t?t.spec.agent:planned.agent} · {t?model!.model:planned.blocked?'Selection unavailable':planned.model||'Provider default'}</small>
             {!t&&waiting.length>0&&!run.stopped&&!run.planOnly&&<small className="needs-steps">Waiting for {waiting.length>3?waiting.length+' tasks':waiting.map(n=>stepName(items[n-1])).join(', ')}</small>}</span>
            <em data-state={label}>{label}</em>
          </summary>
@@ -121,7 +125,7 @@ export function DirectorPlan({job,builds,inChat=false}:{job:Job;builds:Builds;in
            {item.role!=='concept'&&!finished(t)&&!run.complete&&<button className="deck-btn remove-step" disabled={run.deciding}
              onClick={()=>{setErr('');void builds.remove(job,item.slot).catch(e=>setErr(String(e)))}}>{t&&isActive(t)?'Stop and remove task':'Remove task'}</button>}
            {(item.scope||waiting.length>0)&&<small>{item.scope}{waiting.length?' · Waiting for '+waiting.map(n=>stepName(items[n-1])).join(', '):''}</small>}
-           {t&&<small>Task #{t.id} · {t.spec.agent}</small>}
+           {t?<small>Task #{t.id} · Requested {model!.requested} · {model!.label} {model!.model} · Effort {t.spec.effort}</small>:<small>{planned.reason} · Change in Team models</small>}
            {t?.warnings.map(w=><p key={w}>{w}</p>)}
            {t&&!isActive(t)&&t.reply&&<div className="step-report"><Markdown text={t.reply}/></div>}
          </div>

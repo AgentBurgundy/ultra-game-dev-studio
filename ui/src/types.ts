@@ -33,6 +33,7 @@ export type ConnectInfo = {
   session_id: string;
   agent_info: any;
   models: string[];
+  model_hints?:Record<string,string>;
   applied: string[];
   warnings: string[];
   current_model?:string;

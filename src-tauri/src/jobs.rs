@@ -31,6 +31,8 @@ pub struct Job {
     pub outcome:Option<PromptOutcome>,
     pub warnings:Vec<String>,
     pub models:Vec<String>,
+    #[serde(default)] pub session_model:Option<String>,
+    #[serde(default)] pub model_hints:std::collections::BTreeMap<String,String>,
     #[serde(default)] pub tree:Option<String>,
     #[serde(default)] pub applied:bool,
     #[serde(default)] pub applied_patch:Option<String>,
@@ -121,7 +123,7 @@ impl Live {
             let cwd=prepared?;
             let _preview=if spec.role=="review"{
                 let id=self.snapshot().id;
-                let result=crate::play::for_qa(Path::new(&cwd),id).await;
+                let result=crate::play::for_qa(Path::new(&cwd),id,&spec.engine).await;
                 if let Some((_,url))=&result{
                     spec.prompt.push_str(&format!("\n\nOpen this local playtest URL in a browser tool: {url}\nStudio captures the visible game canvas periodically while this URL runs and saves frames to Playtests/Captures/task-{id}/. Check that folder before taking additional screenshots. Do not search outside the project. Report blocked browser access instead of requesting repeated probes."));
                 }
@@ -137,6 +139,8 @@ impl Live {
                 j.status="running".into();
                 j.activity="Working".into();
                 j.models=info.models;
+                j.session_model=info.current_model;
+                j.model_hints=info.model_hints;
                 j.warnings=info.warnings;
             }
             self.manager.prompt(&spec.prompt,store,pricing).await
@@ -245,7 +249,7 @@ impl Hub {
             }
         }
         let mut j=Job{id:0,started:now(),ended:None,status:"starting".into(),activity:"Connecting".into(),
-            spec,reply:String::new(),approvals:vec![],outcome:None,warnings:vec![],models:vec![],tree:None,applied:false,applied_patch:None};
+            spec,reply:String::new(),approvals:vec![],outcome:None,warnings:vec![],models:vec![],session_model:None,model_hints:Default::default(),tree:None,applied:false,applied_patch:None};
         j.id=store.new_job(&j)?;
         let id=j.id;
         let live=Arc::new(Live{job:Mutex::new(j),root,paths:files,manager:AcpManager::default(),cancel:watch::channel(false).0,checks:Mutex::default()});

@@ -1,5 +1,6 @@
 // node --experimental-strip-types --test harness/director.test.mjs
 import './crew-cases.mjs';
+import './planning-cases.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {conversation,direction,excerpt,getDetails,parseReply,planBrief,saveDetails,intent,cleanAdvice,reuseCurrentBuild,canDelegate,resumeToken,artDecision} from '../ui/src/design.ts';

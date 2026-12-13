@@ -1,3 +1,4 @@
+import {unityEngine} from './planning.ts';
 import {bytes,designContext,fileList,handoffs,shorten} from './briefContext.ts';
 import type {GameIndex} from './game';
 import {advisory, compileBrief, isActive, parsePlan, roleOf, ROLES, type Job, type Spec} from './specialists.ts';
@@ -38,7 +39,9 @@ export function taskSummary(t:Step){
   } as Record<string,string>)[t.role]||roleOf(t.role).hint;
 }
 
-export function entryPoints(index:GameIndex){
+export function entryPoints(index:GameIndex,engine=index.profile.engine){
+  if(unityEngine(engine))return index.entries.filter(e=>e.bytes>0&&/^Assets\/.+\.unity$/i.test(e.path)&&!/(^|\/)(tests?|fixtures|examples|docs)\//i.test(e.path))
+    .map(e=>e.path).sort((a,b)=>a.length-b.length);
   const candidates=index.entries.filter(f=>f.bytes>0).map(f=>f.path).filter(p=>
     !/(^|\/)(?:test[s]?|fixtures|examples|docs)\//i.test(p)&&
     (/\.(html|unity|rbxlx?|tscn)$/i.test(p)||/\.client\.lua[u]?$/i.test(p)
@@ -169,11 +172,11 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
       insert(hudSlot,'textures','Art/UI/plan-'+plan.id,'Create a transparent pixel-art HUD icon atlas. Only draw UI art for the actual abilities and indicators in the game. Match the approved palette. Do not draw characters, environments or world effects. Supply a named frame map and readable native sizes for the UI designer.');
     }
     if(addUI&&slot===beforeWire){
-      const scope=plan.spec.engine==='three.js'?'src/game/ui':plan.spec.engine==='Unity'?'Assets/UI':plan.spec.engine==='Roblox'?'src/client/UI':'';
+      const scope=plan.spec.engine==='three.js'?'src/game/ui':unityEngine(plan.spec.engine)?'Assets/UI':plan.spec.engine==='Roblox'?'src/client/UI':'';
       insert(uiSlot,'interface',scope,'Build the playable HUD, menus and interaction feedback. Match the approved art, use the real gameplay state, and keep the play area clear. Implement the relevant start, pause, progress, win or retry states. Document the module, events and controls for integration.');
     }
     if(addPost&&slot===beforeWire){
-      const scope=plan.spec.engine==='three.js'?'src/game/postprocessing':plan.spec.engine==='Unity'?'Assets/PostProcessing':plan.spec.engine==='Roblox'?'src/client/PostProcessing':'';
+      const scope=plan.spec.engine==='three.js'?'src/game/postprocessing':unityEngine(plan.spec.engine)?'Assets/PostProcessing':plan.spec.engine==='Roblox'?'src/client/PostProcessing':'';
       insert(postSlot,'post-process',scope,'Tune the final frame for the approved art direction. Implement an engine-compatible post-processing module with a low-cost fallback. Explain how to initialize, resize, toggle and dispose of the effect. Leave the game entry point for integration.');
     }
     if(step.role==='review'&&(needsUI||addPost)&&!wired&&!assets.length&&!omit.has(wireSlot))insert(wireSlot,'code','',integration);
@@ -257,8 +260,23 @@ export function targetFiles(index:GameIndex,scope:string){
   const paths=scope.split(',').map(p=>p.trim().replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase()).filter(Boolean);
   return index.entries.filter(f=>f.bytes>0&&paths.some(p=>f.path.toLowerCase()===p||f.path.toLowerCase().startsWith(p+'/'))).map(f=>f.path);
 }
-export function testContext(root:string,index:GameIndex,writers:Job[]){
-  const entries=entryPoints(index);
+export function unityPlanIssue(engine:string,steps:Step[]){
+  if(!unityEngine(engine))return;
+  const runtime=steps.filter(t=>['code','world','interface','netcode','technical-art','post-process','shaders'].includes(t.role));
+  const wrong=runtime.find(t=>/\.(?:html?|[cm]?jsx?|tsx?|css)(?:\s*,|\s*$)/i.test(t.scope)||
+    /\b(?:build|make|create|implement|deliver|ship)\s+(?:a |the )?(?:standalone )?(?:html5?|javascript|browser|three\.js)\b/i.test(t.goal));
+  if(wrong)return 'The plan assigns a browser implementation to '+roleOf(wrong.role).name+'. No work started. Request a new Unity plan using C# and a scene in Assets.';
+}
+export function unityProblem(index:GameIndex,engine:string,target:{kind:string}|null){
+  if(!unityEngine(engine))return;
+  if(!entryPoints(index,engine).length||!['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json'].every(m=>index.profile.markers.includes(m)))
+    return 'Unity project incomplete. Create a scene under Assets, Packages/manifest.json and ProjectSettings/ProjectVersion.txt in this folder. An HTML prototype cannot replace the Unity game.';
+  if(engine==='Unity Web')return target?.kind==='Browser'?undefined:'Missing the Unity Web export. Build an uncompressed Unity Web player under Builds/Web.';
+  if(!target||!['Windows','macOS','Linux'].includes(target.kind))return 'Unity source found, but no native player. Build the desktop game in Builds for this computer before QA.';
+}
+export function testContext(root:string,index:GameIndex,writers:Job[],engine=index.profile.engine){
+  const entries=entryPoints(index,engine);
+  if(unityEngine(engine)&&!entries.length)throw Error('QA is waiting for a Unity scene under Assets. A browser prototype cannot be used.');
   if(!entries.length)throw Error('QA is waiting. I found no game entry point in '+root+'. Finish the playable build before testing.');
   const missing=writers.filter(j=>j.spec.scope&&!advisory(j.spec.role)&&['code','textures',...productionRoles].includes(j.spec.role)&&
     !targetFiles(index,j.spec.scope).length);
@@ -276,7 +294,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
   const wiring=role==='code'&&!!step.integration;
   const review=role==='review';
   const has=(role:string)=>previous.some(j=>j.spec.role===role);
-  const context=review?testContext(root,index,previous):'Project root: '+root;
+  const context=review?testContext(root,index,previous,engine):'Project root: '+root;
   const groups=previous.filter(j=>!advisory(j.spec.role)&&j.spec.role!=='concept').map(j=>{
     const paths=targetFiles(index,j.spec.scope);
     // Put the deliverable ahead of generators, notes and incidental files.
@@ -287,7 +305,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
   });
   const task=[
     goal,context,
-    review?'Inspect game-only screenshots at launch, during the signature action and after failure or retry. During extended play sample every 20-30 seconds. Prefer Studio captures when provided. Save extra game-only PNGs under Playtests/Captures/plan-'+plan.id+'/. Never capture unrelated windows.':'',
+    review&&engine!=='Unity'?'Inspect game-only screenshots at launch, during the signature action and after failure or retry. During extended play sample every 20-30 seconds. Prefer Studio captures when provided. Save extra game-only PNGs under Playtests/Captures/plan-'+plan.id+'/. Never capture unrelated windows.':'',
     modelRoles.includes(role)||role==='rigging'||role==='animation'?'Deliver a self-contained .glb file under 32 MB with embedded buffers, textures and materials. Use ordinary uncompressed nonsparse accessors backed by the binary chunk. Check a fresh load, geometry, scale and named parts. Procedural runtime shapes alone do not count.':'',
     role==='animation'?'Export the supplied skinned character with functioning skeletal animation clips. Validate the tracks against its actual joints.':'',
     wiring&&has('animation')?'Use the final animated GLBs for the player and relevant enemies. Bind clips to real simulation state, including recovery and restart. '+(has('technical-art')?'Use the delivered character controller.':''):'',
@@ -298,6 +316,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
     role==='post-process'?'Leave the renderer entry point untouched. Provide a standalone module, renderer requirements and integration instructions.':'',
     role==='concept'?'Write final images only in '+scope+'/. This overrides proposed paths. Leave previous versions intact and list all final paths.':
       references.length?'Open the approved references before production. These paths supersede proposed concept paths: '+JSON.stringify(references):'',
+    wiring&&unityEngine(engine)?'Import finished art into Assets without removing the originals. Preserve GUIDs. Own the playable Unity scene, build settings, project manifests and build scripts within scope. Produce and verify the requested player now. Report BLOCKED: if build tools, licensing or imports prevent it.':'',
     wiring?'You own final integration within your scope. Confirm every required module and asset is reachable from the entry point and survives a fresh start. Check live feedback, state changes and retry. If a required runtime artifact is absent, identify the responsible task and return BLOCKED: instead of silently substituting a placeholder.':
       !advisory(role)&&role!=='concept'?'Other specialists may work concurrently. Modify only your assignment. Use unique temporary files. Leave shared entry points for integration unless explicitly assigned to you.':'',
     wiring&&has('interface')?'Wire the UI module to actual gameplay events, menus and HUD state. Verify inputs at desktop and small viewport sizes.':'',

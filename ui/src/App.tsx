@@ -118,7 +118,8 @@ export default function App(){
     }catch(e){setError(String(e))}
   };
   const board=useBoard(pid,()=>{void usage();rescan(n=>n+1)});
-  const builds=useBuilds(active,board,index);
+  const liveModels=useRef<Record<string,ConnectInfo>>({});
+  const builds=useBuilds(active,board,index,installed,liveModels);
   const director=useDirector(active,installed,()=>void usage(),builds);
   const go=(page:Route,path='')=>{setTarget(path);setTab(page)};
   const assign=(d:Draft)=>{setDraft(d);setTab('deck')};
@@ -233,7 +234,7 @@ export default function App(){
     setProjects(remaining);
     if(!remaining.length)localStorage.removeItem('last-project');
     for(const id of ids)for(const key of Object.keys(localStorage)){
-      if(['direction','director','design','engine','art','budget','reconnect'].some(prefix=>key===prefix+'-'+id)||
+      if(['direction','director','design','engine','routing','art','budget','reconnect'].some(prefix=>key===prefix+'-'+id)||
           ['worker','plan','run-plan'].some(prefix=>key.startsWith(prefix+'-'+id+'-')))localStorage.removeItem(key);
     }
     rescan(n=>n+1);void usage();
@@ -329,7 +330,7 @@ export default function App(){
       status:c?.perms.length?'Approval':c?.busy?'Working':c?.connecting?'Connecting':c?.error?'Retry':c?.conn?c.turn||'Online':'Offline'};
   });
   const show=(id:string)=>{setFocus(id);setTab('chat')};
-  const catalogs=Object.fromEntries(online.map(a=>[a.id,channels[a.id].conn!]));
+  const catalogs:Record<string,ConnectInfo>=Object.fromEntries(online.map(a=>[a.id,{...channels[a.id].conn!,current_model:channels[a.id].current.model||channels[a.id].conn!.current_model}]));
   if(director.session&&!catalogs[director.session.agent])catalogs[director.session.agent]=director.session;
   const sessions=[
     {id:'director',name:'Director'+(director.session?' · '+names[director.session.agent]:''),connected:!!director.session,
@@ -338,6 +339,7 @@ export default function App(){
       state:c?.connecting?'Connecting':c?.perms.length?'Approval':c?.busy?'Working':c?.conn?'Online':c?.error?'Retry':a.installed?'Offline':'Missing'}})
   ];
   const focused=sessions.find(row=>row.id===focus);
+  liveModels.current=catalogs;
   const canConnect=installed.some(a=>a.installed&&!channels[a.id]?.conn&&!channels[a.id]?.connecting);
   const connectBuiltins=()=>{
     if(!active)return importGame();
@@ -374,7 +376,7 @@ export default function App(){
     <div className="workspace" style={switching?{pointerEvents:'none'}:undefined}>
       <aside className="panel side">
         <ProjectsPanel onRemove={removeProjects} activeIcon={art.icon} projects={projects} activeProject={pid} onSelect={switchProject} onNew={newProject}/>
-        {active&&<ProjectActions key={active.id} project={active} revision={revision} report={setError}/>}
+        {active&&<ProjectActions key={active.id} project={active} detected={index?.profile.engine??board.profile.engine} revision={revision} report={setError}/>}
         <button className="deck-btn import-game" onClick={importGame}><Icon d={ICONS.folder} size={15}/>Import game</button>
         <nav>{screens.filter(([id])=>active?!['3d','rig','sprite'].includes(id):id!=='files').map(([id,label],i)=><div key={id}>
           {(i===0||id==='3d'||id==='files')&&<div className="nav-section">{i===0?'Workspace':'Workbench'}</div>}
@@ -402,7 +404,7 @@ export default function App(){
       <main className="stage">
         {error&&<button className="deck-error" onClick={()=>setError('')}>{error} ×</button>}
         {tab==='director'?(loaded?<DirectorChat index={index} refresh={refresh} builds={builds} key={pid??0} director={director} project={active} art={art}
-          detected={index?.profile.engine??board.profile.engine} models={catalogs} working={board.running.some(j=>j.spec.role==='branding')}
+          detected={index?.profile.engine??board.profile.engine} models={catalogs} connectModels={canConnect&&!switching&&!pending?connectBuiltins:undefined} working={board.running.some(j=>j.spec.role==='branding')}
           assign={assign} create={newProject} rescan={scan} scanning={scanning}/>:<div className="previewloading">Opening Director…</div>):
           tab==='map'||tab==='verify'?(!active?<div className="game-page"><h1>Open an existing game</h1><button className="launch" onClick={importGame}>Import game</button></div>:!index?<div className="game-page">Indexing project… <button className="deck-btn" onClick={refresh}>Retry</button></div>:
           tab==='map'?<GameMap key={pid} game={index} refresh={refresh} checks={checks} jobs={board.rows} go={go} draft={assign} adapter={adapter} configure={configureAdapter} locked={!!channels.imported?.conn||!!channels.imported?.connecting||board.running.some(j=>j.spec.agent==='imported')}/>:

@@ -27,8 +27,48 @@ fn linux_game(path: &Path, name: &str, output: bool) -> bool {
     fs::File::open(path).and_then(|mut f| f.read_exact(&mut header)).is_ok() && header == *b"\x7fELF"
 }
 
-fn discover(root:&Path)->Result<Option<Target>,String>{
+fn real_folder(path:&Path)->bool {
+    path.symlink_metadata().is_ok_and(|m|m.is_dir()&&sources::regular(&m))
+}
+fn nonempty(path:&Path)->bool {
+    path.symlink_metadata().is_ok_and(|m|m.is_file()&&m.len()>0&&sources::regular(&m))
+}
+
+// Unity Web is a deliberate export. A standalone HTML prototype is never
+// evidence of a Unity build, even if its timestamp is newer.
+fn unity_web(dir:&Path)->bool {
+    let build=dir.join("Build");
+    if !real_folder(&build){return false;}
+    let Ok(entries)=build.read_dir() else{return false};
+    let mut loader=false;
+    let mut wasm=false;
+    let mut data=false;
+    for entry in entries.flatten().take(256){
+        let name=entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if !nonempty(&entry.path()){continue}
+        loader|=name.ends_with(".loader.js");
+        wasm|=name.ends_with(".wasm");
+        data|=name.ends_with(".data");
+    }
+    loader&&wasm&&data
+}
+
+#[cfg(not(target_os="macos"))]
+fn unity_player(path:&Path)->bool {
+    let Some(stem)=path.file_stem() else{return false};
+    let mut data=stem.to_os_string();
+    data.push("_Data");
+    let runtime=if cfg!(windows) {"UnityPlayer.dll"} else {"UnityPlayer.so"};
+    real_folder(&path.with_file_name(data))&&nonempty(&path.with_file_name(runtime))
+}
+
+fn discover(root:&Path,engine:&str)->Result<Option<Target>,String>{
     if !root.is_dir()||!root.is_absolute()||root.parent().is_none(){return Err("Game folder is unavailable.".into())}
+    let version="ProjectSettings/ProjectVersion.txt";
+    let has_project=real_folder(&root.join("Assets"))&&sources::resolve(root,version).is_ok_and(|p|nonempty(&p));
+    let web=engine=="Unity Web";
+    let unity=engine=="Unity"||((engine=="Auto"||engine.is_empty())&&crate::jobs::inspect(root).engine=="Unity");
+    let browser_only=web||engine=="three.js"||engine=="Browser";
     let mut dirs=VecDeque::from([(root.to_owned(),0,false)]);
     let mut found=vec![];
     let mut count=0;
@@ -45,7 +85,8 @@ fn discover(root:&Path)->Result<Option<Target>,String>{
             let relative=||path.strip_prefix(root).unwrap().to_string_lossy().replace('\\',"/");
             if meta.is_dir() && lower.ends_with(".app") {
                 #[cfg(target_os="macos")]
-                if (output || depth==0) && path.join("Contents/Info.plist").is_file() && path.join("Contents/MacOS").is_dir() {
+                if !browser_only && (output || depth==0) && path.join("Contents/Info.plist").is_file() && path.join("Contents/MacOS").is_dir()
+                    && (!unity||real_folder(&path.join("Contents/Resources/Data"))) {
                     found.push((output,true,meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),relative(),"macOS"));
                 }
                 continue;
@@ -67,19 +108,26 @@ fn discover(root:&Path)->Result<Option<Target>,String>{
             let browser=matches!(lower.as_str(),"index.html"|"game.html"|"play.html"|"main.html")||
                 (lower.ends_with(".html")&&(depth==0||output));
             if !native&&!browser{continue;}
+            if browser_only&&!browser || unity&&browser {continue;}
+            if web&&(lower!="index.html"||!unity_web(&folder)){continue;}
+            #[cfg(not(target_os="macos"))]
+            if unity&&!unity_player(&path){continue;}
             let kind=if browser {"Browser"} else if cfg!(windows) {"Windows"} else {"Linux"};
             found.push((output,native||lower=="index.html",meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),relative(),kind));
         }
     }
+    if found.is_empty()&&unity&&has_project {
+        return Ok(Some(Target{path:version.into(),kind:"Unity project"}));
+    }
     Ok(found.into_iter().max().map(|(_,_,_,path,kind)|Target{path,kind}))
 }
 
-async fn latest(root:PathBuf)->Result<Option<Target>,String>{
-    tokio::task::spawn_blocking(move||discover(&root)).await.map_err(|e|e.to_string())?
+async fn latest(root:PathBuf,engine:String)->Result<Option<Target>,String>{
+    tokio::task::spawn_blocking(move||discover(&root,&engine)).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
-pub async fn latest_build(store:tauri::State<'_,Store>,project_id:i64)->Result<Option<Target>,String>{
-    latest(PathBuf::from(store.project(project_id)?.path)).await
+pub async fn latest_build(store:tauri::State<'_,Store>,project_id:i64,engine:Option<String>)->Result<Option<Target>,String>{
+    latest(PathBuf::from(store.project(project_id)?.path),engine.unwrap_or_else(||"Auto".into())).await
 }
 pub(crate) fn open(value:&OsStr)->Result<(),String>{
     #[cfg(windows)]
@@ -98,10 +146,14 @@ pub fn open_game_folder(store:tauri::State<'_,Store>,project_id:i64)->Result<(),
 }
 
 #[tauri::command]
-pub async fn launch_latest(store:tauri::State<'_,Store>,preview:tauri::State<'_,Preview>,project_id:i64,expected:String)->Result<(),String>{
+pub async fn launch_latest(store:tauri::State<'_,Store>,preview:tauri::State<'_,Preview>,project_id:i64,expected:String,engine:Option<String>)->Result<(),String>{
     let root=PathBuf::from(store.project(project_id)?.path);
-    let target=latest(root.clone()).await?.ok_or("No playable game found yet.")?;
+    let target=latest(root.clone(),engine.unwrap_or_else(||"Auto".into())).await?.ok_or("No playable game found yet.")?;
     if target.path!=expected {return Err("The latest build changed. Click Play latest again.".into())}
+    if target.kind=="Unity project"{
+        let mut cmd=Command::new(crate::verify::unity(&root)?);
+        return spawn::hide_window(&mut cmd).arg("-projectPath").arg(&root).spawn().map(|_|()).map_err(|e|e.to_string());
+    }
     let file=root.join(&target.path);
     if target.kind=="macOS" { return open(file.as_os_str()); }
     if matches!(target.kind,"Windows"|"Linux"){
@@ -260,8 +312,8 @@ impl Recorder{
     }
 }
 
-pub async fn for_qa(root:&Path,id:i64)->Option<(Preview,String)>{
-    let target=latest(root.to_owned()).await.ok()??;
+pub async fn for_qa(root:&Path,id:i64,engine:&str)->Option<(Preview,String)>{
+    let target=latest(root.to_owned(),engine.to_owned()).await.ok()??;
     if target.kind!="Browser"{return None}
     let server=Preview::default();
     let recorder=std::sync::Arc::new(Recorder::new(root.to_owned(),id));
@@ -283,7 +335,56 @@ mod tests{
         client.read_to_string(&mut body).await.unwrap();body
     }
     #[tokio::test]
+    async fn unity_ignores_browser_prototypes_and_requires_a_real_target(){
+        let root=std::env::temp_dir().join(format!("ugds-unity-{}-{}",std::process::id(),SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos()));
+        let web=root.join("Builds/Web");
+        fs::create_dir_all(web.join("Build")).unwrap();
+        fs::write(web.join("index.html"),"old browser game").unwrap();
+        assert_eq!(discover(&root,"Unity").unwrap(),None);
+        assert_eq!(discover(&root,"Unity Web").unwrap(),None);
+        assert!(for_qa(&root,1,"Unity").await.is_none());
+        fs::create_dir_all(root.join("Assets")).unwrap();
+        fs::create_dir_all(root.join("ProjectSettings")).unwrap();
+        fs::write(root.join("ProjectSettings/ProjectVersion.txt"),"m_EditorVersion: 6000.0.1f1").unwrap();
+        assert_eq!(discover(&root,"Auto").unwrap().unwrap().kind,"Unity project");
+        assert_eq!(discover(&root,"three.js").unwrap().unwrap().kind,"Browser");
+        let out=root.join("Builds/Desktop");
+        fs::create_dir_all(&out).unwrap();
+        fs::write(out.join("helper.exe"),"fake").unwrap();
+        fs::write(out.join("Ghost.exe"),"fake").unwrap();
+        assert_eq!(discover(&root,"Unity").unwrap().unwrap().kind,"Unity project");
+        fs::create_dir_all(out.join("Ghost_Data")).unwrap();
+        #[cfg(windows)]
+        fs::write(out.join("UnityPlayer.dll"),"fixture").unwrap();
+        #[cfg(target_os="linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let player=out.join("Ghost.x86_64");
+            fs::write(&player,b"\x7fELF").unwrap();
+            fs::set_permissions(&player,fs::Permissions::from_mode(0o755)).unwrap();
+            fs::write(out.join("UnityPlayer.so"),"fixture").unwrap();
+        }
+        #[cfg(target_os="macos")]
+        {
+            let contents=out.join("Ghost.app/Contents");
+            fs::create_dir_all(contents.join("Resources/Data")).unwrap();
+            fs::create_dir_all(contents.join("MacOS")).unwrap();
+            fs::write(contents.join("Info.plist"),"fixture").unwrap();
+        }
+        for f in ["game.loader.js","game.wasm","game.data"]{
+            fs::write(web.join("Build").join(f),"fixture").unwrap();
+        }
+        fs::write(web.join("index.html"),"newer web build").unwrap();
+        for engine in ["Unity","Auto"]{
+            assert!(discover(&root,engine).unwrap().unwrap().path.starts_with("Builds/Desktop/Ghost."));
+        }
+        assert_eq!(discover(&root,"Unity Web").unwrap().unwrap().path,"Builds/Web/index.html");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
     async fn nested_game_preview_and_qa_are_separate_and_local(){
+        let discover=|root:&Path|super::discover(root,"Auto");
         let root=std::env::temp_dir().join(format!("ugds-play-{}-{:?}",std::process::id(),SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos()));
         let game=root.join("src/game");
         fs::create_dir_all(&game).unwrap();

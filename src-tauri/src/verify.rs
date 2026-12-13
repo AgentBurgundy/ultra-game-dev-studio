@@ -31,7 +31,7 @@ pub fn history(store:&Store,project:i64)->Result<Vec<Run>,String>{
 fn bin(name:&str)->Result<PathBuf,String>{
     detect::find_on_path(name).filter(|p|p.is_absolute()).ok_or_else(||format!("{name} was not found on PATH."))
 }
-fn unity(root:&Path)->Result<PathBuf,String>{
+pub(crate) fn unity(root:&Path)->Result<PathBuf,String>{
     let p=sources::resolve(root,"ProjectSettings/ProjectVersion.txt")?;
     let s=std::fs::read_to_string(p).map_err(|e|e.to_string())?;
     let version=s.lines().find_map(|l|l.strip_prefix("m_EditorVersion: ")).ok_or("Missing Unity version.")?.trim();

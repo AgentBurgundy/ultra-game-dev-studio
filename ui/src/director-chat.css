@@ -120,3 +120,32 @@
   .director-tools {padding:6px 10px 9px}
   .director-bar,.details-heading {min-height:53px;padding-top:7px;padding-bottom:7px}
 }
+.brief-interview {display:flex;flex:1;min-height:0;flex-direction:column;width:min(760px,92%);margin:auto;padding-block:20px}
+.brief-interview header,.brief-interview footer,.brief-questions fieldset>div,.brief-progress {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.brief-interview header span {margin-left:auto;font:12px var(--mono);color:#c8baff}
+.brief-progress {flex-wrap:nowrap;padding:16px 0}
+.brief-progress i {flex:1;height:4px;border-radius:6px;background:#303044}
+.brief-progress i[data-done=true] {background:#b59aff}
+.brief-questions {overflow:auto;min-height:0;flex:1;scrollbar-width:thin}
+.brief-questions h2 {font-size:22px;outline:none;letter-spacing:-.5px;margin:4px 0}
+.brief-questions p,.brief-questions small {display:block;color:#b8b5cd;font-size:12px;line-height:1.5;margin:8px 0}
+.brief-questions fieldset {border:0;padding:10px 0;margin:15px 0 0;min-width:0}
+.brief-questions legend {font-size:14px;font-weight:600;padding:0}
+.brief-questions input {margin-top:8px;width:min(100%,480px);padding:8px 12px;background:#171826;color:inherit;border:1px solid #3f3e57;border-radius:7px}
+.brief-questions .deck-btn[aria-pressed=true],.director-room .interview-link {background:#35284f;border-color:#a78de3;color:#e0d5ff}
+.brief-interview footer {padding-top:14px;border-top:1px solid var(--line)}
+.brief-interview .launch {margin-left:auto}
+.brief-interview .finish-brief {color:#c1b3de}
+.model-settings {overflow-wrap:anywhere}
+.model-settings p,.model-settings small {font-size:12px;color:#b5b4cb;line-height:1.5}
+.model-settings .deck-btn[aria-pressed=true] {background:#392e56;color:#d6c9ff}
+.model-role {padding:13px 0;border-top:1px solid #343449}
+.model-role label>span {display:flex;align-items:center;gap:8px}
+.model-role strong,.model-role small {display:block;font-size:11px;line-height:1.5}
+.model-role strong {margin-top:7px;color:#bcaaff}
+.build-card .model-caption {color:#ae9ddb;font:11px/1.45 var(--mono);text-transform:none;letter-spacing:normal;overflow-wrap:anywhere}
+.director-actions {flex-wrap:wrap;justify-content:flex-end}
+.director-room .director-tabs {overflow-x:auto;scrollbar-width:thin;flex:none}
+.director-room .brief-interview footer .deck-btn {white-space:normal;min-height:32px;height:auto;padding-block:6px}
+.director-room .brief-interview footer .launch {min-height:33px}
+.director-room .details-scroll>.interview-link {width:100%}

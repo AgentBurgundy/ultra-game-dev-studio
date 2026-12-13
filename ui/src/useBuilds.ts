@@ -1,12 +1,14 @@
+import {unityEngine,buildEngine} from './planning';
 import {planningBoundary} from './briefContext';
 import {useEffect,useReducer,useRef} from 'react';
-import type {Project} from './types';
+import type {Project,AgentStatus,ConnectInfo} from './types';
+import {chooseModel,providers,readRouting,roleKey,routingEvent,type Selection} from './modelRouting';
 import {call,type GameIndex} from './game';
 import type {useBoard} from './deck';
 import {direction,getDetails,planBrief,reuseCurrentBuild,type Intent,type Line} from './design';
 import {compileBrief,isActive,roleOf,type Job} from './specialists';
 import {modelRoles,motionRoles,productionRoles,staffFor,staffingOrder,validModel} from './staffing';
-import {artDirection,blockedReport,entryPoints,findLinks,finished,hudSlot,needsArt,playableBuild,productionAssets,queueCommand,readyStep,schedule,stepSpec,targetFiles,type Links,type QueueOptions} from './workflow';
+import {artDirection,blockedReport,entryPoints,findLinks,finished,hudSlot,needsArt,playableBuild,productionAssets,queueCommand,readyStep,schedule,stepSpec,targetFiles,unityPlanIssue,unityProblem,type Links,type QueueOptions} from './workflow';
 
 type Run=QueueOptions&{
   assets?:string[]; linked?:boolean; id:number; project:number; artFirst:boolean; links:Links; active:boolean; stopped:boolean;
@@ -62,10 +64,21 @@ async function hasAsset(projectId:number,paths:string[],role:string){
   return false;
 }
 type Board=ReturnType<typeof useBoard>;
-export function useBuilds(project:Project|null,board:Board,index:GameIndex|null){
+export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,agents:AgentStatus[],live:{current:Record<string,ConnectInfo>}){
   const runs=useRef(new Map<number,Run>()).current;
   const [,render]=useReducer((n:number)=>n+1,0);
   const pid=project?.id;
+  const source=useRef({agents,pid});
+  source.current={agents,pid};
+  useEffect(()=>{
+    const update=()=>render();
+    window.addEventListener(routingEvent,update);
+    return ()=>window.removeEventListener(routingEvent,update);
+  },[]);
+  const catalog=(director:string,rows=board.rows)=>providers(source.current.agents,source.current.pid===pid?live.current:{},rows,director);
+  function route(role:string,director:Selection,rows=board.rows){
+    return chooseModel(role,readRouting(pid??0),catalog(director.agent,rows),director);
+  }
   const active=Array.from(runs.values()).find(r=>r.project===pid&&r.active);
   const get=(job:Job)=>{
     if(!runs.has(job.id)){
@@ -182,6 +195,8 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null)
         const staff=run.staff;
         const items=steps(parent,run);
         if(!items.length)throw Error('I couldn’t read a complete plan. No specialists started. Ask me to build again.');
+        const mismatch=unityPlanIssue(parent.spec.engine,items);
+        if(mismatch)throw Error(mismatch);
         if(run.testOnly&&items.some(t=>t.role!=='review'))throw Error('This was a playtest request. I declined an unexpected implementation step.');
         if(run.planOnly)return;
         if(retry){
@@ -240,8 +255,8 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null)
           if(!files.references.length)throw Error('The approved reference sheet is missing. Restore it before continuing.');
           if(files.fingerprint!==run.fingerprint){present(run,parent,files);return}
         }
-        const entry=entryPoints(index)[0];
-        if(entry)run.entry=entry;
+        const engine=parent.spec.engine==='Auto'?index.profile.engine:parent.spec.engine;
+        if(!unityEngine(engine)||!run.entry)run.entry=entryPoints(index,engine)[0];
         let missing=false;
         function rejectOutput(id:number,message:string){
           run.missing={...run.missing,[id]:message};
@@ -250,6 +265,14 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null)
         for(const [slot,child] of children.entries()){
           if(!child||!finished(child)||validated.has(child.id))continue;
           const role=child.spec.role;
+          if(items[slot].integration&&unityEngine(engine)){
+            const target=await call<{kind:string;path:string}|null>('latest_build',{projectId:p.id,engine});
+            const problem=unityProblem(index,engine,target);
+            if(problem)rejectOutput(child.id,problem);
+            else if(target)run.entry=target.path;
+            validated.add(child.id);
+            continue;
+          }
           if(![...modelRoles,'textures','rigging','animation'].includes(role)){
             if(productionRoles.includes(role)&&child.spec.scope&&!targetFiles(index,child.spec.scope).length){
               rejectOutput(child.id,'No project files found in '+child.spec.scope+'.');
@@ -271,7 +294,10 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null)
         const previous=step.dependsOn.map(n=>children[n-1]!);
         const assignment=step.role==='concept'&&run.feedback?{...step,goal:step.goal+'\nRevise the previous design. Open '+JSON.stringify(run.prior)+' and preserve those originals. Developer feedback:\n'+run.feedback}:step;
         const spec=stepSpec(parent,assignment,previous,p.path,index,direction(getDetails(p.id)),run.references);
-        spec.agent=agent;spec.model=model;
+        const pick=route(roleKey(step),{agent,model:model??null},rows);
+        if(pick.blocked)throw Error(pick.reason);
+        spec.agent=pick.agent;spec.model=pick.model;
+        if(run.entry&&unityEngine(engine)&&spec.role==='review')spec.prompt+='\nUnity target selected by Studio: '+JSON.stringify(run.entry);
         if(run.stopped)return;
         // Start one job per acknowledgement, then fill other free slots
         // immediately. The native hub arbitrates reservations across projects.
@@ -291,6 +317,9 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null)
     if(!project||project.id!==plan.spec.project_id||agent==='imported')throw Error('Choose a built-in Director provider for this project.');
     if(Array.from(runs.values()).some(r=>r.project===project.id&&r.active))throw Error('A build is already in progress. Stop it before starting another.');
     const previous=get(plan);
+    const choice=buildEngine(localStorage.getItem('engine-'+project.id)||'Auto',getDetails(project.id).planning,index?.profile.engine);
+    if((unityEngine(choice)||unityEngine(plan.spec.engine))&&choice!=='Auto'&&plan.spec.engine!==choice)
+      throw Error('The saved plan uses a different engine. Ask the Director for a new build with the current engine.');
     if(previous.review==='pending'&&!options.review&&!options.feedback)throw Error('Review the concept art before continuing.');
     const run={...previous,planOnly:false,staff:previous.staff??staffFor(undefined,''),...options};
     if(plan.status!=='review')run.linked=true;
@@ -385,8 +414,9 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null)
       const rows=await board.refresh();
       if(!rows)throw Error('I could not check the existing team. No new build was started.');
       const previous=milestone(rows);
-      if(previous&&!get(previous).complete)return resume(previous,agent,model);
-      if(mode==='resume'&&previous)throw Error('The last build is finished. Tell me what to add or change next.');
+      const changed=previous&&(unityEngine(engine)||unityEngine(previous.spec.engine))&&engine!=='Auto'&&previous.spec.engine!==engine;
+      if(previous&&!changed&&!get(previous).complete)return resume(previous,agent,model);
+      if(mode==='resume'&&previous&&!changed)throw Error('The last build is finished. Tell me what to add or change next.');
       if(mode==='resume'&&/^(?:continue|resume|proceed|carry on|keep going|go ahead|do it)[.!]*$/i.test(input)&&!lines.length)
         throw Error('There is no build to resume here. Describe the game you want to build.');
     }
@@ -394,14 +424,15 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null)
     // staffing as "build a game", even if it never names the deliverables.
     const briefRequest=mode==='resume'||reuse?'Build the playable game. '+input:input;
     const index=await inspect(project);
-    if(mode==='test'&&!entryPoints(index).length)throw Error('I found no game entry point in '+project.path+'. I’ll wait for a playable build.');
+    if(engine==='Auto')engine=index.profile.engine;
+    if(mode==='test'&&!entryPoints(index,engine).length)throw Error('I found no game entry point in '+project.path+'. I’ll wait for a playable build.');
     const goal=(mode==='test'?'Playtest':mode==='plan'?'Plan':'Build')+' · '+title;
     const description=notes+' '+lines.filter(l=>l.who==='you').map(l=>l.text).join(' ');
-    const profile={...index.profile,engine:engine==='Auto'?index.profile.engine:engine};
+    const profile={...index.profile,engine};
     const style=artDirection(input,description,profile.engine);
     const assets=mode==='test'?[]:productionAssets(briefRequest,description,{...index,profile});
     const ui=mode!=='test'&&playableBuild(briefRequest);
-    const artwork=mode!=='test'&&(needsArt(input,index)||!!assets.length);
+    const artwork=mode!=='test'&&(needsArt(input,{...index,profile})||!!assets.length);
     const post=ui&&style.format==='3d'&&!/\b(?:skip|without|no) post[- ]?processing\b/i.test(input);
     const constraints=mode==='test'?['Return only a single read-only review task. No implementation or production work.']:[
       artwork?'Start with a 2D concept sheet for the project.':'Reuse existing art and preserve working files. Skip new art production unless requested.',
@@ -411,15 +442,17 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null)
       artwork&&style.format==='3d'&&!style.sprites&&'This is a 3D game. For a playable character use character-3d for a standalone neutral-pose GLB even if a temporary player is drawn in code. Use model-3d for enemies and props, environment-3d for scenery. The studio staffs rigging, animation, technical-art and separately requested HUD art. Do not assign textures. The 2D sheet is for reference only.',
     ];
     const brief=planBrief(lines,briefRequest)+planningBoundary+[
-      ...constraints,'Working directory: '+project.path,'Existing entries: '+JSON.stringify(entryPoints(index).slice(0,5)),
+      ...constraints,'Working directory: '+project.path,'Existing entries: '+JSON.stringify(entryPoints(index,engine).slice(0,5)),
     ].filter(Boolean).join('\n');
-    const job=await board.launch({role:'orchestrator',scope:'',project_id:project.id,agent,model,engine,effort:roleOf('orchestrator').effort,goal,
+    const pick=route('orchestrator',{agent,model});
+    if(pick.blocked)throw Error(pick.reason);
+    const job=await board.launch({role:'orchestrator',scope:'',project_id:project.id,agent:pick.agent,model:pick.model,engine,effort:roleOf('orchestrator').effort,goal,
       prompt:compileBrief('orchestrator',engine,index.profile,notes,brief,'')});
-    begin(job,{artFirst:artwork,assets,ui,post,staff:staffFor(undefined,input),pixelHud:style.pixelHud,allowSprites:style.sprites,testOnly:mode==='test',planOnly:mode==='plan'});
+    begin(job,{artFirst:artwork,assets,ui,post,staff:staffFor(undefined,input),pixelHud:style.pixelHud,allowSprites:style.sprites,testOnly:mode==='test',planOnly:mode==='plan'},agent,model);
     return job.id;
   }
   const working=(ids:number[])=>Array.from(runs.values()).some(r=>ids.includes(r.project)&&r.active);
   const missingOutput=(id:number)=>Array.from(runs.values()).some(run=>run.project===pid&&run.missing?.[id]);
-  return {active,pending,latest,lastBuild,paused,get,steps,setHud,stop,remove,control,decide,begin,request,resume,board,working,missingOutput};
+  return {active,pending,latest,lastBuild,paused,get,steps,route,catalog,setHud,stop,remove,control,decide,begin,request,resume,board,working,missingOutput};
 }
 export type Builds=ReturnType<typeof useBuilds>;

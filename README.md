@@ -53,13 +53,24 @@ The Director picks specialists for your game. Independent tasks can run together
 | You want to… | In Studio |
 | --- | --- |
 | Explore a pitch | Choose **Expand my idea** or **Design the core loop**. Edit the brief in **Game details**. |
+| Plan a game | The Director asks about release, business model, controls, art and scope. Use **Game details** → **Edit game plan** to revisit answers. CrazyGames ad options appear only for that web host. |
+| Choose the team | Open **Team models** in Director. Use **Best available**, follow the Director, or choose a provider and model for the whole project or each role. |
+| Extend a game | Use **Import game** on the source folder. Start with **Local scan only** or review the optional read-only audit. Ask the Director to fix a specific interaction or add a level. |
 | Set the look | Review reference sheets in chat. Approve the art or describe what to change before modeling or sprite work starts. |
 | See what’s being built | Open **Assets** for models, images and shaders. Use **Command deck** to inspect individual assignments. |
 | Try the latest build | Choose **Play latest** when Studio finds a game entry point. Check **Playtests** for captured frames and reports. |
 
+### Unity projects
+
+Select **Unity** in the interview or in **Game details**. Studio looks for the standard project files at the root and a scene in `Assets`. **Play Unity** launches a native desktop player. **Open in Unity** opens the project with its matching installed editor when no player is available. A web-only Unity release needs an uncompressed Unity Web export with its loader, data and WebAssembly files. An unrelated HTML game cannot satisfy the Unity launch or QA checks.
+
+### How model selection works
+
+**Best available** favors stronger model tiers and matches provider descriptions to each assignment. These are estimates. Check the reason below each role in **Team models**. If Studio lacks a usable ranking, it follows the Director. Use **Connect installed providers** to see available models. Assignments that have started keep their existing session. Expand a task to compare its request with the model recorded for the session.
+
 ### Working locally
 
-Studio stores project records and chat history locally. Agent turns send relevant context to the provider you select and can incur usage charges. Capabilities vary by provider. Generated reference sheets need image generation access.
+Studio stores project records and chat history locally. Agent turns send relevant context to the selected providers and can incur usage charges. Automatic selection can use different providers for different roles. Pin the team to a provider to keep work with that provider. Capabilities vary by provider. Generated reference sheets need image generation access.
 
 Agents can modify files and run commands. Use a dedicated folder or a version-controlled checkout and review permission requests before approving them. Removing a project from Studio clears its local records and leaves the game files on disk.
 

@@ -1,5 +1,6 @@
 import {Banner,type Branding} from './branding';
 import {direction,getDetails} from './design';
+import {saveEngine,buildEngine} from './planning';
 import type {Builds} from './useBuilds';
 import {jobLabel,taskTitle,testContext} from './workflow';
 import {call,type GameIndex} from './game';
@@ -93,7 +94,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
  const [engine,setEngine]=useState(()=>localStorage.getItem('engine-'+project?.id)??'Auto');
  const details=getDetails(project?.id??0);
  const notes=direction({...details,notes:rawNotes});
- const actual=engine==='Auto'?profile.engine:engine;
+ const actual=buildEngine(engine,details.planning,profile.engine);
  const artReview=builds.pending&&Object.values(builds.get(builds.pending).links);
  const label=(j:Job)=>builds.missingOutput(j.id)?'Missing output':jobLabel(j,j.spec.role==='concept'&&artReview?.includes(j.id));
  function pill(j:Job){
@@ -178,7 +179,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
        <label>Specialist spend limit in USD<input type="number" min="0" step="0.1" value={budget} onChange={e=>setBudget(e.target.value)} placeholder="No limit"/></label>
        <p>Blocks new specialist launches once recorded estimates reach the limit or a turn is unpriced. In-flight tasks can exceed it. Leave blank to disable.</p>
        <p>Detected files and folders</p><div className="markers">{profile.markers.length?profile.markers.map(f=><code key={f}>{f}</code>):'No known project markers yet'}</div>
-       <div className="deck-actions"><button className="launch" onClick={()=>{localStorage.setItem('budget-'+project?.id,budget);localStorage.setItem('direction-'+project?.id,rawNotes);localStorage.setItem('engine-'+project?.id,engine);close()}}>Save brief</button></div>
+       <div className="deck-actions"><button className="launch" onClick={()=>{localStorage.setItem('budget-'+project?.id,budget);localStorage.setItem('direction-'+project?.id,rawNotes);saveEngine(project!.id,engine);close()}}>Save brief</button></div>
      </div>}
      {sheet?.kind==='task'&&project&&<LaunchForm git={git} initial={sheet.draft} {...{project,agents,profile,notes,models,rows,starting}} engine={actual}
        launch={async (s,isolate)=>{if(starting)return;setStarting(true);try{
@@ -186,7 +187,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
            if(running.some(j=>!advisory(j.spec.role)))throw Error('Gameplay work is still running. The Director checks the files before starting QA.');
            const index=await call<GameIndex>('inspect_game',{path:project.path});
            if(!index.entries.length&&!index.profile.markers.length)throw Error('No game files found for this review.');
-           const files=testContext(project.path,index,[]);
+           const files=testContext(project.path,index,[],s.engine);
            s={...s,prompt:s.prompt+'\n'+files};
          }
          const id=await board.start(s,isolate);setFilter('All');inspect(id);
@@ -215,7 +216,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
  </div>;
 }
 function EngineSelect({value,change,profile}:{value:string;change:(s:string)=>void;profile:Profile}){
- return <select value={value} onChange={e=>change(e.target.value)}>{ENGINES.map(n=><option key={n} value={n}>{n==='Auto'&&profile.engine!=='Auto'?'Auto · '+profile.engine:n}</option>)}</select>
+ return <select value={value} onChange={e=>change(e.target.value)}>{Array.from(new Set([...ENGINES,value])).map(n=><option key={n} value={n}>{n==='Auto'&&profile.engine!=='Auto'?'Auto · '+profile.engine:n}</option>)}</select>
 }
 function LaunchForm({git,initial,project,agents,profile,notes,models,rows,engine,launch,starting}:{
  initial:Draft;project:Project;agents:AgentStatus[];profile:Profile;notes:string;models:Props['models'];rows:Job[];engine:string;git:boolean;launch:(s:Spec,isolate:boolean)=>void;starting:boolean
