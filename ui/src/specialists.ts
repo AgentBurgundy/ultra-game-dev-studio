@@ -1,3 +1,5 @@
+import {pixelBrief} from './pixelArt.ts';
+
 export type Profile = {engine:string;markers:string[];checks:string[]};
 export type Spec = {project_id:number; role:string; agent:string; model:string|null; effort:string; goal:string; prompt:string; scope:string; engine:string};
 export type Job = {tree?:string;applied?:boolean;id:number;spec:Spec;started:number;ended:number|null;status:string;activity:string;reply:string;warnings:string[];models:string[];
@@ -40,7 +42,7 @@ Allowed role IDs: code, world, model-3d, character-3d, environment-3d, rigging, 
   {id:'audio',name:'Sound designer',hint:'Sound cues & ambience',color:'#89cbff',effort:'medium',example:'Create movement cues and spatial ambience.',
     rule:"Design an identifiable cue for the most important player event. Distinguish anticipation, success and failure by rhythm or timbre. Use original assets or local synthesis. Bind one onset per real event, limit voices and vary repeats without masking the lead cue. Handle mute, pause, restart and cleanup. On web unlock audio on user input. Test rapid retriggers and muted play. Provide the event map and name the visual equivalent of any essential cue."},
   {id:'textures',name:'Pixel artist',hint:'Sprites & textures',color:'#ffdb80',effort:'medium',example:'Create an eight-frame idle sprite sheet for the courier using the project palette.',
-    rule:"Build a real transparent PNG atlas matched to the reference. Preserve silhouette, palette, light direction and consistent scale. Align each cell to the same origin, include bleed protection and check edges over light and dark backgrounds at native size. Provide exact cell dimensions, padding, named rows or rectangles, pivots and import settings. A prompt, script or slicing map alone is incomplete."},
+    rule:"Deliver real game-ready PNG art matched to the reference. Use transparency where needed. Preserve the project scale, palette and light direction. Align cells to a consistent origin, include bleed protection and check edges over light and dark backgrounds at native size. Supply exact cell dimensions, padding, named rows or rectangles, pivots and import settings. A prompt, script or slicing map alone is incomplete."},
   {id:'shaders',name:'VFX artist',hint:'Shaders & lighting',color:'#aeaeff',effort:'medium',example:'Make the checkpoint glow readable in daylight on low-end devices.',
     rule:"Tie each effect to a specific gameplay event. Time its onset, peak and decay so the cause reads and the next decision remains visible. Respect the installed renderer and shader conventions. Use supported materials and effects on Roblox. Inspect compilation, depth, alpha sorting, overdraw and pooled lifetime. Compare matching frames with effects on and off at the play camera and check a low-cost fallback."},
   {id:'post-process',name:'Post-processing',hint:'Color, bloom & clarity',color:'#79e4d3',effort:'medium',example:'Tune the night scene so highlights glow while the player and objectives stay clear.',
@@ -82,7 +84,7 @@ export function suggest(goal:string){
     ['environment-3d',/\b3d environment\b/i],
     ['interface',/\b(hud|menu|ui|button|inventory screen|interface|onboarding)\b/i],
     ['shaders',/\b(shader\w*|glsl|hlsl|lighting|particles?|vfx|glow)\b/i],
-    ['textures',/\b(sprite\w*|pixel art|2d|texture\w*|tileset|icons?)\b/i],
+    ['textures',/\b(sprite\w*|pixel[- ]?art|2d|texture\w*|tileset|icons?)\b/i],
     ['concept',/\b(concept art|reference sheets?|character turnaround|model sheets?)\b/i],
     ['model-3d',/\b(3d|model\w*|mesh\w*|blender|glb|props?|low.poly)\b/i],
     ['branding',/\b(brand(?:ing)?|cover art|game icon|key art)\b/i],
@@ -114,13 +116,14 @@ function reporting(role:string) {
   return 'Check the result with available tools, correct the most important in-scope defect and repeat the check if needed. Never invent observations. If a required input or deliverable is missing, start with BLOCKED: and the exact reason. Otherwise lead with the actual output paths and the interface, units or settings the next specialist needs. Then give the check performed and observed result, ending with gaps or unrun checks. Keep this handoff concise.';
 }
 
-export function compileBrief(role:string,engine:string,profile:Profile,notes:string,goal:string,scope:string,options:{integration?:boolean;coordinated?:boolean}={}){
+export function compileBrief(role:string,engine:string,profile:Profile,notes:string,goal:string,scope:string,options:{integration?:boolean;coordinated?:{goal:string;design:string}}={}){
   const r=roleOf(role);
   const target=engine==='Auto'&&profile.engine?profile.engine:engine;
   const wiring=role==='code'&&!!options.integration;
   return [
     'Role - '+(wiring?'Integration engineer':r.name)+' on a game development team.',
     wiring?integrationRule:r.rule,
+    pixelBrief(role,target,options.coordinated?.goal??goal,scope,notes+'\n'+(options.coordinated?.design??''),wiring),
     !options.coordinated&&['model-3d','character-3d','environment-3d','textures'].includes(role)?
       'Use supplied references first. For a new design without references, use an authorized 2D image generator for a consistent design sheet within scope. If unavailable, report BLOCKED: with the limitation.':'',
     'Engine - '+target+'. '+(advisory(role)&&role!=='review'?'Confirm conventions from local manifests without running the game.':

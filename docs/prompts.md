@@ -516,18 +516,19 @@ Sources:
 Template:
 
 ```text
-{{subject}}, {{view}} view, {{frames}} frames of a {{action}} in a {{grid}} grid, {{style}}, {{palette}}, every frame the same size and the same scale, the character centred in its cell and fully inside it, flat {{background}} background, no text, no borders, no drop shadow
+One character, {{subject}}, in a fixed {{view}} view. Draw {{frames}} distinct poses of a {{action}} in playback order, left to right then down. Keep the same identifying shapes, proportions, facing direction and light source. {{style}}. Use {{palette}}. Equal {{cell}} pixel cells on a {{grid}} grid. Keep every frame the same scale, with a common ground line and a fixed pivot. Leave clear space around the whole silhouette. Flat {{background}} background, no text, no cell borders, no drop shadow.
 ```
 
 Slots:
 
-- Subject (one character): `a small lighthouse keeper`
+- Subject (one character and a distinctive shape): `a small lighthouse keeper in a bell-shaped raincoat with a swinging brass lantern`
 - View (same in every frame): `side` — one of: side | front | three-quarter
-- Frames (four to eight survives best): `8`
-- Action (one motion): `walk cycle`
+- Cell size (width by height in native pixels): `32 by 32`
+- Frames (match the grid capacity): `8`
+- Action (one motion and its key poses): `walk cycle with alternating contact, down, passing and up poses on each leg`
 - Grid (columns by rows): `4 by 2`
-- Style (the look): `pixel art with crisp edges`
-- Palette (how many colours): `six colours with dark outlines`
+- Style (how to draw at native size): `Side-lit pixel art with crisp edges, clean pixel clusters, clear gaps between limbs, no gradients or soft edges`
+- Palette (shared across every pose): `deep indigo shadows, ochre midtones, warm yellow highlights and one pale light accent`
 - Background (flat, so it can be keyed or cut): `transparent` — one of: transparent | solid magenta | solid white
 
 From the docs:
@@ -541,9 +542,9 @@ From the docs:
 
 Studio rules:
 
-- Four to eight frames is the most that survives one generation. Beyond that the cells drift in size.
-- Slice the sheet once and look at every cell before wiring it up. One frame with a shifted baseline shows as a jitter in the whole loop.
-- Save the prompt and the seed. A sheet that works is the reference for the next one.
+- Finish one pose at native size first. Reuse that image as the reference for each short motion, keeping the same silhouette landmarks and palette.
+- Pack the finished frames on an exact grid. Reopen the exported sheet and play it at game speed. Check ground contact, cropping, palette drift and the loop seam.
+- Compare the sheet at 1x with the game in motion. If only the game looks blurry, check texture filtering, atlas slicing and final scale.
 
 Sources:
 
@@ -563,13 +564,14 @@ Sources:
 Template:
 
 ```text
-A single {{size}} pixel-art tile of {{subject}}, top-down view, {{palette}}, crisp hard edges with no anti-aliasing, no gradients, no text, flat {{background}} background, the pattern continues to every edge so the tile can repeat
+A single {{size}} pixel-art tile of {{subject}}. {{view}}. Use {{palette}}, one light direction, simple connected pixel clusters and crisp edges. Keep contrast low inside the tile. Avoid stray dots, gradients and distinct centre marks that reveal repetition. Flat {{background}} background, no text or tile borders.
 ```
 
 Slots:
 
 - Size (the cell size in pixels): `32 by 32`
-- Subject (one tile, not a strip): `cracked stone paving with moss in the joints`
+- Subject (one tile): `cracked stone with moss in the joints`
+- Tile use (camera and repeat direction): `Side view for a platformer. Keep the walkable edge continuous and repeat seamlessly left to right` — one of: Side view for a platformer. Keep the walkable edge continuous and repeat seamlessly left to right | Top-down view. Match opposite edges for a seamless repeat in both directions
 - Palette (one ramp): `five colours from one ramp`
 - Background (flat): `transparent` — one of: transparent | solid magenta
 
@@ -582,8 +584,8 @@ From the docs:
 
 Studio rules:
 
-- Ask for one tile, never a strip. A strip has edges, and edges break a seamless repeat.
-- Check the repeat by tiling the image four times before using it.
+- Preview the result in a 3 by 3 repeat. For a platform, repeat the top row horizontally over matching fill and check both end caps.
+- Place the player on the surface at the real camera scale. Keep the landing line visible against the busiest background.
 
 Sources:
 

@@ -59,22 +59,27 @@ export function artDirection(input:string,description:string,engine:string){
   const dimension=(s:string)=>{
     const text=clean(s);
     if(/\b(3[- ]?d|third.person|first.person|three\.js|glb)\b/i.test(text))return '3d';
-    if(/\b(2[- ]?d|pixel art)\b/i.test(text))return '2d';
+    if(/\b(2[- ]?d|pixel[- ]?art)\b/i.test(text))return '2d';
   };
   const format=dimension(input)||dimension(description)||dimension(engine);
   const avoid=/\b(no|skip|without|avoid|don['’]?t (?:use|need)) (?:any |the )?(?:sprites?|pixel\b)/i;
   const pixelHud=!avoid.test(input)&&!!(input.match(hud)||(!avoid.test(description)&&description.match(hud)));
-  const sprites=!avoid.test(input)&&(format==='2d'||/\b(sprite[s]?|spritesheets?|pixel art|tileset[s]?)\b/i.test(clean(input)));
+  const sprites=!avoid.test(input)&&(format==='2d'||/\b(sprite[s]?|spritesheets?|pixel[- ]?art|tileset[s]?)\b/i.test(clean(input)));
   return {format,sprites,pixelHud};
+}
+function gameRequest(input:string){
+  if(/\b(game|poc|prototype|proof of concept|build it|continue (the )?build|first playable|vertical slice)\b/i.test(input))return true;
+  // "Make a platformer" requests the game. "Draw tiles for my platformer" doesn't.
+  const title=input.split(/\bplatformer\b/i);
+  return title.length>1&&!/\b(?:for|of|in|to|on|fix|debug|edit|replace|redraw|polish|update|improve|draw|animate|rework)\b/i.test(title[0]);
 }
 export function playableBuild(input:string){
   if(/\b(?:no (?:ui|hud)|skip (?:the )?(?:ui|hud)|(?:art|branding|qa|assets?|code|gameplay|models?|sprites?|concept) only|fix|debug|playtest)\b/i.test(input))return false;
-  return /\b(game|poc|prototype|proof of concept|build it|continue (the )?build|first playable|vertical slice)\b/i.test(input);
+  return gameRequest(input);
 }
 export function productionAssets(input:string,description:string,index:GameIndex){
   if(/\b(skip (the )?(art|references?)|no (art|images|models)|code only|text.only|qa only|branding only)\b/i.test(input))return [];
-  const game=/\b(game|poc|prototype|proof of concept|build it|continue (the )?build|first playable|vertical slice)\b/i.test(input);
-  if(!game)return [];
+  if(!gameRequest(input))return [];
   const {format,sprites}=artDirection(input,description,index.profile.engine);
   const result:string[]=[];
   if(format==='3d'&&!index.entries.some(e=>e.kind==='GLB'))result.push('model-3d');
@@ -280,7 +285,6 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
     if(asset)paths.sort((a,b)=>Number(asset.test(b))-Number(asset.test(a)));
     return paths.slice(0,8);
   });
-  const uiAtlas=role==='textures'&&scope.startsWith('Art/UI/');
   const task=[
     goal,context,
     review?'Inspect game-only screenshots at launch, during the signature action and after failure or retry. During extended play sample every 20-30 seconds. Prefer Studio captures when provided. Save extra game-only PNGs under Playtests/Captures/plan-'+plan.id+'/. Never capture unrelated windows.':'',
@@ -288,7 +292,6 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
     role==='animation'?'Export the supplied skinned character with functioning skeletal animation clips. Validate the tracks against its actual joints.':'',
     wiring&&has('animation')?'Use the final animated GLBs for the player and relevant enemies. Bind clips to real simulation state, including recovery and restart. '+(has('technical-art')?'Use the delivered character controller.':''):'',
     review&&has('animation')?'Check the skinned player and enemies in motion during a real playthrough. Verify transitions, foot contact and reset. Compare the on-screen model with the supplied asset, including during an interaction.':'',
-    role==='textures'?(uiAtlas?'Deliver a static HUD icon atlas with a named rectangle map. Check each icon at its intended size. Do not add characters or animation frames.':'Deliver a PNG sprite sheet or effect atlas with multiple frames. Report timing and check loop seams, cropping and pivot drift during playback.')+' Include sprite or atlas in the filename.':'',
     role==='interface'?'Implement working UI files with an explicit API for live state and input. Use any supplied UI atlas. No mock data or static mockups.':'',
     review&&has('interface')?'Test HUD legibility, state updates and menu inputs in the running build. Capture the HUD over the busiest action.':'',
     has('post-process')?(review?'Compare the same scene with post-processing enabled and disabled. Check readability and frame cost.':wiring?'Connect the post-processing pass with resize, cleanup and low-cost toggle. Preserve UI clarity.':''):'',
@@ -303,9 +306,9 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
 
   // The native host accepts 40,000 UTF-8 bytes. Keep scope, goals and references
   // intact. Share the remaining space among design, real paths and evidence.
-  let prompt=compileBrief(role,engine,index.profile,notes,task,scope,{integration:wiring,coordinated:true});
-  const remaining=()=>Math.max(0,39000-bytes(prompt));
   const design=designContext(plan);
+  let prompt=compileBrief(role,engine,index.profile,notes,task,scope,{integration:wiring,coordinated:{goal,design}});
+  const remaining=()=>Math.max(0,39000-bytes(prompt));
   if(design&&remaining()>256)prompt+='\n\n'+shorten(design,Math.min(remaining(),12000));
   if(!review&&groups.some(g=>g.length)&&remaining()>256){
     prompt+='\n\nDependency files on disk (verify usage): '+fileList(groups,Math.min(5000,remaining()-90));

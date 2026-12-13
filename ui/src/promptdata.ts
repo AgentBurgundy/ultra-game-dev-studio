@@ -465,15 +465,16 @@ export const RECIPES: Recipe[] = [
     limit: null,
     limitNote: 'No vendor publishes a limit for this use. Keep the prompt to the cell layout and the look.',
     template:
-      '{{subject}}, {{view}} view, {{frames}} frames of a {{action}} in a {{grid}} grid, {{style}}, {{palette}}, every frame the same size and the same scale, the character centred in its cell and fully inside it, flat {{background}} background, no text, no borders, no drop shadow',
+      'One character, {{subject}}, in a fixed {{view}} view. Draw {{frames}} distinct poses of a {{action}} in playback order, left to right then down. Keep the same identifying shapes, proportions, facing direction and light source. {{style}}. Use {{palette}}. Equal {{cell}} pixel cells on a {{grid}} grid. Keep every frame the same scale, with a common ground line and a fixed pivot. Leave clear space around the whole silhouette. Flat {{background}} background, no text, no cell borders, no drop shadow.',
     slots: [
-      { id: 'subject', label: 'Subject', hint: 'one character', value: 'a small lighthouse keeper' },
+      { id: 'subject', label: 'Subject', hint: 'one character and a distinctive shape', value: 'a small lighthouse keeper in a bell-shaped raincoat with a swinging brass lantern' },
       { id: 'view', label: 'View', hint: 'same in every frame', value: 'side', options: ['side', 'front', 'three-quarter'] },
-      { id: 'frames', label: 'Frames', hint: 'four to eight survives best', value: '8' },
-      { id: 'action', label: 'Action', hint: 'one motion', value: 'walk cycle' },
+      { id: 'cell', label: 'Cell size', hint: 'width by height in native pixels', value: '32 by 32' },
+      { id: 'frames', label: 'Frames', hint: 'match the grid capacity', value: '8' },
+      { id: 'action', label: 'Action', hint: 'one motion and its key poses', value: 'walk cycle with alternating contact, down, passing and up poses on each leg' },
       { id: 'grid', label: 'Grid', hint: 'columns by rows', value: '4 by 2' },
-      { id: 'style', label: 'Style', hint: 'the look', value: 'pixel art with crisp edges' },
-      { id: 'palette', label: 'Palette', hint: 'how many colours', value: 'six colours with dark outlines' },
+      { id: 'style', label: 'Style', hint: 'how to draw at native size', value: 'Side-lit pixel art with crisp edges, clean pixel clusters, clear gaps between limbs, no gradients or soft edges' },
+      { id: 'palette', label: 'Palette', hint: 'shared across every pose', value: 'deep indigo shadows, ochre midtones, warm yellow highlights and one pale light accent' },
       { id: 'background', label: 'Background', hint: 'flat, so it can be keyed or cut', value: 'transparent', options: ['transparent', 'solid magenta', 'solid white'] },
     ],
     negative: null,
@@ -487,9 +488,9 @@ export const RECIPES: Recipe[] = [
       "Aseprite's command line exports a sheet with border padding, shape padding and edge extrusion, and writes frame data as JSON.",
     ],
     tips: [
-      'Four to eight frames is the most that survives one generation. Beyond that the cells drift in size.',
-      'Slice the sheet once and look at every cell before wiring it up. One frame with a shifted baseline shows as a jitter in the whole loop.',
-      'Save the prompt and the seed. A sheet that works is the reference for the next one.',
+      'Finish one pose at native size first. Reuse that image as the reference for each short motion, keeping the same silhouette landmarks and palette.',
+      'Pack the finished frames on an exact grid. Reopen the exported sheet and play it at game speed. Check ground contact, cropping, palette drift and the loop seam.',
+      'Compare the sheet at 1x with the game in motion. If only the game looks blurry, check texture filtering, atlas slicing and final scale.',
     ],
     sources: [
       { label: 'OpenAI image generation guide', url: 'https://developers.openai.com/api/docs/guides/image-generation.md' },
@@ -509,10 +510,14 @@ export const RECIPES: Recipe[] = [
     limit: null,
     limitNote: 'No vendor publishes a limit for this use.',
     template:
-      'A single {{size}} pixel-art tile of {{subject}}, top-down view, {{palette}}, crisp hard edges with no anti-aliasing, no gradients, no text, flat {{background}} background, the pattern continues to every edge so the tile can repeat',
+      'A single {{size}} pixel-art tile of {{subject}}. {{view}}. Use {{palette}}, one light direction, simple connected pixel clusters and crisp edges. Keep contrast low inside the tile. Avoid stray dots, gradients and distinct centre marks that reveal repetition. Flat {{background}} background, no text or tile borders.',
     slots: [
       { id: 'size', label: 'Size', hint: 'the cell size in pixels', value: '32 by 32' },
-      { id: 'subject', label: 'Subject', hint: 'one tile, not a strip', value: 'cracked stone paving with moss in the joints' },
+      { id: 'subject', label: 'Subject', hint: 'one tile', value: 'cracked stone with moss in the joints' },
+      { id: 'view', label: 'Tile use', hint: 'camera and repeat direction', value: 'Side view for a platformer. Keep the walkable edge continuous and repeat seamlessly left to right', options: [
+        'Side view for a platformer. Keep the walkable edge continuous and repeat seamlessly left to right',
+        'Top-down view. Match opposite edges for a seamless repeat in both directions',
+      ] },
       { id: 'palette', label: 'Palette', hint: 'one ramp', value: 'five colours from one ramp' },
       { id: 'background', label: 'Background', hint: 'flat', value: 'transparent', options: ['transparent', 'solid magenta'] },
     ],
@@ -525,8 +530,8 @@ export const RECIPES: Recipe[] = [
       'Godot: TEXTURE_FILTER_NEAREST reads the nearest pixel only, and Detect 3D compression damages pixel art, so import it lossless.',
     ],
     tips: [
-      'Ask for one tile, never a strip. A strip has edges, and edges break a seamless repeat.',
-      'Check the repeat by tiling the image four times before using it.',
+      'Preview the result in a 3 by 3 repeat. For a platform, repeat the top row horizontally over matching fill and check both end caps.',
+      'Place the player on the surface at the real camera scale. Keep the landing line visible against the busiest background.',
     ],
     sources: [
       { label: 'Tiled: editing tilesets', url: 'https://doc.mapeditor.org/en/stable/manual/editing-tilesets/' },

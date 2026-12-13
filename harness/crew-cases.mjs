@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {planBrief} from '../ui/src/design.ts';
 import {compileBrief,ROLES} from '../ui/src/specialists.ts';
-import {schedule,stepSpec,jobLabel} from '../ui/src/workflow.ts';
+import {schedule,stepSpec,jobLabel,productionAssets} from '../ui/src/workflow.ts';
 
 const root='/Games/Neon Ronin';
 const profile={engine:'three.js',checks:[],markers:['package.json']};
@@ -137,4 +137,71 @@ test('all role briefs keep the project boundaries and are free of control charac
     assert.match(text,/Never expose credentials/);
     assert.ok(Buffer.byteLength(text)<5000,r.name);
   }
+});
+
+test('a pixel-art platformer gets a sprite job and one visual direction from concept through playtest',()=>{
+  const request='Build a 2D pixel-art platformer about a night ferry.';
+  const j=plan();
+  j.spec.prompt=compileBrief('orchestrator','three.js',profile,'',planBrief([],request),'');
+  assert.match(j.spec.prompt,/tile size/);
+  j.reply=JSON.stringify({tasks:[task('code','Make the player jump','src/game/input.mjs'),task('review','Check the crossing')]});
+  const assets=productionAssets(request,'',index);
+  assert.deepEqual(assets,['textures']);
+  assert.deepEqual(productionAssets('Make a pixel-art platformer','',index),['textures']);
+  assert.deepEqual(productionAssets('Build a 2D platformer, code only','',index),[]);
+  assert.deepEqual(productionAssets('Draw a tileset for my 2D platformer','',index),[]);
+  assert.deepEqual(productionAssets('Polish my 2D platformer sprites','',index),[]);
+  const queue=schedule(j,true,assets,{staff:{automatic:true}});
+  const brief=(role,wire=false)=>{
+    const t=queue.find(t=>t.role===role&&!!t.integration===wire);
+    assert.ok(t,role);
+    return compile(t,[],j).prompt;
+  };
+  assert.match(brief('concept'),/gameplay crop/);
+  assert.match(brief('concept'),/256 pixels/);
+  const art=brief('textures');
+  for(const pattern of [/references\/train.png/,/master pose/,/clusters/,/flight/,/landing/,/pivot/,/native size/,/frame durations/])assert.match(art,pattern);
+  assert.match(brief('code',true),/NearestFilter/);
+  assert.match(brief('review'),/foot sliding/);
+  assert.doesNotMatch(brief('review'),/edit the atlas/);
+});
+
+test('a terrain-only assignment asks for a tiled repeat and no character animation',()=>{
+  const {prompt}=compile(task('textures','Paint mossy platform tiles for the 2D pixel-art platformer','Art/Terrain'),[],plan({spec:{...plan().spec,prompt:'Assignment\nCurrent developer request\nBuild a pixel-art platformer'}}));
+  assert.match(prompt,/3 by 3/);
+  assert.match(prompt,/walkable edge/);
+  assert.doesNotMatch(prompt,/multiple frames|run cycle|master pose|frame durations|pivot drift/);
+});
+
+test('the pixel artist can draw a mixed set, static icons or effects without mixing their instructions',()=>{
+  const brief=(goal,scope='Art')=>compileBrief('textures','Unity',profile,'',goal,scope);
+  const mixed=brief('Create both a hero run cycle and matching terrain tiles for a pixel-art platformer');
+  assert.match(mixed,/master pose/);
+  assert.match(mixed,/3 by 3/);
+  const icons=brief('Draw a static HUD icon atlas for a pixel-art platformer');
+  assert.match(icons,/rectangle map/);
+  assert.doesNotMatch(icons,/run cycle|master pose|frame durations/);
+  const fx=brief('Make a sprite sheet of animated sparks for a 3D game');
+  assert.match(fx,/loop seams/);
+  assert.doesNotMatch(fx,/master pose|run cycle/);
+  const scene=brief('Draw parallax scenery for a pixel-art platformer');
+  assert.match(scene,/scrolling join/);
+  assert.doesNotMatch(scene,/master pose|multiple frames/);
+});
+
+test('explicit style, camera and project scale survive prompt selection',()=>{
+  const manual=(role,notes,goal)=>compileBrief(role,'Unity',profile,notes,goal,'Art');
+  const pixel=manual('textures','Top-down pixel art. Preserve the 48x48 cells.','Animate the courier walk cycle');
+  assert.match(pixel,/48x48/);
+  assert.match(pixel,/clusters/);
+  assert.doesNotMatch(pixel,/side view|16x16|32x32|ledge|jump apex/);
+  for(const notes of ['A hand-painted 2D platformer','2D platformer, no pixel art','A vector platformer']){
+    const painted=manual('textures',notes,'Animate a character sprite');
+    assert.doesNotMatch(painted,/pixel clusters|pixel grid|NearestFilter/);
+    assert.match(painted,/pivot/);
+  }
+  const three=manual('code','3D game with pixel art HUD','Build movement');
+  assert.doesNotMatch(three,/pixel grid|NearestFilter|pixel camera/);
+  const unity=manual('code','2D pixel art platformer','Build movement');
+  assert.match(unity,/Point/);
 });
