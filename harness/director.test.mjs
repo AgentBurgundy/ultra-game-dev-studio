@@ -60,7 +60,15 @@ test('independent plan steps may run together and dependencies must refer backwa
   assert.equal(parse([{...a,dependsOn:[2]},b]).length,0);
 });
 
-import {schedule,readyStep,findLinks,productionAssets,queueCommand,stepSpec,testContext,entryPoints,taskTitle,taskSummary,artDirection} from '../ui/src/workflow.ts';
+import {concise,schedule,readyStep,findLinks,productionAssets,queueCommand,stepSpec,testContext,entryPoints,taskTitle,taskSummary,artDirection} from '../ui/src/workflow.ts';
+
+test('task labels preserve punctuation, filenames and line breaks on older WebKit',()=>{
+  assert.equal(concise('**Build** game.js first. Then test.'),'Build game.js first.');
+  assert.equal(concise('Ready?!  Next step.'),'Ready?!');
+  assert.equal(concise('Add a dash\r\nAdd a wall run'),'Add a dash');
+  assert.equal(concise('Ready? Check again.'),'Ready?');
+  assert.equal(concise(''), '');
+});
 
 const example={id:42,status:'review',spec:{goal:'Plan the first playable prototype. '+('extra chat '.repeat(500)),project_id:3,agent:'codex',model:null,engine:'three.js',role:'orchestrator',prompt:'Assignment\nNeon rain'},
   reply:'Inspecting… '+JSON.stringify({tasks:[{role:'code',scope:'src/game',goal:'Create movement.'},{role:'world',scope:'src/world',goal:'Wire up districts.',dependsOn:[1]},{role:'review',scope:'',goal:'Test route.',dependsOn:[]}]})};

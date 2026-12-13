@@ -5,7 +5,10 @@ import {modelRoles,productionRoles,withStaff,type Assignment,type Staff} from '.
 export type Step=ReturnType<typeof parsePlan>[number];
 export type Links=Record<number,number>;
 export function concise(text:string,max=86){
-  const plain=text.replace(/[*#\x60_]+/g,'').trim().split(/\r?\n|(?<=[.!?])\s+/)[0];
+  // Older macOS 13 WebKit cannot parse regular expression lookbehind.
+  const line=text.replace(/[*#\x60_]+/g,'').trim().split(/\r?\n/,1)[0];
+  const end=line.search(/[.!?]\s/);
+  const plain=end<0?line:line.slice(0,end+1);
   return plain.length<=max?plain:plain.slice(0,max-1).replace(/\s+\S*$/,'')+'…';
 }
 export function taskTitle(j:Job){

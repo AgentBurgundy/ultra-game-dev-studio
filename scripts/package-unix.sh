@@ -68,7 +68,8 @@ EOF
     iconutil -c icns "$stage/Studio.iconset" -o "$contents/Resources/Studio.icns"
     executable="$contents/MacOS/$bin"
     lipo -create "src-tauri/target/release/$bin" "src-tauri/target/x86_64-apple-darwin/release/$bin" -output "$executable"
-    lipo -verify_arch x86_64 arm64 "$executable"
+    lipo "$executable" -archs
+    lipo "$executable" -verify_arch x86_64 arm64
     cat > "$contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -54,6 +54,9 @@ test('every desktop package has a stable download, updater target and release as
   for(const name of ['Ultra-Studio-Linux-x64.deb','Ultra-Studio-Linux-x64.tar.gz','Ultra-Studio-macOS-universal.dmg']){
     for(const file of files)assert.ok(readFileSync(join(root,file),'utf8').includes(name),file+' must reference '+name);
   }
+  const macScript=readFileSync(join(root,'scripts/package-unix.sh'),'utf8');
+  assert.match(macScript,/lipo "\$executable" -verify_arch x86_64 arm64\s*$/m);
   const workflow=readFileSync(join(root,'.github/workflows/ci.yml'),'utf8');
   for(const platform of ['windows','linux','macos'])assert.ok(workflow.includes('platform: '+platform));
+  assert.match(workflow,/macos-\d+-intel[\s\S]*?hdiutil attach[\s\S]*?node scripts\/smoke-unix\.mjs/);
 });

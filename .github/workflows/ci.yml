@@ -51,6 +51,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check versioning and release packaging
         run: node --test harness/release.test.mjs
@@ -85,3 +86,32 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
+
+  intel-mac:
+    name: Launch the universal DMG on Intel
+    if: github.event_name != 'pull_request'
+    needs: desktop
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v8
+        with:
+          name: studio-macos
+          path: dist/publish
+      - name: Check the disk image and launch the packaged Director
+        run: |
+          set -euo pipefail
+          [[ "$(uname -m)" == x86_64 ]]
+          (cd dist/publish && shasum -a 256 -c macos.sha256)
+          volume=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$volume" dist/publish/Ultra-Studio-macOS-universal.dmg
+          trap 'hdiutil detach "$volume"' EXIT
+          app="$volume/Ultra Studio.app"
+          codesign --verify --strict --all-architectures --verbose "$app"
+          node scripts/smoke-unix.mjs "$app/Contents/MacOS/ultra-game-dev-studio"

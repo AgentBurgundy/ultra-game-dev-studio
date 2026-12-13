@@ -6,7 +6,7 @@ Push a change to `main` to publish Studio. Pull requests run checks without publ
 
 1. Native Windows, macOS and Linux jobs check the UI, Director, release scripts and Rust tests. Each builds the UI before compiling the native executable.
 2. The runner adds the GitHub workflow run number to the patch version in the checkout. The source baseline `0.3.0` produces `0.3.1` on run 1. A rerun keeps its number. No bot commits or manual tags are needed. Increase the source minor or major version for a new series.
-3. Windows checks the EXE version and packages a ZIP. Linux builds a DEB and a tarball. macOS combines Intel and Apple silicon binaries into an app and verifies its ad-hoc signature and DMG. Linux and macOS each launch the packaged app and check that the Director can reach the native backend.
+3. Windows checks the EXE version and packages a ZIP. Linux builds a DEB and a tarball. macOS combines Intel and Apple silicon binaries into an app and verifies its ad-hoc signature and DMG. Linux and Apple silicon each launch the packaged app and check that the Director can reach the native backend. An Intel Mac repeats that check from the mounted DMG.
 4. A separate publishing job verifies the files, creates a GitHub build attestation for all five downloads and publishes against the tested commit. Older reruns cannot replace a later release. GitHub Actions supplies the token. No personal token belongs in the app.
 
 [Windows download](https://github.com/AgentBurgundy/ultra-game-dev-studio/releases/latest/download/Ultra-Studio-Latest.exe) · [Release history](https://github.com/AgentBurgundy/ultra-game-dev-studio/releases) · [Workflow runs](https://github.com/AgentBurgundy/ultra-game-dev-studio/actions/workflows/release.yml)
