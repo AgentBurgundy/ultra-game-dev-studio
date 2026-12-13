@@ -1,0 +1,21 @@
+.app.studio:has(>.approval-strip){grid-template-rows:64px auto minmax(0,1fr)}
+.approval-strip{display:flex;align-items:center;gap:14px;padding:10px 22px;border-block:1px solid #d997443d;background:linear-gradient(95deg,#593715,#392719 48%,#2b211e);color:#ffe8c5;min-width:0;font-size:13px}
+.approval-strip>svg,.approval-strip>strong{color:#ffcf83;flex:none}
+.approval-strip>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.permission-owner{max-width:46%;font-weight:550;flex-shrink:0}
+.permission-summary{opacity:.88;padding-left:14px;border-left:1px solid #ffd29c50}
+.approval-strip>button{background:#ffce80;color:#301a08;border:0;border-radius:8px;height:33px;padding:0 14px;font-weight:650;font-size:13px;display:flex;align-items:center;gap:8px;margin-left:auto;flex:none}
+.approval-strip>button:hover{background:#ffe0ae}
+.approval-strip.art-ready{background:#2f2746;border-color:#51406c;color:#efeaff}
+.approval-strip.art-ready>strong,.approval-strip.art-ready>svg{color:#d7c4ff}
+.approval-strip.art-ready>button{background:#d2bcff;color:#281e3c}
+.approval-center{width:min(640px,92vw);max-height:82vh;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;margin:auto;padding:0 20px 18px;color:#f1eff9;background:#181923;border:1px solid #4a465c;border-radius:16px;box-shadow:0 18px 55px #0007}
+.approval-center::backdrop{background:#060612b5;backdrop-filter:blur(4px)}
+.approval-center header{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;background:#181923;border-bottom:1px solid #353447;height:58px;font-size:16px}
+.approval-center section{padding-top:16px}
+.approval-center h3{font-size:14px;margin:0 0 3px}
+.approval-center small{font-size:12px;color:#b4b0c8}
+.approval-center .permcard{margin:10px 0 0}
+.approval-center .permactions{flex-wrap:wrap}
+.approval-center [role=alert]{color:#ffb2a0;overflow-wrap:anywhere}
+@media(max-width:1100px){.approval-strip{gap:9px;padding:8px 14px;font-size:12px}.approval-strip>button{font-size:12px}.permission-owner{max-width:37%}}

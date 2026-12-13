@@ -1,0 +1,50 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {join,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {tmpdir} from 'node:os';
+import {mkdtempSync,rmSync,mkdirSync,copyFileSync,readFileSync,writeFileSync} from 'node:fs';
+import {stamp} from '../scripts/release-version.mjs';
+
+const root=fileURLToPath(new URL('..',import.meta.url));
+const manifests=['src-tauri/Cargo.toml','src-tauri/Cargo.lock','src-tauri/tauri.conf.json','ui/package.json','ui/package-lock.json'];
+function fixture(t){
+  const dir=mkdtempSync(join(tmpdir(),'studio-release-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  for(const path of manifests){
+    mkdirSync(dirname(join(dir,path)),{recursive:true});
+    copyFileSync(join(root,path),join(dir,path));
+  }
+  return dir;
+}
+
+test('each main run stamps all manifests including the npm root package',t=>{
+  const dir=fixture(t);
+  assert.equal(stamp(dir),stamp(root));
+  stamp(dir,{version:'0.3.0'});
+  assert.equal(stamp(dir,{run:12}),'0.3.12');
+  assert.equal(stamp(dir),'0.3.12');
+  const lock=JSON.parse(readFileSync(join(dir,'ui/package-lock.json'),'utf8'));
+  assert.equal(lock.version,'0.3.12');
+  assert.equal(lock.packages[''].version,'0.3.12');
+  for(const run of ['','1;echo',0,-1,65536])assert.throws(()=>stamp(dir,{run}));
+});
+
+test('a broken lock file prevents partial or inconsistent stamps',t=>{
+  const dir=fixture(t);
+  const path=join(dir,'src-tauri/Cargo.toml');
+  const original=readFileSync(path,'utf8');
+  writeFileSync(join(dir,'ui/package-lock.json'),'{}');
+  assert.throws(()=>stamp(dir,{run:1}),/Inconsistent/);
+  assert.equal(readFileSync(path,'utf8'),original);
+});
+
+test('release, updater and packaging agree on the stable public download name',()=>{
+  for(const file of ['.github/workflows/release.yml','scripts/package-windows.ps1','src-tauri/src/updates.rs']){
+    assert.match(readFileSync(join(root,file),'utf8'),/Ultra-Studio-Latest\.exe/);
+  }
+  const workflow=readFileSync(join(root,'.github/workflows/release.yml'),'utf8');
+  assert.match(workflow,/push:\s+branches: \[main\]/);
+  assert.match(workflow,/--target "\$GITHUB_SHA"/);
+  assert.match(workflow,/needs: checks/);
+});

@@ -7,13 +7,21 @@ src-tauri/gen
 # Node
 node_modules
 ui/dist
+ui/preview-dist
 ui/.vite
+
+# Harness runs
+harness/artifacts
+
+# Release output
+dist
 
 # OS
 Thumbs.db
 .DS_Store
 
 # Local secrets / machine state
+debug.log
 .env
 .env.*
 *.local.json

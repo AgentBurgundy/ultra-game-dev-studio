@@ -1,0 +1,154 @@
+//! Bounded, read-only project indexing. Import never evaluates a project script.
+use crate::{jobs,sources,store::Store};
+use std::{io::Read,path::Path,collections::{HashMap,BTreeSet}};
+use rusqlite::OptionalExtension;
+use serde::Serialize;
+
+pub fn kind(path:&Path)->Option<&'static str> {
+    let ext=path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str(){
+        "glb"=>"GLB",
+        "obj"|"blend"|"fbx"|"gltf"|"rbxm"|"rbxmx"=>"Model",
+        "png"|"jpg"|"jpeg"|"webp"=>"Image",
+        "unity"|"rbxl"|"rbxlx"|"tscn"|"prefab"=>"Scene",
+        "wav"|"mp3"|"ogg"=>"Audio",
+        "anim"|"controller"|"avatar"=>"Animation",
+        "glsl"|"vert"|"frag"|"shader"|"wgsl"|"hlsl"=>"Shader",
+        "html"=>"Web",
+        _ if sources::source(path)=>"Script",
+        _=>return None
+    })
+}
+
+#[derive(Serialize)]
+pub struct Entry {path:String,bytes:u64,kind:&'static str,links:Vec<String>}
+#[derive(Serialize)]
+pub struct Index {pub profile:jobs::Profile,entries:Vec<Entry>,truncated:bool,git:bool,analysed:usize}
+
+// Deliberately conservative. Only resolve a reference when a stem is unique.
+fn references(source:&str, names:&HashMap<String,Option<usize>>, own:usize) -> BTreeSet<usize>{
+    let mut links=BTreeSet::new();
+    for l in source.lines().take(4000) {
+        let l=l.trim();
+        if l.starts_with("//")||l.starts_with("--"){continue;}
+        if !(l.contains("require(")||l.contains("import ")||l.contains(" from ")||l.contains("GetComponent<")||l.contains("AddComponent<")){continue;}
+        for word in l.split(|c:char|!c.is_alphanumeric()&&c!='_') {
+            if let Some(Some(other))=names.get(word) {
+                if *other!=own {links.insert(*other);}
+            }
+        }
+        if links.len()>=24 {break;}
+    }
+    links
+}
+
+pub fn index(root:&Path)->Result<Index,String>{
+    if !root.is_absolute() || !root.is_dir() || root.parent().is_none(){return Err("Choose the game folder, not a drive or file.".into());}
+    let (list,truncated)=sources::scan(root)?;
+    let mut entries:Vec<_>=list.into_iter().filter_map(|(path,bytes)|{
+        let kind=kind(Path::new(&path))?;
+        Some(Entry{path,bytes,kind,links:vec![]})
+    }).collect();
+    let mut profile=jobs::inspect(root);
+    if profile.engine=="Auto" && entries.iter().any(|e|e.path.ends_with(".rbxl")||e.path.ends_with(".rbxlx")){profile.engine="Roblox".into();}
+    let mut names=HashMap::new();
+    for (i,e) in entries.iter().enumerate().filter(|(_,e)|e.kind=="Script"){
+        if let Some(stem)=Path::new(&e.path).file_stem().and_then(|s|s.to_str()){
+            let name=stem.trim_end_matches(".client").trim_end_matches(".server");
+            names.entry(name.to_owned()).and_modify(|id|*id=None).or_insert(Some(i));
+        }
+    }
+    let mut remaining=8_000_000;
+    let mut analysed=0;
+    for i in 0..entries.len(){
+        let e=&entries[i];
+        if analysed>=600 {break;}
+        if e.kind!="Script" || e.bytes>remaining || e.bytes>262144 {continue;}
+        if let Ok(source)=sources::read(root,&e.path){
+            remaining-=e.bytes;
+            analysed+=1;
+            let links=references(&source,&names,i).into_iter().map(|j|entries[j].path.clone()).collect();
+            entries[i].links=links;
+        }
+    }
+    Ok(Index{profile,entries,truncated,git:root.join(".git").exists(),analysed})
+}
+
+pub fn asset(root:&Path,rel:&str)->Result<Vec<u8>,String>{
+    if !matches!(kind(Path::new(rel)),Some("Image"|"GLB")){return Err("Select an image or embedded GLB.".into());}
+    let path=sources::resolve(root,rel)?;
+    let mut buf=vec![];
+    let limit=32*1024*1024;
+    std::fs::File::open(path).map_err(|e|e.to_string())?.take(limit+1).read_to_end(&mut buf).map_err(|e|e.to_string())?;
+    if buf.len()>limit as usize{return Err("Preview supports assets up to 32 MB.".into());}
+    Ok(buf)
+}
+
+#[derive(Serialize)]
+pub struct Adapter {path:String,acp:bool}
+pub fn adapter(store:&Store,project:i64)->Result<Option<Adapter>,String>{
+    store.conn.lock().map_err(|e|e.to_string())?
+        .query_row("SELECT path,acp FROM studio_adapters WHERE project_id=?1",[project],|r|Ok(Adapter{path:r.get(0)?,acp:r.get(1)?}))
+        .optional().map_err(|e|e.to_string())
+}
+pub fn register(store:&Store,id:i64,path:Option<String>,acp:bool)->Result<(),String>{
+    store.project(id)?;
+    let db=store.conn.lock().map_err(|e|e.to_string())?;
+    if let Some(path)=path {
+        if !Path::new(&path).is_absolute()||!Path::new(&path).is_file()||!path.to_ascii_lowercase().ends_with(".exe")||path.contains('"'){
+            return Err("Choose a local ACP .exe file.".into());
+        }
+        db.execute("INSERT OR REPLACE INTO studio_adapters(project_id,path,acp) VALUES(?1,?2,?3)",rusqlite::params![id,path,acp]).map_err(|e|e.to_string())?;
+    } else {
+        db.execute("DELETE FROM studio_adapters WHERE project_id=?1",[id]).map_err(|e|e.to_string())?;
+    }
+    Ok(())
+}
+pub fn override_for(store:&Store,id:i64,agent:&str)->Result<Option<String>,String>{
+    if agent!="imported"{return Ok(None);}
+    let a=adapter(store,id)?.ok_or("Import a trusted ACP executable for this project first.")?;
+    if !Path::new(&a.path).is_file(){return Err("The imported agent has moved. Choose its executable again.".into());}
+    Ok(Some(format!("\"{}\"{}",a.path,if a.acp {" acp"}else{""})))
+}
+
+#[test]
+fn indexes_existing_projects_without_executing_code(){
+    let root=std::env::temp_dir().join(format!("studio-index-{}",std::process::id()));
+    let dir=root.join("src");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name,src) in [("game.ts","import { Jump } from './Jump'"),("Jump.ts","export const Jump=4;"),("demo.png","fixture")]{
+        std::fs::write(dir.join(name),src).unwrap();
+    }
+    std::fs::write(root.join("package.json"),r#"{"dependencies":{"three":"*"},"scripts":{"test":"do not run"}} "#).unwrap();
+    let map=index(&root).unwrap();
+    assert_eq!(map.profile.engine,"three.js");
+    assert_eq!(map.entries.iter().find(|e|e.path=="src/game.ts").unwrap().links,["src/Jump.ts"]);
+    assert!(asset(&root,"../a.png").is_err());
+    assert!(asset(&root,"src/game.ts").is_err());
+    assert_eq!(asset(&root,"src/demo.png").unwrap(),b"fixture");
+    let store=Store::open(&root.join("db")).unwrap();
+    let id=store.create_project("test",root.to_str().unwrap()).unwrap().id;
+    assert!(override_for(&store,id,"imported").is_err());
+    let exe=root.join("Test Agent.exe");
+    std::fs::write(&exe,"fake").unwrap();
+    register(&store,id,Some(exe.display().to_string()),true).unwrap();
+    assert!(override_for(&store,id,"imported").unwrap().unwrap().ends_with("Agent.exe\" acp"));
+    assert!(override_for(&store,id+1,"imported").is_err());
+    register(&store,id,None,false).unwrap();
+    assert!(adapter(&store,id).unwrap().is_none());
+}
+
+#[test]
+#[ignore = "Read-only index of the existing game root specified by UGDS_INDEX_ROOT"]
+fn existing_game_index(){
+    let root=std::env::var("UGDS_INDEX_ROOT").expect("Set UGDS_INDEX_ROOT");
+    let result=index(Path::new(&root)).unwrap();
+    println!("{}: {} entries, {} analysed, {} references, {} checks, partial={}",
+        result.profile.engine,result.entries.len(),result.analysed,
+        result.entries.iter().map(|e|e.links.len()).sum::<usize>(),result.profile.checks.len(),result.truncated);
+    assert!(!result.entries.is_empty());
+    if std::env::var_os("UGDS_TEST_PREVIEW").is_some(){
+        let dest=Path::new(env!("CARGO_MANIFEST_DIR")).join("../harness/artifacts/scan.json");
+        std::fs::write(dest,serde_json::to_string(&result).unwrap()).unwrap();
+    }
+}

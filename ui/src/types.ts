@@ -1,0 +1,73 @@
+export type AgentStatus = {
+  id: string;
+  name: string;
+  installed: boolean;
+  path: string | null;
+  version: string | null;
+  acp: string;
+  auth: string;
+  drivable: boolean | null;
+  notes: string[];
+};
+export type ProbeResult = { id: string; ok: boolean; detail: string };
+export type ProbeState = {
+  id: string;
+  checked: boolean;
+  ok: boolean;
+  detail: string;
+  age_seconds: number;
+};
+export type AgentScan = {
+  agents: AgentStatus[];
+  probes: ProbeState[];
+  probing_disabled: boolean;
+};
+export type Project = { id: number; name: string; path: string };
+export type ProjectTotal = { project_id: number; name: string; turns: number; cost_usd: number };
+export type ConfigChoice = {value?:string;id?:string;name?:string;options?:ConfigChoice[]};
+export function choiceValues(choices:ConfigChoice[]=[]):string[]{
+  return Array.from(new Set(choices.flatMap(c=>c.options?choiceValues(c.options):[c.value??c.id??'']).filter(Boolean)));
+}
+export type ConnectInfo = {
+  agent: string;
+  session_id: string;
+  agent_info: any;
+  models: string[];
+  applied: string[];
+  warnings: string[];
+  current_model?:string;
+  settings?:{id:string;currentValue:string;options?:ConfigChoice[]}[];
+};
+export type PromptOutcome = {
+  stop_reason: string;
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  cost_usd: number | null;
+  priced: boolean;
+};
+export type LedgerRow = {
+  agent: string;
+  model: string;
+  turns: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  cost_usd: number;
+  priced: boolean;
+};
+export type Ledger = {
+  rows: LedgerRow[];
+  total_turns: number;
+  total_input: number;
+  total_output: number;
+  total_cache_read: number;
+  total_cache_write: number;
+  total_cost_usd: number;
+  unpriced_turns: number;
+};
+export type Role = 'you' | 'agent' | 'sys' | 'usage' | 'config' | 'error';
+export type LogEntry = { id: number; role: Role; text: string };

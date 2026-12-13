@@ -1,0 +1,361 @@
+#!/usr/bin/env node
+// Fake ACP agent for the UGDS test harness.
+//
+// Speaks newline-delimited JSON-RPC 2.0 on stdio, exactly like mcode acp and
+// the Claude/Codex adapters, and is fully scriptable so tests can provoke the
+// cases a real agent rarely produces: permission requests, unsupported host
+// methods, stdout noise, crashes, hangs, rejected config values, and the three
+// different usage field spellings seen in the wild.
+//
+// Configuration comes from --config <file.json>, with environment variables of
+// the same meaning (FAKE_*) as a fallback. A config file keeps parallel Rust
+// tests independent of each other's process environment.
+//
+// Every message in both directions is appended to the log as JSON lines so
+// tests can assert on the exact protocol traffic.
+
+import { appendFileSync, readFileSync } from 'node:fs';
+
+const BT = String.fromCharCode(96);
+const FENCE = BT + BT + BT;
+
+const DEFAULT_REPLY =
+  'Here is what I would build first.\n\n' +
+  '## Plan\n' +
+  '1. Add a spawn controller with coyote time\n' +
+  '2. Wire the checkpoint ring to the level loader\n' +
+  '3. Verify with a headless smoke test\n\n' +
+  'The spawn controller looks like this:\n\n' +
+  FENCE + 'ts\n' +
+  'export function jump(state: State, dt: number) {\n' +
+  '  if (state.grounded || state.coyote > 0) state.vy = JUMP_V;\n' +
+  '}\n' +
+  FENCE + '\n\nI also checked the player controller — **no changes needed** there.\n';
+
+const argv = process.argv.slice(2);
+const cfgFlag = argv.indexOf('--config');
+let fileCfg = {};
+if (cfgFlag !== -1 && argv[cfgFlag + 1]) {
+  try {
+    fileCfg = JSON.parse(readFileSync(argv[cfgFlag + 1], 'utf8'));
+  } catch (e) {
+    process.stderr.write('fake-agent: cannot read config: ' + e.message + '\n');
+    process.exit(2);
+  }
+}
+
+const env = process.env;
+const pick = (fileKey, envKey, dflt) => {
+  if (fileCfg[fileKey] !== undefined) return fileCfg[fileKey];
+  if (env[envKey] !== undefined && env[envKey] !== '') return env[envKey];
+  return dflt;
+};
+const flag = (fileKey, envKey) => {
+  const v = pick(fileKey, envKey, false);
+  return v === true || v === '1' || v === 'true';
+};
+
+const logPath = pick('log', 'FAKE_LOG', '');
+const name = pick('name', 'FAKE_NAME', 'fake-acp-agent');
+const version = pick('version', 'FAKE_VERSION', '0.0.1-harness');
+const sessionId = pick('sessionId', 'FAKE_SESSION_ID', 'fake-session-1');
+const models = pick('models', 'FAKE_MODELS', ['claude-opus-5-5', 'claude-sonnet-5-5']);
+const baseReply = pick('reply', 'FAKE_REPLY', DEFAULT_REPLY);
+const replyChunk = Number(pick('replyChunk', 'FAKE_REPLY_CHUNK', 24));
+const replyDelayMs = Number(pick('replyDelayMs', 'FAKE_REPLY_DELAY_MS', 5));
+const usageVariant = pick('usageVariant', 'FAKE_USAGE_VARIANT', 'acp');
+const usageOverride = pick('usage', 'FAKE_USAGE', null);
+const turnModel = pick('turnModel', 'FAKE_TURN_MODEL', null);
+const stopReason = pick('stopReason', 'FAKE_STOP_REASON', 'end_turn');
+const permissionTitle = pick('permissionTitle', 'FAKE_PERMISSION_TITLE', 'Write src/game/SpawnController.luau');
+const rejectConfigValues = pick('rejectConfigValues', 'FAKE_REJECT_CONFIG_VALUES', []);
+const wantPermission = flag('permission', 'FAKE_PERMISSION');
+const wantUnknownRequest = flag('unknownRequest', 'FAKE_UNKNOWN_REQUEST');
+const wantNoise = flag('noise', 'FAKE_NOISE');
+const crashOnPrompt = flag('crashOnPrompt', 'FAKE_CRASH_ON_PROMPT');
+const crashAfterPermission = flag('crashAfterPermission', 'FAKE_CRASH_AFTER_PERMISSION');
+const hangOnPrompt = flag('hangOnPrompt', 'FAKE_HANG_ON_PROMPT');
+const initError = flag('initError', 'FAKE_INIT_ERROR');
+
+const permissionOptions = pick('permissionOptions', 'FAKE_PERMISSION_OPTIONS', [
+  { optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' },
+  { optionId: 'allow_always', name: 'Always allow', kind: 'allow_always' },
+  { optionId: 'reject_once', name: 'Reject', kind: 'reject_once' },
+]);
+
+const log = (entry) => {
+  if (!logPath) return;
+  try {
+    appendFileSync(logPath, JSON.stringify({ t: Date.now(), ...entry }) + '\n');
+  } catch {
+    /* logging must never break the protocol */
+  }
+};
+
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\n');
+const notify = (method, params) => {
+  log({ dir: 'out', kind: 'notification', method, params });
+  send({ jsonrpc: '2.0', method, params });
+};
+const respond = (id, result) => send({ jsonrpc: '2.0', id, result });
+const fail = (id, code, message) => send({ jsonrpc: '2.0', id, error: { code, message } });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const grouped = flag('grouped','FAKE_GROUPED');
+const shortKeys = flag('shortKeys', 'FAKE_SHORT_KEYS');
+const state = {
+  model: models[0],
+  thinkingEffort: 'high',
+  contextWindow: '200000',
+  permissionMode: 'default',
+};
+
+const configOptions = () => [
+  { id: 'model', name: 'Model', currentValue: state.model, options: models.map((m) => ({ id: m, name: m })) },
+  {
+    id: 'thinkingEffort',
+    name: 'Thinking effort',
+    currentValue: state.thinkingEffort,
+    options: ['low', 'medium', 'high', 'xhigh', 'max'].map((v) => ({ id: v, name: v })),
+  },
+  {
+    id: 'contextWindow',
+    name: 'Context window',
+    currentValue: state.contextWindow,
+    options: ['400000', '512000', '1000000'].map((v) => ({ id: v, name: v })),
+  },
+  {
+    id: 'permissionMode',
+    name: 'Permission mode',
+    currentValue: state.permissionMode,
+    options: ['default', 'auto', 'bypassPermissions'].map((v) => ({ id: v, name: v })),
+  },
+].map(o=>grouped && o.id==='permissionMode' ? {
+  id:'mode',currentValue:state.permissionMode,
+  options:[{name:'Sandbox Modes',options:[{value:'agent-full-access'},{value:'read-only'},...(fileCfg.workspaceMode?[{value:fileCfg.workspaceMode}]:[])]}]
+} : shortKeys ? {...o,id:({thinkingEffort:'effort',permissionMode:'mode'})[o.id]??o.id} : o);
+
+const usageFor = () => {
+  if (usageOverride) return usageOverride;
+  if (usageVariant === 'codex') {
+    return {
+      input_tokens: 20516,
+      output_tokens: 4100,
+      cached_input_tokens: 13056,
+      cache_write_input_tokens: 2000,
+    };
+  }
+  if (usageVariant === 'claude') {
+    return {
+      input_tokens: 1840,
+      output_tokens: 512,
+      cache_read_input_tokens: 17421,
+      cache_creation: { ephemeral_5m_input_tokens: 1000, ephemeral_1h_input_tokens: 48942 },
+    };
+  }
+  return { inputTokens: 1840, outputTokens: 512, cachedReadTokens: 42100, cacheCreationInputTokens: 1200 };
+};
+
+// ---- agent -> host requests we are waiting on -------------------------------
+
+const pendingHost = new Map();
+let nextHostId = 10000;
+
+const askHost = (method, params) =>
+  new Promise((resolve) => {
+    const id = nextHostId++;
+    pendingHost.set(id, resolve);
+    log({ dir: 'out', kind: 'host-request', id, method, params });
+    send({ jsonrpc: '2.0', id, method, params });
+  });
+
+// ---- request handlers -------------------------------------------------------
+
+async function handlePrompt(id, params) {
+  const prompt=params.prompt?.[0]?.text||'';
+  const role=prompt.split('\n')[0].match(/^Role — (.+?) on a game development team/)?.[1];
+  const reply=(role&&fileCfg.teamReplies?.[role])||baseReply;
+  if (wantNoise) {
+    // Plain text on stdout must be ignored by the client, and a response with
+    // an id we never sent must not be mistaken for one of ours.
+    process.stdout.write('fake-agent: diagnostics on stdout, not JSON\n');
+    process.stdout.write('  {"jsonrpc":"2.0","id":999,"result":{"stray":true}}\n');
+  }
+  if (hangOnPrompt) {
+    log({ dir: 'note', what: 'hanging on prompt' });
+    return;
+  }
+  if (crashOnPrompt) {
+    log({ dir: 'note', what: 'crashing on prompt' });
+    process.exit(3);
+  }
+
+  if (wantUnknownRequest) {
+    const r = await askHost('fs/read_text_file', { path: 'C:/definitely-missing.txt' });
+    log({ dir: 'in', kind: 'host-response', id: r.id, body: r.body });
+  }
+
+  if (wantPermission && !(role&&fileCfg.teamReplies?.[role])) {
+    const r = await askHost('session/request_permission', {
+      sessionId,
+      toolCall: { toolCallId: 'tc-1', title: permissionTitle },
+      options: permissionOptions,
+    });
+    log({ dir: 'in', kind: 'host-response', id: r.id, body: r.body });
+  }
+
+  if (crashAfterPermission) {
+    log({ dir: 'note', what: 'crashing after the permission answer' });
+    process.exit(3);
+  }
+
+  for (let i = 0; i < reply.length; i += replyChunk) {
+    notify('session/update', {
+      sessionId,
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        messageId: 'm1',
+        content: { type: 'text', text: reply.slice(i, i + replyChunk) },
+      },
+    });
+    if (replyDelayMs) await sleep(replyDelayMs);
+  }
+
+  notify('session/update', {
+    sessionId,
+    update: {
+      sessionUpdate: 'usage_update',
+      used: 48213,
+      size: 200000,
+      cost: { amount: 0.12, currency: 'USD' },
+    },
+  });
+
+  // The client is expected to drop these: they are large and recurring.
+  notify('session/update', {
+    sessionId,
+    update: {
+      sessionUpdate: 'available_commands_update',
+      availableCommands: [{ name: 'noop', description: 'the client should ignore this' }],
+    },
+  });
+
+  respond(id, {
+    stopReason,
+    usage: usageFor(),
+    _meta: {
+      'minimax-code/turn': {
+        runId: 'run-1',
+        turnId: 'turn-1',
+        model: { modelId: turnModel || state.model },
+        durationMs: 12,
+        usageIncomplete: false,
+      },
+    },
+  });
+}
+
+function dispatch(msg) {
+  const { id, method, params } = msg;
+
+  if (method === undefined) {
+    const resolve = pendingHost.get(id);
+    if (resolve) {
+      pendingHost.delete(id);
+      resolve({ id, body: msg });
+    }
+    return;
+  }
+
+  log({ dir: 'in', kind: id === undefined ? 'notification' : 'request', id, method, params });
+
+  switch (method) {
+    case 'initialize': {
+      if (initError) return fail(id, -32000, 'fake agent refuses to initialize');
+      return respond(id, {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: false, promptCapabilities: { embeddedContext: true } },
+        agentInfo: { name, version },
+        authMethods: [],
+      });
+    }
+
+    case 'session/new': {
+      return respond(id, {
+        sessionId,
+        modes: {
+          currentModeId: 'default',
+          availableModes: [
+            { id: 'default', name: 'Default' },
+            { id: 'auto', name: 'Auto' },
+            { id: 'bypassPermissions', name: 'Bypass permissions' },
+          ],
+        },
+        models: {
+          currentModelId: state.model,
+          availableModels: models.map((m) => ({
+            modelId: m,
+            name: m,
+            _meta: {
+              contextLimit: 200000,
+              contextWindowOptions: ['400000', '512000', '1000000'],
+              defaultEffort: 'high',
+            },
+          })),
+        },
+        configOptions: configOptions(),
+      });
+    }
+
+    case 'session/set_config_option': {
+      const wireId = params && params.configId;
+      const configId = grouped && wireId==='mode' ? 'permissionMode' : shortKeys ? ({effort:'thinkingEffort',mode:'permissionMode'})[wireId]??wireId : wireId;
+      const value = params && params.value;
+      const known = ['model', 'thinkingEffort', 'contextWindow', 'permissionMode'];
+      // Mirrors the real agents: only the flat shape is accepted.
+      if (!configId || !known.includes(configId) || value === undefined || params.configOption) {
+        return fail(id, -32602, 'invalid params: expected flat {sessionId, configId, value}');
+      }
+      if (Array.isArray(rejectConfigValues) && rejectConfigValues.includes(value)) {
+        return fail(id, -32602, 'fake agent rejects value: ' + value);
+      }
+      state[configId] = value;
+      return respond(id, { configOptions: configOptions() });
+    }
+
+    case 'session/prompt':
+      handlePrompt(id, params);
+      return;
+
+    case 'session/cancel':
+      return;
+
+    default:
+      if (id !== undefined) fail(id, -32601, 'method not found: ' + method);
+  }
+}
+
+let buf = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (d) => {
+  buf += d;
+  let nl;
+  while ((nl = buf.indexOf('\n')) !== -1) {
+    const line = buf.slice(0, nl).trim();
+    buf = buf.slice(nl + 1);
+    if (!line) continue;
+    let msg;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    dispatch(msg);
+  }
+});
+process.stdin.on('end', () => {
+  log({ dir: 'note', what: 'stdin closed' });
+  process.exit(0);
+});
+
+process.stderr.write('fake-acp-agent ' + version + ' ready\n');

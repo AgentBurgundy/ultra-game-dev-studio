@@ -1,0 +1,419 @@
+import {useEffect,useReducer,useRef} from 'react';
+import type {Project} from './types';
+import {call,type GameIndex} from './game';
+import type {useBoard} from './deck';
+import {direction,getDetails,planBrief,reuseCurrentBuild,type Intent,type Line} from './design';
+import {compileBrief,isActive,roleOf,type Job} from './specialists';
+import {modelRoles,motionRoles,productionRoles,staffFor,staffingOrder,validModel} from './staffing';
+import {artDirection,blockedReport,entryPoints,findLinks,finished,hudSlot,needsArt,playableBuild,productionAssets,queueCommand,readyStep,schedule,stepSpec,targetFiles,type Links,type QueueOptions} from './workflow';
+
+type Run=QueueOptions&{
+  assets?:string[]; linked?:boolean; id:number; project:number; artFirst:boolean; links:Links; active:boolean; stopped:boolean;
+  testOnly?:boolean; issue:string; references:string[]; entry?:string; complete?:boolean; planOnly?:boolean;
+  review?:'pending'|'approved'; fingerprint?:string; feedback?:string; prior?:string[]; deciding?:boolean;
+  agent?:string; model?:string|null;
+  missing?:Record<number,string>;
+};
+const steps=(job:Job,run:Run)=>schedule(job,run.artFirst,run.assets,run);
+const key=(j:Job)=>'plan-'+j.spec.project_id+'-'+j.id+'-'+j.started;
+function load(job:Job):Run {
+  const initial:Run={id:job.id,project:job.spec.project_id,artFirst:false,links:{},active:false,stopped:false,issue:'',references:[]};
+  try {
+    const data=JSON.parse(localStorage.getItem('run-'+key(job))||'null');
+    // A restart never silently replays a build or a chargeable step.
+    if(data)return {...initial,...data,active:false,deciding:false};
+    const previous=JSON.parse(localStorage.getItem(key(job))||'{}');
+    const original=schedule(job,false);
+    for(const [i,id] of Object.entries(previous))if(typeof id==='number'&&original[Number(i)])initial.links[original[Number(i)].slot]=id;
+  }catch{ /* old assignment links are optional */ }
+  return initial;
+}
+const delay=()=>new Promise(resolve=>setTimeout(resolve,700));
+const inspect=(p:Project)=>call<GameIndex>('inspect_game',{path:p.path});
+async function checkSheets(id:number,index:GameIndex,scope:string){
+  const verified:string[]=[];
+  const hashes:string[]=[];
+  const paths=targetFiles(index,scope).filter(path=>!/^\/revision-\d+\//i.test(path.slice(scope.length))).sort();
+  for(const path of paths.filter(p=>/\.(?:png|webp|jpe?g)$/i.test(p)).slice(0,6)){
+    try{
+      const bytes=await call<ArrayBuffer>('read_asset',{projectId:id,path});
+      const image=await createImageBitmap(new Blob([bytes]));
+      const valid=image.width>=256&&image.height>=256;
+      image.close();
+      if(valid){
+        const hash=await crypto.subtle.digest('SHA-256',bytes);
+        hashes.push(Array.from(new Uint8Array(hash)).join('.'));verified.push(path);
+      }
+    }catch{ /* skip broken or unsupported images */ }
+  }
+  return {references:verified,fingerprint:JSON.stringify([verified,hashes])};
+}
+async function hasAsset(projectId:number,paths:string[],role:string){
+  for(const path of paths.slice(0,12)){
+    try{
+      const bytes=await call<ArrayBuffer>('read_asset',{projectId,path});
+      if(role==='textures'){
+        const image=await createImageBitmap(new Blob([bytes]));
+        const valid=image.width>1&&image.height>1;image.close();if(valid)return true;
+      }else if(validModel(bytes,role))return true;
+    }catch{ /* verify another candidate */ }
+  }
+  return false;
+}
+type Board=ReturnType<typeof useBoard>;
+export function useBuilds(project:Project|null,board:Board,index:GameIndex|null){
+  const runs=useRef(new Map<number,Run>()).current;
+  const [,render]=useReducer((n:number)=>n+1,0);
+  const pid=project?.id;
+  const active=Array.from(runs.values()).find(r=>r.project===pid&&r.active);
+  const get=(job:Job)=>{
+    if(!runs.has(job.id)){
+      const run=load(job);
+      // Keep already delivered work from old mixed 2D/3D plans, even though
+      // new 3D projects no longer create that assignment by default.
+      run.deliveredSprites=Object.keys(run.links).map(Number).filter(slot=>{
+        const linked=board.rows.find(j=>j.id===run.links[slot]);
+        return linked?.spec.role==='textures'&&finished(linked);
+      });
+      runs.set(job.id,run);
+    }
+    return runs.get(job.id)!;
+  };
+  const latest=board.rows.find(j=>j.spec.role==='orchestrator'&&j.status==='review'&&get(j).project===pid);
+  const pending=board.rows.find(j=>j.spec.role==='orchestrator'&&get(j).review==='pending'&&!get(j).complete);
+  // An intervening playtest does not replace the production milestone.
+  // A completed milestone must never send "continue" back to an obsolete one.
+  function milestone(rows:Job[]){
+    return rows.find(j=>{
+      if(j.spec.project_id!==pid||j.spec.role!=='orchestrator'||j.status!=='review')return false;
+      const run=get(j);
+      return !run.testOnly&&steps(j,run).some(t=>t.role!=='review');
+    });
+  }
+  const lastBuild=milestone(board.rows);
+  const paused=lastBuild&&!get(lastBuild).complete&&!pending&&!active?lastBuild:undefined;
+  function save(run:Run,plan:Job){
+    runs.set(run.id,run);
+    try{localStorage.setItem('run-'+key(plan),JSON.stringify(run))}catch{ /* live links remain usable */ }
+    render();
+  }
+  function present(run:Run,plan:Job,sheets:Awaited<ReturnType<typeof checkSheets>>){
+    Object.assign(run,sheets,{review:'pending',complete:false,issue:''});
+    save(run,plan);
+  }
+  // Recover an interrupted or older Studio session from its own assigned
+  // reference folder. Scanning never starts an agent or approves a command.
+  useEffect(()=>{
+    if(!project||!index||!latest)return;
+    const run=get(latest);
+    if(run.active||run.planOnly||run.review||run.deciding||run.complete&&!run.references.length)return;
+    const sheet=steps(latest,run).find(t=>t.role==='concept');
+    if(!sheet)return;
+    const artist=board.rows.find(j=>j.id>latest.id&&j.spec.role==='concept'&&j.spec.scope===sheet.scope);
+    if(!artist||artist.tree&&!artist.applied)return;
+    let live=true;
+    void checkSheets(project.id,index,sheet.scope).then(files=>{
+      if(!live||!files.references.length||get(latest)!==run||run.active||run.review)return;
+      run.links[sheet.slot]=artist.id;
+      present(run,latest,files);
+    });
+    return ()=>{live=false};
+  },[pid,index,latest?.id,board.rows.length,active?.id]);
+  async function stop(run:Run){
+    run.stopped=true;
+    const plan=board.rows.find(j=>j.id===run.id);
+    if(plan)save(run,plan);else render();
+    const rows=await call<Job[]>('list_jobs',{projectId:run.project});
+    const ids=[run.id,...Object.values(run.links)];
+    await Promise.allSettled(rows.filter(j=>ids.includes(j.id)&&isActive(j)).map(j=>call('cancel_job',{projectId:run.project,id:j.id})));
+    await board.refresh();
+  }
+  function setHud(plan:Job,enabled:boolean){
+    const run=get(plan);
+    if(run.review!=='pending'||run.deciding||run.active)return;
+    run.pixelHud=enabled;
+    if(enabled)run.skipped=run.skipped?.filter(slot=>slot!==hudSlot);
+    save(run,plan);
+  }
+  async function remove(plan:Job,slot:number){
+    const run=get(plan);
+    const step=steps(plan,run).find(t=>t.slot===slot);
+    if(!step||run.complete||run.deciding)throw Error('This task is no longer available.');
+    if(step.role==='concept')throw Error('Review the reference sheet or stop the team to pause art production.');
+    const child=board.rows.find(j=>j.id===run.links[slot]);
+    if(finished(child)&&!run.missing?.[child!.id])throw Error('The task already finished.');
+    if(child&&isActive(child))await call('cancel_job',{projectId:run.project,id:child.id});
+    run.skipped=[...run.skipped||[],slot];
+    run.issue='';
+    save(run,plan);
+    if(child)await board.refresh();
+  }
+  async function control(command:NonNullable<ReturnType<typeof queueCommand>>){
+    const plan=active?board.rows.find(j=>j.id===active.id):latest;
+    if(!plan||get(plan).complete)return 'There is no pending build to change.';
+    const run=get(plan);
+    if(command.team){await stop(run);return 'Stopped the team. Existing project files are still in place.'}
+    const items=steps(plan,run);
+    const candidates=items.filter((t,i)=>(command.step?i+1===command.step:t.role===command.role)&&
+      (run.missing?.[run.links[t.slot]]||!finished(board.rows.find(j=>j.id===run.links[t.slot]))));
+    if(!candidates.length)return 'No matching task is running or waiting in this plan.';
+    if(candidates.length>1)return 'More than one task matches. Say “remove step” with the step number from the plan.';
+    const task=candidates[0];
+    await remove(plan,task.slot);
+    return 'Removed the '+roleOf(task.role).name+' task from this plan. The remaining steps keep their order.';
+  }
+
+  // A single controller owns each run. It survives switching tabs and projects.
+  // Re-rendering a plan card never launches work.
+  async function watch(p:Project,plan:Job,run:Run,retry:boolean,agent:string,model:string|null){
+    run.active=true;run.stopped=false;run.issue='';run.complete=false;run.agent=agent;run.model=model;save(run,plan);
+    const validated=new Set<number>();
+    try{
+      while(!run.stopped){
+        const rows=await board.refresh();
+        if(run.stopped)return;
+        if(!rows)throw Error('I lost the task list. Check the project before continuing.');
+        const parent=rows.find(j=>j.id===plan.id);
+        if(!parent)throw Error('The original plan is unavailable.');
+        if(isActive(parent)){await delay();continue;}
+        if(parent.status!=='review')throw Error(parent.activity);
+        const skipped=run.skipped;
+        const staff=run.staff;
+        const items=steps(parent,run);
+        if(!items.length)throw Error('I couldn’t read a complete plan. No specialists started. Ask me to build again.');
+        if(run.testOnly&&items.some(t=>t.role!=='review'))throw Error('This was a playtest request. I declined an unexpected implementation step.');
+        if(run.planOnly)return;
+        if(retry){
+          if(!run.linked)run.links=findLinks(parent,items,rows,run.links);
+          run.linked=true;
+          for(const [i,id] of Object.entries(run.links)){
+            const j=rows.find(row=>row.id===id);
+            if(j&&j.spec.role!=='concept'&&!isActive(j)&&(!finished(j)||run.missing?.[id])&&!j.tree)delete run.links[Number(i)];
+          }
+          retry=false;save(run,parent);
+        }
+        // If the Director added prerequisites to an old or live build, let
+        // any in-flight consumer finish, then replace only its stale result.
+        // Never launch a second writer into the same files.
+        if(staff)for(const item of items){
+          if(!item.integration&&item.role!=='review'&&!motionRoles.includes(item.role))continue;
+          const id=run.links[item.slot];
+          if(!id||!item.dependsOn.some(n=>{
+            const needed=run.links[items[n-1].slot];
+            return !needed||needed>id;
+          }))continue;
+          const old=rows.find(j=>j.id===id);
+          if(!old||!isActive(old))delete run.links[item.slot];
+        }
+        const children=items.map(item=>{
+          const child=rows.find(j=>j.id===run.links[item.slot]);
+          if(run.links[item.slot]&&(!child||child.spec.role!==item.role||child.spec.project_id!==p.id))
+            throw Error('A linked task is missing from this project. Review the task history.');
+          return child&&run.missing?.[child.id]?{...child,status:'failed',activity:run.missing[child.id]}:child;
+        });
+        const sheet=items.findIndex(t=>t.role==='concept');
+        const artist=children[sheet];
+        if(artist&&(!artist.tree||artist.applied)){
+          if(run.review!=='approved'){
+            const files=await checkSheets(p.id,await inspect(p),items[sheet].scope);
+            if(run.stopped)return;
+            if(files.references.length){present(run,parent,files);return}
+            if(isActive(artist)){await delay();continue}
+            delete run.links[items[sheet].slot];
+            throw Error('No readable reference sheet was found in '+items[sheet].scope+'. Check image generation and continue to retry.');
+          }
+          if(isActive(artist)){await delay();continue}
+          // The developer approved a verified artifact even if Studio closed
+          // before the artist could send its final message.
+          children[sheet]={...artist,status:'review',reply:'Approved reference sheets: '+run.references.join(', ')};
+        }
+        const failed=children.find(j=>j&&!isActive(j)&&!finished(j));
+        const i=readyStep(items,children,rows,staff?.parallel);
+        if(failed&&i<0&&!children.some(j=>j&&isActive(j)))throw Error(roleOf(failed.spec.role).name+' paused the build. '+(failed.tree&&!failed.applied?'Apply the reviewed changes first.':blockedReport(failed)?failed.reply.slice(-360):failed.activity));
+        if(i<0&&!children.every(finished)){await delay();continue}
+        const index=await inspect(p);
+        if(run.stopped)return;
+        if(artist&&run.review==='approved'){
+          const files=await checkSheets(p.id,index,items[sheet].scope);
+          if(!files.references.length)throw Error('The approved reference sheet is missing. Restore it before continuing.');
+          if(files.fingerprint!==run.fingerprint){present(run,parent,files);return}
+        }
+        const entry=entryPoints(index)[0];
+        if(entry)run.entry=entry;
+        let missing=false;
+        function rejectOutput(id:number,message:string){
+          run.missing={...run.missing,[id]:message};
+          missing=true;
+        }
+        for(const [slot,child] of children.entries()){
+          if(!child||!finished(child)||validated.has(child.id))continue;
+          const role=child.spec.role;
+          if(![...modelRoles,'textures','rigging','animation'].includes(role)){
+            if(productionRoles.includes(role)&&child.spec.scope&&!targetFiles(index,child.spec.scope).length){
+              rejectOutput(child.id,'No project files found in '+child.spec.scope+'.');
+            }
+            continue;
+          }
+          const model=role!=='textures';
+          const paths=targetFiles(index,child.spec.scope).filter(path=>model?/\.glb$/i.test(path):/\.png$/i.test(path));
+          if(!await hasAsset(p.id,paths,role)){
+            const required=role==='animation'?'skinned GLB with a joint animation':role==='rigging'?'skinned GLB with joints and weights':model?'GLB model':'PNG sprite sheet';
+            rejectOutput(child.id,'No readable '+required+' found in '+child.spec.scope+'.');
+          }
+          validated.add(child.id);
+        }
+        if(missing){save(run,parent);continue}
+        if(skipped!==run.skipped||staff!==run.staff)continue;
+        if(children.every(finished)){run.complete=true;return;}
+        const step=items[i];
+        const previous=step.dependsOn.map(n=>children[n-1]!);
+        const assignment=step.role==='concept'&&run.feedback?{...step,goal:step.goal+'\nRevise the previous design. Open '+JSON.stringify(run.prior)+' and preserve those originals. Developer feedback:\n'+run.feedback}:step;
+        const spec=stepSpec(parent,assignment,previous,p.path,index,direction(getDetails(p.id)),run.references);
+        spec.agent=agent;spec.model=model;
+        if(run.stopped)return;
+        // Start one job per acknowledgement, then fill other free slots
+        // immediately. The native hub arbitrates reservations across projects.
+        let child:Job;
+        try{child=await board.launch(spec)}
+        catch(error){
+          if(/specialists are already working|Possible conflict with task #/.test(String(error))){await delay();continue}
+          throw error;
+        }
+        run.links[step.slot]=child.id;save(run,parent);
+        if(run.stopped||run.skipped?.includes(step.slot))await call('cancel_job',{projectId:p.id,id:child.id});
+      }
+    }catch(e){if(!run.stopped)run.issue=String(e)}
+    finally{run.active=false;save(run,plan);void board.refresh()}
+  }
+  function begin(plan:Job,options:Partial<Run>={},agent=plan.spec.agent,model=plan.spec.model){
+    if(!project||project.id!==plan.spec.project_id||agent==='imported')throw Error('Choose a built-in Director provider for this project.');
+    if(Array.from(runs.values()).some(r=>r.project===project.id&&r.active))throw Error('A build is already in progress. Stop it before starting another.');
+    const previous=get(plan);
+    if(previous.review==='pending'&&!options.review&&!options.feedback)throw Error('Review the concept art before continuing.');
+    const run={...previous,planOnly:false,staff:previous.staff??staffFor(undefined,''),...options};
+    if(plan.status!=='review')run.linked=true;
+    else if(options.assets?.length&&!previous.assets)run.links={};
+    void watch(project,plan,run,plan.status==='review',agent,model);
+  }
+  async function decide(plan:Job,comment?:string){
+    const run=get(plan);
+    if(!project||run.project!==project.id||run.review!=='pending'||run.deciding||active)return;
+    if(comment!==undefined&&!comment.trim())throw Error('Describe the changes you want.');
+    const sheet=steps(plan,run).find(t=>t.role==='concept')!;
+    run.deciding=true;render();
+    try{
+      const files=await checkSheets(project.id,await inspect(project),sheet.scope);
+      if(!files.references.length)throw Error('The sheet is no longer readable. Restore it and retry.');
+      if(files.fingerprint!==run.fingerprint){
+        present(run,plan,files);
+        throw Error('The artwork changed. Please review the updated sheet.');
+      }
+      const artist=board.rows.find(j=>j.id===run.links[sheet.slot]);
+      if(artist&&isActive(artist)){
+        try{await call('cancel_job',{projectId:run.project,id:artist.id})}
+        catch(e){if(!String(e).includes('no longer active'))throw e}
+      }
+      const items=steps(plan,run);
+      const links=run.linked?{...run.links}:findLinks(plan,items,board.rows,run.links);
+      // Old builds may have already integrated before UI or post-processing
+      // existed. Only repeat consumers that lack their new prerequisites.
+      for(const t of items){
+        if(t.dependsOn.some(n=>!links[items[n-1].slot]))delete links[t.slot];
+      }
+      const options:Partial<Run>={deciding:false,review:'approved',links,linked:true};
+      if(comment){
+        delete links[sheet.slot];
+        // Keep existing non-visual gameplay. Rebuild art and its consumers
+        // after the replacement sheet has been approved.
+        for(const t of items){
+          if([...productionRoles,'review'].includes(t.role)||
+             t.dependsOn.some(n=>items[n-1].role!=='concept'&&!links[items[n-1].slot]))delete links[t.slot];
+        }
+        Object.assign(options,{review:undefined,feedback:comment.trim(),revision:(run.revision||0)+1,
+          prior:run.references,references:[],fingerprint:undefined});
+      }
+      begin(plan,options,run.agent||plan.spec.agent,run.agent?run.model:plan.spec.model);
+    }finally{run.deciding=false;render()}
+  }
+  async function resume(plan:Job,agent:string,model:string|null){
+    if(!project||plan.spec.project_id!==project.id)throw Error('This build belongs to a different project.');
+    const history=get(plan);
+    if(history.complete)throw Error('This build has finished. Tell me what to change next.');
+    if(history.active||history.review==='pending')return plan.id;
+    // Preserve the original slot layout if older builds already have links.
+    const assets=history.assets??(Object.keys(history.links).length?[]:productionAssets('continue the build',plan.spec.prompt,await inspect(project)));
+    begin(plan,{assets},agent,model);
+    return plan.id;
+  }
+  async function request(mode:Intent,input:string,lines:Line[],notes:string,title:string,engine:string,agent:string,model:string|null){
+    if(!project)throw Error('Choose a game folder first.');
+    const reuse=mode==='resume'||(mode==='build'&&reuseCurrentBuild(input));
+    const order=mode==='resume'&&staffingOrder(input);
+    if(order){
+      const rows=await board.refresh();
+      if(!rows)throw Error('I could not check the current assignments. No work started.');
+      const plan=active?rows.find(j=>j.id===active.id):pending??milestone(rows);
+      if(plan){
+        const run=get(plan);
+        if(run.stopped&&run.active||run.deciding||run.testOnly)throw Error('The current team is finishing another action. Wait for it to finish before changing assignments.');
+        const staff=staffFor(run.staff,input);
+        const before=steps(plan,run);
+        const next=steps(plan,{...run,staff});
+        if(plan.status==='review'&&!next.length)throw Error('The new assignments conflict with the recorded dependencies. No work started.');
+        if(order.roles.some(role=>!next.some(t=>t.role===role))&&plan.status==='review')
+          throw Error('The requested role is unavailable for this plan. Check the game format and removed tasks.');
+        const changed=next.some(t=>!before.some(old=>old.slot===t.slot));
+        if(run.complete&&!changed)return plan.id;
+        run.staff=staff;
+        run.complete=false;
+        save(run,plan);
+        if(run.active||run.review==='pending')return plan.id;
+        return resume(plan,agent,model);
+      }
+    }
+    if(active){
+      if(reuse&&!active.stopped)return active.id;
+      throw Error('The Director is already working on this project.');
+    }
+    if(pending){
+      if(reuse)return pending.id;
+      throw Error('Review the current concept art before starting another build.');
+    }
+    if(reuse){
+      const rows=await board.refresh();
+      if(!rows)throw Error('I could not check the existing team. No new build was started.');
+      const previous=milestone(rows);
+      if(previous&&!get(previous).complete)return resume(previous,agent,model);
+      if(mode==='resume'&&previous)throw Error('The last build is finished. Tell me what to add or change next.');
+      if(mode==='resume'&&/^(?:continue|resume|proceed|carry on|keep going|go ahead|do it)[.!]*$/i.test(input)&&!lines.length)
+        throw Error('There is no build to resume here. Describe the game you want to build.');
+    }
+    // A first-time instruction to start the team needs the same full game
+    // staffing as "build a game", even if it never names the deliverables.
+    const briefRequest=mode==='resume'||reuse?'Build the playable game. '+input:input;
+    const index=await inspect(project);
+    if(mode==='test'&&!entryPoints(index).length)throw Error('I found no game entry point in '+project.path+'. I’ll wait for a playable build.');
+    const goal=(mode==='test'?'Playtest':mode==='plan'?'Plan':'Build')+' · '+title;
+    const description=notes+' '+lines.filter(l=>l.who==='you').map(l=>l.text).join(' ');
+    const profile={...index.profile,engine:engine==='Auto'?index.profile.engine:engine};
+    const style=artDirection(input,description,profile.engine);
+    const assets=mode==='test'?[]:productionAssets(briefRequest,description,{...index,profile});
+    const ui=mode!=='test'&&playableBuild(briefRequest);
+    const artwork=mode!=='test'&&(needsArt(input,index)||!!assets.length);
+    const post=ui&&style.format==='3d'&&!/\b(?:skip|without|no) post[- ]?processing\b/i.test(input);
+    const brief=planBrief(lines,briefRequest)+(mode==='test'?'\nReturn only a single read-only review task. No implementation or production work.':'')+'\n'+(artwork?'Start with a 2D concept sheet for the project.':'Reuse existing art and preserve working files.')+
+      (mode!=='test'?'\nFor parallel work give independent tasks separate, non-overlapping folders or files. Depend only on actual prerequisites. Reserve changes to shared entry points for integration.':'')+
+      (post?'\nPost-processing is handled by a dedicated specialist. Leave an integration point in the render loop.':'')+
+      (ui?'\nInclude a dedicated interface task before gameplay integration. The UI designer implements the HUD, start and pause menus, player feedback and retry flow. The final gameplay task connects the UI to live game state.':'')+
+      (style.format==='3d'&&!style.sprites?'\nThis is a 3D game. For a playable character use character-3d for a standalone neutral-pose GLB even if a temporary player is drawn in code. Use model-3d for enemies and props, environment-3d for scenery. The studio staffs rigging, animation, technical-art and separately requested HUD art. Do not assign textures. The 2D sheet is for reference only.':'')+
+      '\nWorking directory: '+project.path+'\nExisting entries: '+JSON.stringify(entryPoints(index).slice(0,5));
+    const job=await board.launch({role:'orchestrator',scope:'',project_id:project.id,agent,model,engine,effort:roleOf('orchestrator').effort,goal,
+      prompt:compileBrief('orchestrator',engine,index.profile,notes,brief,'')});
+    begin(job,{artFirst:artwork,assets,ui,post,staff:staffFor(undefined,input),pixelHud:style.pixelHud,allowSprites:style.sprites,testOnly:mode==='test',planOnly:mode==='plan'});
+    return job.id;
+  }
+  const working=(ids:number[])=>Array.from(runs.values()).some(r=>ids.includes(r.project)&&r.active);
+  const missingOutput=(id:number)=>Array.from(runs.values()).some(run=>run.project===pid&&run.missing?.[id]);
+  return {active,pending,latest,lastBuild,paused,get,steps,setHud,stop,remove,control,decide,begin,request,resume,board,working,missingOutput};
+}
+export type Builds=ReturnType<typeof useBuilds>;

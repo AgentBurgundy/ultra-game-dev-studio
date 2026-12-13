@@ -1,0 +1,89 @@
+# Test harness
+
+Five layers, one runner. Nothing here needs an install beyond what the app
+already needs, and no test code runs inside the app.
+
+## Run everything
+
+    powershell -ExecutionPolicy Bypass -File harness\run-harness.ps1
+
+Flags: -SkipBuild (reuse the current bundle and executable), -SkipTests,
+-SkipGui. The script prints one line per layer and exits non-zero if any
+layer failed.
+
+## What each layer covers
+
+| Layer | Runs | Proves |
+| --- | --- | --- |
+| ui: type check | tsc --noEmit | the UI compiles |
+| ui: build | vite build | the bundle the executable embeds is current |
+| app: build | cargo build | the desktop app links |
+| rust: tests | cargo test | 27 unit tests (including the project-folder write rules), 20 headless ACP end-to-end tests, command surface guards |
+| docs: prompt pack | node --experimental-strip-types scripts/export-prompts.mjs --check | docs/prompts.md still matches the recipes the app ships |
+| docs: prompt checks | node --experimental-strip-types scripts/check-prompts.mjs | every recipe's default prompt passes the prompt checks the app shows |
+
+| gui: end to end | harness/gui-e2e.mjs | the real window works: version label, agent card layout, the new-project dialog (validation, folder picker, creating a missing folder, Escape), connect, host policy switch, prompt, permission request, streamed reply, the usage popover with connected models and cost per project, the preview tabs (model, rig, sprite, code), the shader workbench (compile, template and mesh switch, a broken shader reported against the editor line, a save into the project), the prompt studio (recipes, slots, checks, filters, save, replace, use in chat), mid-session config change, clear transcript, reconnect, disconnect |
+
+
+## Pieces
+
+- fake-agent.mjs: a scriptable ACP agent. It reads a JSON config file
+  (--config) so parallel tests never fight over environment variables, logs
+  every message it sends and receives, and can be told to request
+  permissions, emit stdout noise, crash, hang, reject config values or
+  answer with a different usage spelling.
+- ../src-tauri/tests/acp_e2e.rs: drives the ACP core against the fake agent
+  with no window and no Tauri runtime.
+- ../src-tauri/tests/command_surface.rs: static guards. Every command that
+  is defined is registered, every command the UI invokes exists, every event
+  the UI listens for is emitted, and the fake agent still parses.
+- gui-e2e.mjs: launches the built executable, attaches to its WebView2
+  window over the Chrome DevTools Protocol, and drives it with real mouse
+  and keyboard events.
+
+## Isolation
+
+The GUI layer starts the app with:
+
+- UGDS_DATA_DIR pointing at an artifacts-local folder, so the real project
+  store is never touched;
+- UGDS_AGENT_CMD pointing at the fake agent, so no real agent CLI, account
+  or network is involved;
+- UGDS_DISABLE_PROBE=1, so the automatic drivability probes never call a
+  real agent CLI;
+- UGDS_WEBVIEW_DATA_DIR pointing the app's WebView2 profile at an
+  artifacts-local folder. WebView2 refuses a second environment on one profile
+  when the browser arguments differ, so this is what lets a run start while
+  the app is already open;
+- WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS opening a DevTools port on
+  localhost for the duration of the run.
+
+## Artifacts
+
+Each GUI run writes harness/artifacts/<timestamp>/ with screenshots
+(01-agents ... 14-prompt-studio, plus 99-failure when something breaks),
+agent.log, report.json, app-output.log on failure, and the isolated data/
+and project/ folders. The folder is git-ignored.
+
+## Requirements
+
+Node 22.6 or newer (the prompt pack exporter strips TypeScript types), the Rust toolchain, the MSVC build tools (the runner finds
+vcvars64.bat through vswhere), the WebView2 runtime, and npm install already
+run in ui/.
+
+## Release
+
+`scripts/release.ps1` cuts a release: it syncs the version, runs this harness
+as the gate, builds the release executable, smoke-tests that executable with
+the same GUI scenario, and packages it under `dist/`. It commits, tags and
+pushes nothing unless asked. See `docs/release.md`.
+
+The GUI layer honours `UGDS_EXE`, so the scenario can run against any
+executable, debug or release.
+
+## Running one layer by hand
+
+    npm --prefix ui run build
+    cmd /c "call \"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat\" >nul && cargo test --manifest-path src-tauri\Cargo.toml"
+    node harness\gui-e2e.mjs
+    $env:UGDS_EXE = 'src-tauri\target\release\ultra-game-dev-studio.exe'; node harness\gui-e2e.mjs

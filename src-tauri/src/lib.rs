@@ -1,49 +1,615 @@
 pub mod acp;
 pub mod detect;
+pub mod files;
+mod sources;
+mod play;
+pub mod workspace;
+mod changes;
+mod verify;
+mod updates;
+mod bridge;
+pub mod jobs;
+pub mod process_tree;
+pub mod pricing;
+pub mod spawn;
+pub mod store;
 
-use acp::AcpManager;
+use acp::Providers;
+use pricing::Pricing;
+use store::Store;
+use tauri::Manager;
 
 #[tauri::command]
-async fn detect_agents() -> Result<Vec<detect::AgentStatus>, String> {
-    Ok(detect::detect_all())
+async fn list_projects(store: tauri::State<'_, Store>) -> Result<Vec<store::Project>, String> {
+    store.list_projects()
 }
 
 #[tauri::command]
-async fn probe_agent(id: String) -> Result<detect::ProbeResult, String> {
-    detect::probe(&id).await.map_err(|e| e.to_string())
+async fn remove_projects(store:tauri::State<'_,Store>,hub:tauri::State<'_,jobs::Hub>,
+    checks:tauri::State<'_,verify::Running>,ids:Vec<i64>)->Result<(),String>{
+    for project in store.list_projects()?.iter().filter(|p|ids.contains(&p.id)){
+        if checks.includes(std::path::Path::new(&project.path)){return Err("Wait for the current playtest to finish.".into())}
+    }
+    hub.remove_projects(&store,&ids)
+}
+
+/// Windows paths are case-insensitive and may or may not end in a separator.
+fn same_folder(a: &str, b: &str) -> bool {
+    let norm = |s: &str| s.trim().trim_end_matches(['\\', '/']).to_lowercase();
+    norm(a) == norm(b)
+}
+
+#[tauri::command]
+async fn create_project(
+    store: tauri::State<'_, Store>,
+    name: String,
+    path: String,
+    create_folder: bool,
+) -> Result<store::Project, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Give the project a name.".into());
+    }
+    if name.chars().count() > 80 {
+        return Err("That name is too long (80 characters at most).".into());
+    }
+
+    let path = path.trim();
+    if path.is_empty() {
+        return Err("Choose the folder the agent will work in.".into());
+    }
+    let dir = std::path::Path::new(path);
+    if !dir.is_absolute() {
+        return Err("Use a full path, for example C:\\Projects\\MyGame.".into());
+    }
+    if dir.is_file() {
+        return Err("That path is a file, not a folder.".into());
+    }
+    if !dir.exists() {
+        if !create_folder {
+            return Err(
+                "That folder does not exist yet. Tick \"create the folder\" or pick another one."
+                    .into(),
+            );
+        }
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("Could not create that folder: {e}"))?;
+    }
+
+    if store.list_projects()?.iter().any(|p| same_folder(&p.path, path) || dir.canonicalize().is_ok_and(|d| std::path::Path::new(&p.path).canonicalize().is_ok_and(|o|o==d))) {
+        return Err("A project already uses that folder.".into());
+    }
+
+    store.create_project(name, path)
+}
+
+/// Saves generated text (a prompt, a shader) inside a project folder.
+///
+/// The folder comes from the stored project, never from the UI, so a path
+/// that tries to climb out of the project is refused in `files`.
+#[tauri::command]
+async fn write_project_file(
+    store: tauri::State<'_, Store>,
+    project_id: i64,
+    rel_path: String,
+    contents: String,
+    overwrite: bool,
+) -> Result<files::WrittenFile, String> {
+    let project = store
+        .list_projects()?
+        .into_iter()
+        .find(|p| p.id == project_id)
+        .ok_or_else(|| "That project is no longer in the list. Reopen it and try again.".to_string())?;
+
+    files::write_in_project(
+        std::path::Path::new(&project.path),
+        &rel_path,
+        &contents,
+        overwrite,
+    )
+}
+
+/// Opens the native folder picker. Returns `None` when the user cancels.
+///
+/// The blocking picker must not run on the main thread, hence the blocking
+/// task: calling it from an async command directly would stall the runtime.
+#[tauri::command]
+async fn pick_project_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let handle = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        handle.dialog().file().blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(picked.and_then(|p| p.as_path().map(|p| p.display().to_string())))
+}
+
+#[tauri::command]
+async fn get_ledger(store: tauri::State<'_, Store>, project_id: i64) -> Result<store::Ledger, String> {
+    store.ledger(project_id)
+}
+
+#[tauri::command]
+async fn project_totals(store: tauri::State<'_, Store>) -> Result<Vec<store::ProjectTotal>, String> {
+    store.project_totals()
+}
+
+#[tauri::command]
+async fn detect_agents() -> Result<Vec<detect::AgentStatus>, String> {
+    tokio::task::spawn_blocking(detect::detect_all).await.map_err(|e|e.to_string())
+}
+
+#[tauri::command]
+async fn account_status(id:String)->String {
+    if probing_disabled(){return "unknown".into()}
+    detect::account_status(&id).await.to_owned()
+}
+
+#[tauri::command]
+async fn probe_agent(
+    store: tauri::State<'_, Store>,
+    id: String,
+) -> Result<detect::ProbeResult, String> {
+    let r = detect::probe(&id).await?;
+    let _ = store.save_probe(&r.id, r.ok, &r.detail);
+    Ok(r)
+}
+
+#[derive(serde::Serialize, Clone, Debug)]
+pub struct ProbeState {
+    pub id: String,
+    pub checked: bool,
+    pub ok: bool,
+    pub detail: String,
+    pub age_seconds: i64,
+}
+
+#[derive(serde::Serialize, Clone, Debug)]
+pub struct AgentScan {
+    pub agents: Vec<detect::AgentStatus>,
+    pub probes: Vec<ProbeState>,
+    pub probing_disabled: bool,
+}
+
+const PROBE_TIMEOUT_SECS: u64 = 60;
+
+fn probing_disabled() -> bool {
+    std::env::var("UGDS_DISABLE_PROBE")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+}
+
+/// Whether a probe has to run. A probe is a real headless turn that costs
+/// tokens, so it only runs for an installed agent whose cached result is
+/// missing or older than the caller allows.
+fn probe_is_due(
+    installed: bool,
+    disabled: bool,
+    has_record: bool,
+    age_seconds: i64,
+    max_age_seconds: i64,
+) -> bool {
+    if !installed || disabled {
+        return false;
+    }
+    if !has_record {
+        return true;
+    }
+    age_seconds > max_age_seconds
+}
+
+/// Detects the agents and brings their drivability probes up to date.
+///
+/// `max_age_seconds` bounds how old a cached probe may be; 0 forces a fresh
+/// probe of every installed agent. `UGDS_DISABLE_PROBE=1` stops new probes
+/// entirely and reports only what is already cached, which is what the test
+/// harness uses so a run never calls a real agent.
+#[tauri::command]
+async fn scan_agents(
+    store: tauri::State<'_, Store>,
+    max_age_seconds: i64,
+) -> Result<AgentScan, String> {
+    let agents = detect::detect_all();
+    let cached = store.probes()?;
+    let disabled = probing_disabled();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+
+    let mut probes = Vec::new();
+    for a in &agents {
+        let record = cached.iter().find(|r| r.id == a.id);
+        let age = record.map(|r| now - r.probed_at).unwrap_or(-1);
+        let due = probe_is_due(a.installed, disabled, record.is_some(), age, max_age_seconds);
+
+        if !due {
+            probes.push(ProbeState {
+                id: a.id.clone(),
+                checked: record.is_some(),
+                ok: record.map(|r| r.ok).unwrap_or(false),
+                detail: record.map(|r| r.detail.clone()).unwrap_or_default(),
+                age_seconds: age,
+            });
+            continue;
+        }
+
+        // One agent at a time, and never forever: a CLI that waits on a login
+        // prompt must not hold up the rest of the scan.
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(PROBE_TIMEOUT_SECS),
+            detect::probe(&a.id),
+        )
+        .await;
+
+        let (ok, detail) = match outcome {
+            Ok(Ok(r)) => (r.ok, r.detail.chars().take(400).collect::<String>()),
+            Ok(Err(e)) => (false, e),
+            Err(_) => (false, format!("probe timed out after {}s", PROBE_TIMEOUT_SECS)),
+        };
+        store.save_probe(&a.id, ok, &detail)?;
+        probes.push(ProbeState {
+            id: a.id.clone(),
+            checked: true,
+            ok,
+            detail,
+            age_seconds: 0,
+        });
+    }
+
+    Ok(AgentScan { agents, probes, probing_disabled: disabled })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::probe_is_due;
+
+    #[test]
+    fn a_probe_runs_only_when_it_is_worth_paying_for() {
+        assert!(!probe_is_due(false, false, false, -1, 86400), "missing agent");
+        assert!(!probe_is_due(true, true, false, -1, 86400), "probing disabled");
+        assert!(probe_is_due(true, false, false, -1, 86400), "never probed");
+        assert!(!probe_is_due(true, false, true, 60, 86400), "fresh enough");
+        assert!(probe_is_due(true, false, true, 90000, 86400), "stale");
+        assert!(probe_is_due(true, false, true, 1, 0), "max age 0 forces a probe");
+    }
+}
+
+#[tauri::command]
+async fn environment_status() -> Result<Vec<detect::EnvironmentStatus>, String> {
+    Ok(detect::environment())
 }
 
 #[tauri::command]
 async fn acp_connect(
     app: tauri::AppHandle,
-    manager: tauri::State<'_, AcpManager>,
-    agent_id: String,
-    cwd: String,
+    providers: tauri::State<'_, Providers>,
+    store: tauri::State<'_, Store>,
+    mut opts: acp::ConnectOptions,
 ) -> Result<acp::ConnectInfo, String> {
-    manager.connect(app, &agent_id, &cwd).await.map_err(|e| e.to_string())
+    let manager = providers.get(&opts.agent_id)?;
+    let sink = std::sync::Arc::new(acp::ProviderSink(app,opts.agent_id.clone(),opts.project_id));
+    opts.cwd = store.project(opts.project_id)?.path;
+    opts.command_override = workspace::override_for(&store,opts.project_id,&opts.agent_id)?;
+    opts.permission_mode = Some("default".into());
+    opts.effort.get_or_insert_with(|| "medium".into());
+    manager.set_policy("ask").await;
+    manager.connect(sink, opts).await
+}
+
+#[tauri::command]
+async fn director_connect(
+    app: tauri::AppHandle,
+    providers: tauri::State<'_, Providers>,
+    store: tauri::State<'_, Store>,
+    agent_id: String,
+    project_id: i64,
+    model: Option<String>,
+) -> Result<acp::ConnectInfo, String> {
+    if !matches!(agent_id.as_str(), "codex" | "claude" | "mcode") {
+        return Err("Choose an installed Director provider.".into());
+    }
+    // Zero is the pre-project sketchbook. Project row IDs start at one.
+    if project_id != 0 { store.project(project_id)?; }
+    // Brainstorming needs only the brief, not a checkout as its working directory.
+    let base = match std::env::var_os("UGDS_DATA_DIR") {
+        Some(path) => std::path::PathBuf::from(path),
+        None => app.path().app_local_data_dir().map_err(|e| e.to_string())?,
+    };
+    let dir = base.join("ideas").join(project_id.to_string());
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let manager = providers.chat("director")?;
+    manager.set_policy("deny").await;
+    let sink = std::sync::Arc::new(acp::ProviderSink(app, "director".into(), project_id));
+    let opts = acp::ConnectOptions {
+        agent_id, project_id, model, cwd: dir.display().to_string(),
+        effort: Some("medium".into()), permission_mode: Some("default".into()),
+        context_window: None, command_override: None,
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(60), manager.connect(sink, opts))
+        .await.map_err(|_| "Director connection timed out. Check the provider's sign-in.".to_string())?
+}
+
+/// Check existing transports only. Never launch probes or spend tokens for a badge.
+#[tauri::command]
+async fn chat_sessions(providers: tauri::State<'_, Providers>, project_id: i64) -> Result<Vec<String>, String> {
+    let mut live = Vec::new();
+    for id in ["director", "codex", "claude", "mcode", "imported"] {
+        if providers.chat(id)?.connected_to(project_id).await { live.push(id.to_string()); }
+    }
+    Ok(live)
 }
 
 #[tauri::command]
 async fn acp_prompt(
-    manager: tauri::State<'_, AcpManager>,
+    providers: tauri::State<'_, Providers>, agent_id:String,
+    store: tauri::State<'_, Store>,
+    pricing: tauri::State<'_, Pricing>,
     text: String,
-) -> Result<serde_json::Value, String> {
-    manager.prompt(&text).await.map_err(|e| e.to_string())
+    project_id:i64,
+    session_id:String,
+) -> Result<acp::PromptOutcome, String> {
+    providers.chat(&agent_id)?.prompt_checked(&text, &store, &pricing,Some((project_id,&session_id))).await
 }
 
 #[tauri::command]
-async fn acp_disconnect(manager: tauri::State<'_, AcpManager>) -> Result<(), String> {
-    manager.disconnect().await.map_err(|e| e.to_string())
+async fn acp_set_config(
+    providers: tauri::State<'_, Providers>, agent_id:String,
+    config_id: String,
+    value: String,
+) -> Result<Vec<String>, String> {
+    providers.get(&agent_id)?.set_config(&config_id, &value).await
+}
+
+#[tauri::command]
+async fn acp_set_permission_policy(
+    providers: tauri::State<'_, Providers>, agent_id:String,
+    policy: String,
+) -> Result<String, String> {
+    Ok(providers.get(&agent_id)?.set_policy(&policy).await)
+}
+
+#[tauri::command]
+async fn acp_respond_permission(
+    providers: tauri::State<'_, Providers>, agent_id:String,
+    request_id: u64,
+    option_id: String,
+) -> Result<(), String> {
+    providers.get(&agent_id)?.respond_permission(request_id, option_id).await
+}
+
+#[tauri::command]
+async fn acp_disconnect(providers: tauri::State<'_, Providers>, agent_id:String) -> Result<(), String> {
+    providers.chat(&agent_id)?.disconnect().await
+}
+
+#[tauri::command]
+async fn list_sources(store:tauri::State<'_,Store>, project_id:i64) -> Result<Vec<String>,String> {
+    let root = store.project(project_id)?.path;
+    tauri::async_runtime::spawn_blocking(move || sources::list(std::path::Path::new(&root)))
+        .await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+async fn read_source(store:tauri::State<'_,Store>, project_id:i64, path:String) -> Result<String,String> {
+    let root = store.project(project_id)?.path;
+    tauri::async_runtime::spawn_blocking(move || sources::read(std::path::Path::new(&root), &path))
+        .await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+async fn project_profile(store:tauri::State<'_,Store>,project_id:i64)->Result<jobs::Profile,String>{
+    let path = store.project(project_id)?.path;
+    tauri::async_runtime::spawn_blocking(move||jobs::inspect(std::path::Path::new(&path))).await.map_err(|e|e.to_string())
+}
+
+#[tauri::command]
+async fn start_job(app:tauri::AppHandle,store:tauri::State<'_,Store>,hub:tauri::State<'_,jobs::Hub>,spec:jobs::Spec,isolate:Option<bool>,budget:Option<f64>)->Result<jobs::Job,String>{
+    if let Some(cap)=budget {
+        let ledger=store.ledger(spec.project_id)?;
+        if cap>0.0 && (ledger.total_cost_usd>=cap || ledger.unpriced_turns>0) {
+            return Err("Project limit reached or unpriced usage exists. Review spending in the game brief.".into());
+        }
+    }
+    let live=hub.start(&store,spec)?;
+    let snapshot=live.snapshot();
+    tauri::async_runtime::spawn(async move {
+        let store=app.state::<Store>();
+        let pricing=app.state::<Pricing>();
+        live.execute_in(&store,&pricing,isolate.unwrap_or(false)).await;
+        if let Err(e) = app.state::<jobs::Hub>().finish(&store,&live){ eprintln!("Could not save task: {e}"); }
+    });
+    Ok(snapshot)
+}
+
+#[tauri::command]
+async fn list_jobs(store:tauri::State<'_,Store>,hub:tauri::State<'_,jobs::Hub>,project_id:i64)->Result<Vec<jobs::Job>,String>{
+    hub.list(&store,project_id)
+}
+
+#[tauri::command]
+fn background_approvals(hub:tauri::State<'_,jobs::Hub>,project_id:i64)->Vec<jobs::PendingJob>{
+    hub.pending_elsewhere(project_id)
+}
+
+#[tauri::command]
+async fn cancel_job(hub:tauri::State<'_,jobs::Hub>,project_id:i64,id:i64)->Result<(),String>{
+    hub.get(id,project_id)?.stop();
+    Ok(())
+}
+
+#[tauri::command]
+async fn answer_job(hub:tauri::State<'_,jobs::Hub>,project_id:i64,id:i64,request_id:u64,option_id:String)->Result<(),String>{
+    hub.get(id,project_id)?.answer(request_id,option_id).await
+}
+
+#[tauri::command]
+async fn inspect_game(path:String)->Result<workspace::Index,String>{
+    tauri::async_runtime::spawn_blocking(move || workspace::index(std::path::Path::new(&path))).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+async fn read_asset(store:tauri::State<'_,Store>,project_id:i64,path:String)->Result<tauri::ipc::Response,String>{
+    let root=store.project(project_id)?.path;
+    let bytes=tauri::async_runtime::spawn_blocking(move || workspace::asset(std::path::Path::new(&root),&path)).await.map_err(|e|e.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+async fn project_adapter(store:tauri::State<'_,Store>,project_id:i64)->Result<Option<workspace::Adapter>,String>{
+    workspace::adapter(&store,project_id)
+}
+
+#[tauri::command]
+async fn choose_adapter(app:tauri::AppHandle,store:tauri::State<'_,Store>,project_id:i64,remove:bool,acp:bool)->Result<Option<workspace::Adapter>,String>{
+    use tauri_plugin_dialog::DialogExt;
+    if app.state::<Providers>().get("imported")?.connected_to(project_id).await ||
+        app.state::<jobs::Hub>().list(&store,project_id)?.iter().any(|j|j.spec.agent=="imported" && j.ended.is_none() && j.status!="interrupted") {
+        return Err("Finish imported tasks and disconnect this project's imported agent first.".into());
+    }
+    if remove {workspace::register(&store,project_id,None,false)?;}
+    else {
+        let picked=tauri::async_runtime::spawn_blocking(move || app.dialog().file().set_title("Choose a trusted local ACP executable")
+            .add_filter("ACP executable",&["exe"]).blocking_pick_file()).await.map_err(|e|e.to_string())?;
+        if let Some(path)=picked.and_then(|p|p.as_path().map(|v|v.display().to_string())){
+            workspace::register(&store,project_id,Some(path),acp)?;
+        } else {return Ok(None);}
+    }
+    workspace::adapter(&store,project_id)
+}
+
+#[tauri::command]
+async fn run_check(store:tauri::State<'_,Store>,running:tauri::State<'_,verify::Running>,project_id:i64,check:String,seed:u32)->Result<verify::Run,String>{
+    verify::run(&store,&running,project_id,check,seed).await
+}
+#[tauri::command]
+async fn check_history(store:tauri::State<'_,Store>,project_id:i64)->Result<Vec<verify::Run>,String>{
+    verify::history(&store,project_id)
+}
+#[tauri::command]
+async fn review_changes(app:tauri::AppHandle,project_id:i64,id:i64,expected:Option<String>,reverse:bool)->Result<changes::Review,String>{
+    tauri::async_runtime::spawn_blocking(move||changes::review(&app.state::<Store>(),project_id,id,expected,reverse)).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+async fn studio_tool(name:String,args:serde_json::Value)->Result<serde_json::Value,String>{
+    bridge::invoke(name,args).await
+}
+
+#[tauri::command]
+async fn check_studio_update() -> Result<Option<updates::Offer>,String> {
+    tokio::task::spawn_blocking(updates::check).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+fn open_studio_releases() -> Result<(),String> {
+    play::open(std::ffi::OsStr::new(updates::RELEASES))
+}
+
+#[tauri::command]
+async fn install_studio_update(app:tauri::AppHandle, version:String) -> Result<(),String> {
+    let state=app.state::<updates::Installer>();
+    let _install=state.0.try_lock().map_err(|_|"An update is already in progress.")?;
+    let idle=||if app.state::<jobs::Hub>().busy() || app.state::<verify::Running>().busy() || app.state::<Providers>().busy() {
+        Err("Wait for all agents, chats and playtests to finish before updating.".to_string())
+    }else{Ok(())};
+    idle()?;
+    let verified=tokio::task::spawn_blocking(move||updates::download(&version)).await.map_err(|e|e.to_string())??;
+    idle()?;
+    updates::install(verified)?;
+    app.exit(0);
+    Ok(())
 }
 
 pub fn run() {
     tauri::Builder::default()
-        .manage(AcpManager::default())
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            // UGDS_DATA_DIR lets the harness run against a throwaway database
+            // instead of the user's real project store.
+            let dir = std::env::var("UGDS_DATA_DIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|_| {
+                    app.path()
+                        .app_data_dir()
+                        .unwrap_or_else(|_| std::path::PathBuf::from("."))
+                });
+            let store = Store::open(&dir.join("ugds.sqlite3"))?;
+            app.manage(store);
+            let pricing = Pricing::from_json(include_str!("../pricing.json"))?;
+            app.manage(pricing);
+
+            // The window is built here instead of from the config so that
+            // UGDS_WEBVIEW_DATA_DIR can move the WebView2 profile. WebView2 refuses
+            // a second environment on one profile when the browser arguments
+            // differ, so without this a test run that opens a DevTools port
+            // cannot start while the app is already open.
+            let mut window = tauri::WebviewWindowBuilder::new(
+                app,
+                "main",
+                tauri::WebviewUrl::App("index.html".into()),
+            )
+            .title(concat!("Ultra Game Dev Studio v",env!("CARGO_PKG_VERSION")))
+            .inner_size(1400.0, 900.0)
+            .min_inner_size(960.0, 600.0);
+
+            if let Ok(dir) = std::env::var("UGDS_WEBVIEW_DATA_DIR") {
+                if !dir.trim().is_empty() {
+                    window = window.data_directory(std::path::PathBuf::from(dir));
+                }
+            }
+            window.build()?;
+            Ok(())
+        })
+        .manage(Providers::default())
+        .manage(jobs::Hub::default())
+        .manage(play::Preview::default())
+        .manage(verify::Running::default())
+        .manage(updates::Installer::default())
         .invoke_handler(tauri::generate_handler![
+            check_studio_update,
+            install_studio_update,
+            open_studio_releases,
+            studio_tool,
+            run_check,
+            check_history,
+            review_changes,
+            inspect_game,
+            play::latest_build,
+            play::open_game_folder,
+            play::launch_latest,
+            read_asset,
+            project_adapter,
+            choose_adapter,
+            list_sources,
+            read_source,
+            project_profile,
+            start_job,
+            list_jobs,
+            background_approvals,
+            cancel_job,
+            answer_job,
             detect_agents,
+            account_status,
+            scan_agents,
             probe_agent,
+            environment_status,
+            list_projects,
+            remove_projects,
+            create_project,
+            pick_project_folder,
+            write_project_file,
+            get_ledger,
+            project_totals,
             acp_connect,
+            director_connect,
+            chat_sessions,
             acp_prompt,
+            acp_set_config,
+            acp_set_permission_policy,
+            acp_respond_permission,
             acp_disconnect
         ])
         .run(tauri::generate_context!())

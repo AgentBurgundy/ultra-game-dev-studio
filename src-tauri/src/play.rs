@@ -1,0 +1,295 @@
+//! Project launch is explicitly user initiated. Never run package scripts or
+//! accept executable paths, shell commands or URLs from the renderer.
+use crate::{sources,spawn,store::Store};
+use serde::Serialize;
+use std::{collections::VecDeque,ffi::OsStr,fs,path::{Path,PathBuf},process::Command,time::{SystemTime,Duration}};
+use tokio::{net::TcpListener,io::{AsyncBufReadExt,AsyncWriteExt,BufReader},sync::Mutex,task::JoinHandle};
+
+#[derive(Serialize,Debug,PartialEq)]
+pub struct Target {path:String,kind:&'static str}
+#[derive(Default)]
+pub struct Preview(Mutex<Option<(PathBuf,u16,JoinHandle<()>)>>);
+
+fn valid(s:&str)->bool {
+    !s.is_empty() && !s.starts_with('.') && !s.ends_with([' ','.']) && !s.contains([':', '\\','/','\0']) &&
+    !matches!(s.to_ascii_lowercase().as_str(),"node_modules"|"vendor"|"library"|"obj"|"logs"|"temp"|"target"|"packagescache"|"tests"|"docs"|"coverage"|"fixtures"|"examples"|"__pycache__")
+}
+fn build_dir(s:&str)->bool {
+    matches!(s,"build"|"builds"|"dist"|"release"|"windows"|"win64"|"export"|"exports"|"webgl")
+}
+fn discover(root:&Path)->Result<Option<Target>,String>{
+    if !root.is_dir()||!root.is_absolute()||root.parent().is_none(){return Err("Game folder is unavailable.".into())}
+    let mut dirs=VecDeque::from([(root.to_owned(),0,false)]);
+    let mut found=vec![];
+    let mut count=0;
+    'scan: while let Some((folder,depth,output))=dirs.pop_front(){
+        let Ok(entries)=folder.read_dir() else {continue};
+        for e in entries.flatten(){
+            count+=1;
+            if count>20000 {break 'scan}
+            let path=e.path();
+            let Some(name)=path.file_name().and_then(OsStr::to_str).filter(|s|valid(s)) else{continue};
+            let lower=name.to_ascii_lowercase();
+            let Ok(meta)=path.symlink_metadata() else{continue};
+            if !sources::regular(&meta){continue}
+            if meta.is_dir()&&depth<7&&!lower.ends_with("_data"){
+                if build_dir(&lower){dirs.push_front((path,depth+1,true))}
+                else if !matches!(lower.as_str(),"assets"|"packages"|"projectsettings"|"plugins"){dirs.push_back((path,depth+1,output))}
+                continue;
+            }
+            if !meta.is_file()||meta.len()==0{continue}
+            let windows=lower.ends_with(".exe") && (output||depth==0) &&
+                (folder.join(format!("{}_Data",&name[..name.len()-4])).is_dir() ||
+                 (output && !["uninstall","setup","crash","helper","redist","installer","updater","server","launcher","handler"].iter().any(|s|lower.contains(s))));
+            let browser=matches!(lower.as_str(),"index.html"|"game.html"|"play.html"|"main.html")||
+                (lower.ends_with(".html")&&(depth==0||output));
+            if !windows&&!browser{continue;}
+            let relative=path.strip_prefix(root).unwrap().to_string_lossy().replace('\\',"/");
+            found.push((output,windows||lower=="index.html",meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),relative,windows));
+        }
+    }
+    Ok(found.into_iter().max().map(|(_,_,_,path,win)|Target{path,kind:if win{"Windows"}else{"Browser"}}))
+}
+
+async fn latest(root:PathBuf)->Result<Option<Target>,String>{
+    tokio::task::spawn_blocking(move||discover(&root)).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn latest_build(store:tauri::State<'_,Store>,project_id:i64)->Result<Option<Target>,String>{
+    latest(PathBuf::from(store.project(project_id)?.path)).await
+}
+pub(crate) fn open(value:&OsStr)->Result<(),String>{
+    #[cfg(windows)]
+    let mut cmd=Command::new(PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows folder not found.")?).join("explorer.exe"));
+    #[cfg(target_os="macos")]
+    let mut cmd=Command::new("open");
+    #[cfg(not(any(windows,target_os="macos")))]
+    let mut cmd=Command::new("xdg-open");
+    spawn::hide_window(&mut cmd).arg(value).spawn().map(|_|()).map_err(|e|e.to_string())
+}
+#[tauri::command]
+pub fn open_game_folder(store:tauri::State<'_,Store>,project_id:i64)->Result<(),String>{
+    let root=PathBuf::from(store.project(project_id)?.path);
+    if !root.is_absolute()||!root.is_dir(){return Err("Game folder is unavailable.".into())}
+    open(root.as_os_str())
+}
+
+#[tauri::command]
+pub async fn launch_latest(store:tauri::State<'_,Store>,preview:tauri::State<'_,Preview>,project_id:i64,expected:String)->Result<(),String>{
+    let root=PathBuf::from(store.project(project_id)?.path);
+    let target=latest(root.clone()).await?.ok_or("No playable game found yet.")?;
+    if target.path!=expected {return Err("The latest build changed. Click Play latest again.".into())}
+    let file=root.join(&target.path);
+    if target.kind=="Windows"{
+        let mut cmd=Command::new(&file);
+        return spawn::hide_window(&mut cmd).current_dir(file.parent().unwrap()).spawn().map(|_|()).map_err(|e|e.to_string());
+    }
+    let url=preview.url(&root,&target.path,None).await?;
+    open(OsStr::new(&url))
+}
+
+impl Preview {
+    async fn url(&self,root:&Path,entry:&str,capture:Option<std::sync::Arc<Recorder>>)->Result<String,String>{
+        // Keep siblings such as src/world reachable by src/game/main.mjs.
+        let (base,relative)=match entry.split_once('/') {
+            Some((first,_)) if !build_dir(&first.to_ascii_lowercase()) => (root.to_owned(),entry),
+            Some(_) => (root.join(entry).parent().unwrap().to_owned(),entry.rsplit('/').next().unwrap()),
+            None => (root.to_owned(),entry)
+        };
+        let mut guard=self.0.lock().await;
+        if !guard.as_ref().is_some_and(|(p,_,h)|p==&base&&!h.is_finished()){
+            let socket=TcpListener::bind(("127.0.0.1",0)).await.map_err(|e|e.to_string())?;
+            let port=socket.local_addr().map_err(|e|e.to_string())?.port();
+            if let Some((_,_,old))=guard.take(){old.abort()}
+            let dir=base.clone();
+            let handle=tokio::spawn(async move {
+                let permits=std::sync::Arc::new(tokio::sync::Semaphore::new(48));
+                while let Ok(Ok((stream,_)))=tokio::time::timeout(Duration::from_secs(3600),socket.accept()).await{
+                    let Ok(slot)=permits.clone().try_acquire_owned() else{continue};
+                    let root=dir.clone();
+                    let capture=capture.clone();
+                    tokio::spawn(async move{
+                        let _slot=slot;
+                        let _=tokio::time::timeout(Duration::from_secs(30),serve(stream,&root,port,capture.as_deref())).await;
+                    });
+                }
+            });
+            *guard=Some((base,port,handle));
+        }
+        let port=guard.as_ref().unwrap().1;
+        let mut url=tauri::Url::parse(&format!("http://127.0.0.1:{port}/")).map_err(|e|e.to_string())?;
+        url.path_segments_mut().map_err(|_|"Invalid game path.")?.extend(relative.split('/'));
+        Ok(url.into())
+    }
+}
+
+fn asset(root:&Path,request:&str)->Option<(PathBuf,&'static str)>{
+    let path=request.split('?').next()?.strip_prefix('/')?;
+    let mut bytes=Vec::new();
+    let mut chars=path.bytes();
+    while let Some(c)=chars.next(){
+        bytes.push(if c==b'%' {
+            let a=(chars.next()? as char).to_digit(16)?;
+            let b=(chars.next()? as char).to_digit(16)?;
+            (a*16+b) as u8
+        }else{c});
+    }
+    let rel=String::from_utf8(bytes).ok()?;
+    let mut file=root.to_owned();
+    for part in rel.split('/'){
+        if !valid(part){return None}
+        file.push(part);
+        if !sources::regular(&file.symlink_metadata().ok()?){return None}
+    }
+    if !file.is_file()||!file.canonicalize().ok()?.starts_with(root.canonicalize().ok()?){return None}
+    let mime=match file.extension()?.to_str()?.to_ascii_lowercase().as_str(){
+        "js"|"mjs"=>"text/javascript","html"=>"text/html","css"=>"text/css",
+        "wasm"=>"application/wasm","json"|"gltf"=>"application/json","glb"=>"model/gltf-binary",
+        "png"=>"image/png","jpg"|"jpeg"=>"image/jpeg","webp"=>"image/webp","svg"=>"image/svg+xml",
+        "gif"=>"image/gif","ico"=>"image/x-icon","mp3"=>"audio/mpeg","ogg"=>"audio/ogg","wav"=>"audio/wav",
+        "webm"=>"video/webm","mp4"=>"video/mp4","woff2"=>"font/woff2","ttf"=>"font/ttf",
+        "bin"|"data"|"fbx"|"obj"|"ktx2"|"hdr"|"basis"=>"application/octet-stream",
+        "glsl"|"frag"|"vert"|"wgsl"=>"text/plain",_=>return None
+    };
+    Some((file,mime))
+}
+
+async fn serve<S:tokio::io::AsyncRead+tokio::io::AsyncWrite+Unpin>(stream:S,root:&Path,port:u16,capture:Option<&Recorder>)->std::io::Result<()>{
+    use tokio::io::AsyncReadExt;
+    let mut reader=BufReader::new(stream).take(16384);
+    let mut line=String::new();
+    reader.read_line(&mut line).await?;
+    let mut tokens=line.split_whitespace();
+    let method=tokens.next().unwrap_or("");
+    let path=tokens.next().unwrap_or("");
+    let mut header=String::new();
+    let mut host=false;
+    let mut token=false;
+    let mut length=0usize;
+    loop{
+        header.clear();
+        if reader.read_line(&mut header).await?==0{return Ok(())}
+        if header.trim().is_empty(){break}
+        if let Some((key,value))=header.split_once(':'){
+            if key.eq_ignore_ascii_case("x-studio-frame"){token=capture.is_some_and(|r|value.trim()==r.token)}
+            if key.eq_ignore_ascii_case("content-length"){length=value.trim().parse().unwrap_or(0)}
+            if key.eq_ignore_ascii_case("host"){host=value.trim()==format!("127.0.0.1:{port}")}
+            if key.eq_ignore_ascii_case("sec-fetch-site") && !matches!(value.trim(),"none"|"same-origin"){return Ok(())}
+        }
+    }
+    let mut input=reader.into_inner();
+    if let Some(recorder)=capture.filter(|_|host&&token&&method=="POST"&&path=="/__studio_frame"&&(48..=5_000_000).contains(&length)){
+        let mut data=vec![0;length];
+        input.read_exact(&mut data).await?;
+        recorder.write(&data)?;
+        return input.get_mut().write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").await;
+    }
+    let mut socket=input.into_inner();
+    let selected=if host&&matches!(method,"GET"|"HEAD"){asset(root,path)}else{None};
+    let Some((file,mime))=selected else{return socket.write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").await};
+    let mut f=tokio::fs::File::open(file).await?;
+    let mut len=f.metadata().await?.len();
+    let script=if let Some(recorder)=capture.filter(|_|mime=="text/html"){
+        format!("\n<script>{}</script>",include_str!("capture.js").replace("STUDIO_TOKEN",&recorder.token))
+    }else{String::new()};
+    len+=script.len() as u64;
+    let response=format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {len}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n");
+    socket.write_all(response.as_bytes()).await?;
+    if method=="GET"{tokio::io::copy(&mut f,&mut socket).await?;socket.write_all(script.as_bytes()).await?;}
+    Ok(())
+}
+
+impl Drop for Preview {
+    fn drop(&mut self){
+        if let Some((_,_,server))=self.0.get_mut().take(){server.abort()}
+    }
+}
+
+struct Recorder{
+    root:PathBuf, id:i64, token:String, frames:std::sync::atomic::AtomicUsize
+}
+impl Recorder{
+    fn new(root:PathBuf,id:i64)->Self{
+        use std::hash::{BuildHasher,Hasher};
+        let random=||std::collections::hash_map::RandomState::new().build_hasher().finish();
+        Self{root,id,token:format!("{:016x}{:016x}",random(),random()),frames:Default::default()}
+    }
+    fn write(&self,data:&[u8])->std::io::Result<()>{
+        use std::io::{Error,Write};
+        if data.len()<48||!data.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")||!data.ends_with(b"IEND\xaeB\x60\x82"){
+            return Err(Error::other("Expected a game frame."))
+        }
+        let w=u32::from_be_bytes(data[16..20].try_into().unwrap());
+        let h=u32::from_be_bytes(data[20..24].try_into().unwrap());
+        if !(1..=1280).contains(&w)||!(1..=900).contains(&h){return Err(Error::other("Unexpected size."))}
+        let n=self.frames.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+        if n>=16{return Err(Error::other("Frame limit reached."))}
+        let mut dir=self.root.canonicalize()?;
+        for folder in ["Playtests","Captures",&format!("task-{}",self.id)]{
+            dir.push(folder);
+            if !dir.exists(){fs::create_dir(&dir)?}
+            let meta=dir.symlink_metadata()?;
+            if !meta.is_dir()||!sources::regular(&meta){return Err(Error::other("Invalid capture folder."))}
+        }
+        let mut file=fs::OpenOptions::new().write(true).create_new(true).open(dir.join(format!("frame-{:02}.png",n+1)))?;
+        file.write_all(data)
+    }
+}
+
+pub async fn for_qa(root:&Path,id:i64)->Option<(Preview,String)>{
+    let target=latest(root.to_owned()).await.ok()??;
+    if target.kind!="Browser"{return None}
+    let server=Preview::default();
+    let recorder=std::sync::Arc::new(Recorder::new(root.to_owned(),id));
+    let url=server.url(root,&target.path,Some(recorder)).await.ok()?;
+    Some((server,url))
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use tokio::io::{AsyncReadExt,AsyncWriteExt};
+    async fn get(root:&Path,path:&str,capture:bool)->String{
+        let port=3456;
+        let (mut client,server)=tokio::io::duplex(64*1024);
+        let recorder=capture.then(||Recorder::new(root.to_owned(),2));
+        client.write_all(format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes()).await.unwrap();
+        serve(server,root,port,recorder.as_ref()).await.unwrap();
+        let mut body=String::new();
+        client.read_to_string(&mut body).await.unwrap();body
+    }
+    #[tokio::test]
+    async fn nested_game_preview_and_qa_are_separate_and_local(){
+        let root=std::env::temp_dir().join(format!("ugds-play-{}-{:?}",std::process::id(),SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos()));
+        let game=root.join("src/game");
+        fs::create_dir_all(&game).unwrap();
+        assert_eq!(discover(&root).unwrap(),None);
+        fs::write(game.join("index.html"),"<canvas></canvas>").unwrap();
+        fs::write(game.join("main.mjs"),"export const game=1;").unwrap();
+        fs::write(root.join(".private.json"),"{}").unwrap();
+        let t=discover(&root).unwrap().unwrap();
+        assert_eq!(t.path,"src/game/index.html");
+        let url=format!("/{}",t.path);
+        assert!(get(&root,&url,false).await.ends_with("</canvas>"));
+        assert!(get(&root,"/src/game/main.mjs?v=1",false).await.contains("text/javascript"));
+        for blocked in ["/%2e%2e/game.js","/.private.json","/C:%5cfile.js","/src/game/../game/index.html"]{
+            assert!(get(&root,blocked,false).await.contains("404"))
+        }
+        let injected=get(&root,&url,true).await;
+        assert!(injected.contains("requestAnimationFrame")&&!injected.contains("STUDIO_TOKEN"));
+        let recorder=Recorder::new(root.clone(),3);
+        assert!(recorder.write(b"invalid").is_err());
+        let (mut client,server)=tokio::io::duplex(20000);
+        let png=b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x04\0\0\0\xb5\x1c\x0c\x02\0\0\0\x0bIDAT\x78\xda\x63\xfc\xff\x1f\0\x03\x03\x02\0\xef\x97\xda\x2a\0\0\0\0IEND\xaeB\x60\x82";
+        client.write_all(format!("POST /__studio_frame HTTP/1.1\r\nHost: 127.0.0.1:3456\r\nX-Studio-Frame: {}\r\nContent-Length: {}\r\n\r\n",recorder.token,png.len()).as_bytes()).await.unwrap();
+        client.write_all(png).await.unwrap();
+        serve(server,&root,3456,Some(&recorder)).await.unwrap();
+        assert_eq!(fs::read(root.join("Playtests/Captures/task-3/frame-01.png")).unwrap(),png);
+        fs::create_dir_all(root.join("Builds/Windows")).unwrap();
+        fs::write(root.join("Builds/Windows/CrashHandler.exe"),"fake").unwrap();
+        assert_eq!(discover(&root).unwrap().unwrap(),t);
+        fs::write(root.join("Builds/Windows/Game.exe"),"fake").unwrap();
+        assert_eq!(discover(&root).unwrap().unwrap().kind,"Windows");
+        fs::remove_dir_all(&root).unwrap();
+    }
+}

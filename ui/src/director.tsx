@@ -1,0 +1,142 @@
+import {useRef,useState} from 'react';
+import {Picture} from './DirectorAssets';
+import {call} from './game';
+import {Portrait} from './pixel';
+import {isActive,roleOf,type Job} from './specialists';
+import type {Builds} from './useBuilds';
+import {jobLabel,stepName,taskSummary,findLinks,finished,taskTitle} from './workflow';
+import {Markdown} from './markdown';
+import {PermCard} from './panels';
+import './production.css';
+
+type Patch={patch:string;tree:string;applied:boolean};
+export function ChangeReview({job,refresh}:{job:Job;refresh:()=>void}){
+ const [view,setView]=useState<Patch>();
+ const [busy,setBusy]=useState(false);
+ const [err,setErr]=useState('');
+ async function review(change:boolean){
+   if(busy)return;
+   setBusy(true);setErr('');
+   try{
+     const result=await call<Patch>('review_changes',{projectId:job.spec.project_id,id:job.id,expected:change?view?.patch:null,reverse:change&&!!view?.applied});
+     setView(result);if(change)refresh();
+   }catch(e){setErr(String(e));setView(undefined)}finally{setBusy(false)}
+ }
+ return <div className="asset-detail">
+   <small>Detached worktree · {view?.applied??job.applied?'Applied':'Kept separate'}</small>
+   <code>{job.tree}</code>
+   {!job.ended?null:<button className="deck-btn" disabled={busy} onClick={()=>review(false)}>Review source changes</button>}
+   {err&&<p className="deck-error">{err}</p>}
+   {view&&<><pre className="patch-view">{view.patch||'No source changes.'}</pre>
+     {view.patch&&<button className="launch" disabled={busy} onClick={()=>review(true)}>{view.applied?'Reverse this patch':'Apply patch to project'}</button>}</>}
+ </div>
+}
+
+export function ConceptReview({job,builds}:{job:Job;builds:Builds}){
+ const run=builds.get(job);
+ const [comment,setComment]=useState('');
+ const [error,setError]=useState('');
+ const [zoom,setZoom]=useState('');
+ const dialog=useRef<HTMLDialogElement>(null);
+ const busy=run.deciding||!!builds.active;
+ const items=builds.steps(job,run);
+ const hud=items.find(t=>t.scope==='Art/UI/plan-'+job.id);
+ const offerHud=items.some(t=>t.role==='interface')&&items.some(t=>t.role==='model-3d');
+ const decide=(feedback?:string)=>{
+   setError('');
+   void builds.decide(job,feedback).catch(e=>setError(String(e)));
+ };
+ return <section className="concept-review" aria-label="Review concept art">
+   <header><Portrait role="concept" size={32}/><div><strong>Review concept art</strong>
+     <small>{taskTitle(job)} · Version {(run.revision||0)+1}</small></div></header>
+   {run.feedback&&<p>Requested changes · {run.feedback}</p>}
+   <div className="concept-sheets" key={run.fingerprint}>
+     {run.references.map(path=><button type="button" key={path} title={'Enlarge '+path} onClick={()=>{setZoom(path);dialog.current?.showModal()}}>
+       <Picture id={run.project} path={path}/>
+     </button>)}
+   </div>
+   <p>Production is paused for your review. Select a sheet to enlarge it.</p>
+   {offerHud&&<label className="hud-option"><input type="checkbox" checked={!!hud} disabled={busy} onChange={e=>builds.setHud(job,e.target.checked)}/>Add a Pixel artist for HUD icons only</label>}
+   <textarea aria-label="Concept feedback" placeholder="What should the artist change?" rows={2} maxLength={1800} value={comment} onChange={e=>setComment(e.target.value)}/>
+   <footer>
+     <button className="deck-btn" disabled={busy||!comment.trim()} onClick={()=>decide(comment)}>Request changes</button>
+     <button className="launch" disabled={busy||!!comment.trim()} onClick={()=>decide()}>Approve &amp; continue</button>
+   </footer>
+   {error&&<p role="alert">{error}</p>}
+   <dialog ref={dialog} className="asset-dialog" onClose={()=>setZoom('')}>
+     {zoom&&<div><header><strong>{zoom}</strong><button className="deck-btn" onClick={()=>dialog.current?.close()}>Close</button></header>
+       <Picture id={run.project} path={zoom}/></div>}
+   </dialog>
+ </section>;
+}
+
+export function DirectorPlan({job,builds,inChat=false}:{job:Job;builds:Builds;inChat?:boolean}){
+ const {board}=builds;
+ const run=builds.get(job);
+ const planning=isActive(job);
+ const items=job.status==='review'?builds.steps(job,run):[];
+ const sent=run.linked?run.links:findLinks(job,items,board.rows,run.links);
+ const reviewing=run.review==='pending';
+ const tasks=items.map(item=>{
+   const t=board.rows.find(j=>j.id===sent[item.slot]);
+   if(t&&run.missing?.[t.id])return {...t,status:'failed'};
+   return t&&item.role==='concept'&&run.review?{...t,status:'review',approvals:[],reply:'Reference art saved.'}:t;
+ });
+ const running=planning?[job]:tasks.filter((j):j is Job=>!!j&&isActive(j));
+ const live=running[0];
+ const pending=running.some(j=>j.approvals.length);
+ const done=tasks.filter(finished).length;
+ const complete=!reviewing&&!!items.length&&done===items.length&&!run.issue&&!run.active&&!run.stopped;
+ const issue=run.issue||(!planning&&!items.length?(job.status==='review'?'The Director returned an incomplete plan. No tasks were started.':job.activity):'');
+ const [err,setErr]=useState('');
+ const stop=()=>run.active?builds.stop(run).catch(e=>setErr(String(e))):live&&board.command('cancel_job',live.id);
+ const state=reviewing?'Review concept art':pending?'Needs approval':run.stopped?'Stopped':planning?'Planning':issue?'Paused':complete?'Team finished':run.active?(running.length>1?running.length+' specialists active':live?stepName(items[tasks.indexOf(live)])+' working':'Checking files'):run.planOnly?'Plan ready':'Ready to continue';
+ const last=tasks[tasks.length-1];
+ return <section className="build-card" data-plan={job.id} aria-label="Director progress">
+   <div className="build-head">
+     <div><small className={pending||issue?'attention':run.active||planning?'pulse':''} role="status">{state}</small>
+       <strong>{taskTitle(job)}</strong></div>
+     {(run.active||live)&&<button className="deck-btn stop-build" onClick={stop} disabled={run.stopped}>Stop</button>}
+   </div>
+   {running.length>1&&running.some(j=>!j.approvals.length)&&<p className="build-note" role="status">Working now · {running.filter(j=>!j.approvals.length).map(j=>stepName(items[tasks.indexOf(j)])).join(', ')}</p>}
+   {planning?<p className="build-note">Checking your game folder and organizing the team…</p>:
+     !!items.length&&<div className="step-meter" aria-label={done+' of '+items.length+' tasks finished'}>{tasks.map((t,i)=><i key={i} className={finished(t)?'done':t&&isActive(t)?'live':''}/>)}</div>}
+   {board.error&&live&&<p className="build-issue">{board.error}</p>}
+   {items.map((item,i)=>{
+     const t=tasks[i];
+     const waiting=item.dependsOn.filter(n=>!finished(tasks[n-1]));
+     const label=item.role==='concept'&&run.review?(reviewing?'Review art':'Approved'):!t?(run.stopped?'Stopped':run.planOnly?'Planned':waiting.length||reviewing?'Waiting':'Queued'):
+       run.missing?.[t.id]?'Missing output':jobLabel(t);
+     return <div key={item.slot}>
+       <details className="build-step">
+         <summary><Portrait role={item.role} size={30}/>
+           <span><b>{i+1}. {stepName(item)}{item.scope.startsWith('Art/UI/')?' · HUD only':item.role==='textures'&&items.some(t=>t.role==='model-3d')?' · Effects':''}</b><small>{taskSummary(item)}</small>
+            {!t&&waiting.length>0&&!run.stopped&&!run.planOnly&&<small className="needs-steps">Waiting for {waiting.length>3?waiting.length+' tasks':waiting.map(n=>stepName(items[n-1])).join(', ')}</small>}</span>
+           <em data-state={label}>{label}</em>
+         </summary>
+         <div className="step-info">
+           <Markdown text={item.goal}/>
+           {t&&run.missing?.[t.id]&&<p className="build-issue">{run.missing[t.id]}</p>}
+           {item.role!=='concept'&&!finished(t)&&!run.complete&&<button className="deck-btn remove-step" disabled={run.deciding}
+             onClick={()=>{setErr('');void builds.remove(job,item.slot).catch(e=>setErr(String(e)))}}>{t&&isActive(t)?'Stop and remove task':'Remove task'}</button>}
+           {(item.scope||waiting.length>0)&&<small>{item.scope}{waiting.length?' · Waiting for '+waiting.map(n=>stepName(items[n-1])).join(', '):''}</small>}
+           {t&&<small>Task #{t.id} · {t.spec.agent}</small>}
+           {t?.warnings.map(w=><p key={w}>{w}</p>)}
+           {t&&!isActive(t)&&t.reply&&<div className="step-report"><Markdown text={t.reply}/></div>}
+         </div>
+       </details>
+       {item.role==='concept'&&run.review==='approved'&&run.references.map(path=><details className="sheet-preview" key={path}><summary>{path}</summary><Picture id={run.project} path={path}/></details>)}
+     </div>
+   })}
+   {reviewing&&!inChat&&<ConceptReview job={job} builds={builds}/>}
+   {running.filter(j=>j.approvals.length).map(j=><div key={j.id}>
+     <p className="build-note">{roleOf(j.spec.role).name} needs permission</p>
+     {j.approvals.map(perm=><PermCard key={perm.requestId} perm={perm} onRespond={(requestId,optionId)=>board.command('answer_job',j.id,{requestId,optionId})}/>)}
+   </div>)}
+   {run.entry&&<p className="build-note">Game found · <code>{run.entry}</code></p>}
+   {(issue||err)&&<p className="build-issue" role="alert">{issue||err}</p>}
+   {complete&&last&&<div className="build-summary"><b>{last.spec.role==='review'?'Playtest report':'Team report'}</b><Markdown text={last.reply.length>620?last.reply.slice(0,610)+'…':last.reply}/></div>}
+   {!run.active&&!live&&!reviewing&&!complete&&!!items.length&&job.spec.agent!=='imported'&&!run.testOnly&&
+     <button className="deck-btn resume-build" disabled={!!builds.active} onClick={()=>{try{setErr('');builds.begin(job)}catch(e){setErr(String(e))}}}>{done||run.issue||run.stopped?'Continue build':'Run plan'}</button>}
+ </section>;
+}

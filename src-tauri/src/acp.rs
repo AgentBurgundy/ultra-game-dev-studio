@@ -1,14 +1,233 @@
-use serde::Serialize;
+use crate::pricing::Pricing;
+use crate::store::{Store, UsageRecord};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{ChildStdin, Command};
-use tokio::sync::{oneshot, Mutex};
+use tokio::process::Command;
+use tokio::sync::{mpsc, oneshot, Mutex};
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
+type PermPending = Arc<Mutex<HashMap<u64, oneshot::Sender<String>>>>;
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectOptions {
+    pub agent_id: String,
+    pub project_id: i64,
+    pub cwd: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub permission_mode: Option<String>,
+    pub context_window: Option<String>,
+    /// Overrides how the agent is launched, as "program arg1 arg2".
+    /// Used by the test harness to drive a fake ACP agent, and by anyone with
+    /// a custom adapter. Falls back to UGDS_AGENT_CMD, then the built-in map.
+    #[serde(skip)]
+    pub command_override: Option<String>,
+}
+
+/// Anything that can deliver an event to the UI. The ACP core depends on this
+/// instead of AppHandle so it can be exercised headlessly by the test harness.
+pub trait EventSink: Send + Sync + 'static {
+    fn emit(&self, event: &str, payload: Value);
+    fn decline_request(&self, _params: &Value) -> bool { false }
+}
+
+pub struct ProviderSink(pub AppHandle,pub String,pub i64);
+impl EventSink for ProviderSink {
+    fn emit(&self,event:&str,mut payload:Value){
+        payload["agentId"]=json!(self.1);
+        payload["projectId"]=json!(self.2);
+        let _=Emitter::emit(&self.0,event,payload);
+    }
+}
+
+#[derive(Default)]
+pub struct Providers {
+    // A Director conversation must never inherit a direct chat's tools or history.
+    director: AcpManager,
+    imported:AcpManager,
+    mcode:AcpManager,
+    claude:AcpManager,
+    codex:AcpManager,
+}
+impl Providers {
+    pub fn busy(&self) -> bool {
+        [&self.director, &self.imported, &self.mcode, &self.claude, &self.codex]
+            .iter().any(|manager| manager.conn.try_lock().map_or(true, |slot|
+                slot.as_ref().is_some_and(|conn| conn.in_turn.load(Ordering::SeqCst))))
+    }
+    pub fn chat(&self, id: &str) -> Result<&AcpManager, String> {
+        if id == "director" { Ok(&self.director) } else { self.get(id) }
+    }
+
+    pub fn get(&self,id:&str)->Result<&AcpManager,String>{
+        match id { "imported"=>Ok(&self.imported), "mcode"=>Ok(&self.mcode), "claude"=>Ok(&self.claude), "codex"=>Ok(&self.codex),_=>Err("Unknown agent.".into()) }
+    }
+}
+
+impl EventSink for AppHandle {
+    fn emit(&self, event: &str, payload: Value) {
+        let _ = Emitter::emit(self, event, payload);
+    }
+}
+
+/// Splits "program arg1 "quoted arg"" on whitespace, honouring double quotes.
+fn split_command_line(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    for ch in s.chars() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            ' ' | '\t' if !in_quotes => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+// npm's .cmd wrappers keep cmd.exe alive until their Node child exits.
+// Resolve only known package entries beside the selected shim.
+#[cfg(windows)]
+fn node_entry(shim:&std::path::Path, program:&str) -> Option<std::path::PathBuf> {
+    let (package,entry)=match program {
+        "mcode"=>("@minimax-ai/code","cli.js"),
+        "npx"=>("npm","bin/npx-cli.js"),
+        _=>return None,
+    };
+    if !shim.extension()?.eq_ignore_ascii_case("cmd") {return None;}
+    let dir=shim.parent()?.join("node_modules").join(package);
+    let manifest:Value=serde_json::from_slice(&std::fs::read(dir.join("package.json")).ok()?).ok()?;
+    let path=dir.join(entry);
+    (manifest["name"]==package && manifest["bin"][program].as_str()?.trim_start_matches("./")==entry && path.is_file()).then_some(path)
+}
+
+fn adapter(name: &str) -> (String, Vec<String>) {
+    let package = format!("@agentclientprotocol/{name}");
+    let mut roots = Vec::new();
+    if let Some(node)=crate::detect::find_on_path("node") {
+        if let Some(parent)=node.parent(){roots.push(parent.join("node_modules"));}
+    }
+    if let Some(prefix) = std::env::var_os("APPDATA") {
+        roots.push(std::path::PathBuf::from(prefix).join("npm/node_modules"));
+    }
+    let cache = std::env::var_os("npm_config_cache").map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").map(|p| std::path::PathBuf::from(p).join("AppData/Local/npm-cache")));
+    if let Some(cache) = cache {
+        if let Ok(entries) = std::fs::read_dir(cache.join("_npx")) {
+            let mut dirs: Vec<_> = entries.flatten().map(|e| e.path().join("node_modules")).collect();
+            dirs.sort_by_cached_key(|p| std::cmp::Reverse(p.metadata().and_then(|m| m.modified()).ok()));
+            roots.extend(dirs);
+        }
+    }
+    for root in roots {
+        let dir = root.join(&package);
+        let manifest = std::fs::read(dir.join("package.json")).ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+        let entry = dir.join("dist/index.js");
+        if manifest.is_some_and(|m| m["name"] == package && m["bin"][name] == "dist/index.js") && entry.is_file() {
+            return ("node".into(), vec![entry.display().to_string()]);
+        }
+    }
+    ("npx".into(), vec!["-y".into(), package])
+}
+
+fn resolve_command(opts: &ConnectOptions) -> Result<(String, Vec<String>), String> {
+    let raw = opts
+        .command_override
+        .clone()
+        .or_else(|| std::env::var("UGDS_AGENT_CMD").ok())
+        .filter(|s| !s.trim().is_empty());
+    if let Some(raw) = raw {
+        let parts = split_command_line(&raw);
+        let (program, args) = parts
+            .split_first()
+            .ok_or_else(|| "agent command override is empty".to_string())?;
+        return Ok((program.clone(), args.to_vec()));
+    }
+    match opts.agent_id.as_str() {
+        "mcode" => Ok(("mcode".into(), vec!["acp".into(), "--no-ptc".into()])),
+        "codex" => Ok(adapter("codex-acp")),
+        "claude" => Ok(adapter("claude-agent-acp")),
+        other => Err(format!("unknown agent: {other}")),
+    }
+}
+
+/// Launch Node directly to preserve literal paths. Use cmd for Windows shims.
+fn agent_command(program: &str, args: &[String]) -> Command {
+    #[cfg(windows)]
+    if matches!(program,"mcode"|"npx") {
+        if let Some(path)=crate::detect::find_on_path(program) {
+            if let Some(entry)=node_entry(&path,program) {
+                let mut node=Command::new(crate::detect::find_on_path("node").unwrap_or_else(||"node".into()));
+                node.arg(entry).args(args);
+                crate::spawn::hide_window_async(&mut node);
+                return node;
+            }
+            if path.extension().is_some_and(|ext|ext.eq_ignore_ascii_case("exe")){
+                let mut direct=Command::new(path);
+                direct.args(args);
+                crate::spawn::hide_window_async(&mut direct);
+                return direct;
+            }
+        }
+    }
+    if program == "node" || program.to_ascii_lowercase().ends_with(".exe") {
+        let mut command = Command::new(program);
+        command.args(args);
+        crate::spawn::hide_window_async(&mut command);
+        return command;
+    }
+    let mut command = Command::new("cmd");
+    command.args(["/d","/c"]).arg(program);
+    for a in args {
+        command.arg(a);
+    }
+    crate::spawn::hide_window_async(&mut command);
+    command
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_minimax_shim_uses_node_without_a_command_prompt(){
+        let root=std::env::temp_dir().join(format!("Studio npm {}",std::process::id()));
+        let dir=root.join("node_modules/@minimax-ai/code");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("cli.js"),"").unwrap();
+        let shim=root.join("mcode.cmd");
+        let manifest=dir.join("package.json");
+        std::fs::write(&manifest,r#"{"name":"@minimax-ai/code","bin":{"mcode":"./cli.js"}}"#).unwrap();
+        assert_eq!(node_entry(&shim,"mcode"),Some(dir.join("cli.js")));
+        std::fs::write(manifest,r#"{"name":"other","bin":{"mcode":"./cli.js"}}"#).unwrap();
+        assert!(node_entry(&shim,"mcode").is_none());
+    }
+
+    #[test]
+    fn the_agent_process_gets_no_console_window() {
+        use crate::spawn::test_support as support;
+        let exe = support::current_exe().display().to_string();
+        let args: Vec<String> = support::probe_args().iter().map(|s| s.to_string()).collect();
+        let mut command = agent_command(&exe, &args);
+        let report = support::console_report_async(&mut command);
+        assert!(support::says_no_console(&report), "agent child: {report}");
+    }
+}
 
 #[derive(Serialize, Clone, Debug)]
 pub struct ConnectInfo {
@@ -16,72 +235,232 @@ pub struct ConnectInfo {
     pub session_id: String,
     pub agent_info: Value,
     pub models: Vec<String>,
-    pub default_permission_mode: Option<String>,
-    pub default_effort: Option<String>,
+    pub applied: Vec<String>,
+    pub warnings: Vec<String>,
+    pub settings: Value,
+    pub current_model: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct PromptOutcome {
+    pub stop_reason: String,
+    pub model: String,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_write_tokens: i64,
+    pub cost_usd: Option<f64>,
+    pub priced: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum PermissionPolicy {
+    AutoAllow,
+    AutoDeny,
+    Ask,
+}
+
+impl PermissionPolicy {
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "deny" => PermissionPolicy::AutoDeny,
+            "ask" => PermissionPolicy::Ask,
+            "allow" => PermissionPolicy::AutoAllow,
+            _ => PermissionPolicy::AutoDeny,
+        }
+    }
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            PermissionPolicy::AutoAllow => "allow",
+            PermissionPolicy::AutoDeny => "deny",
+            PermissionPolicy::Ask => "ask",
+        }
+    }
 }
 
 struct Conn {
     child: tokio::process::Child,
-    stdin: ChildStdin,
+    _tree: crate::process_tree::ProcessTree,
+    outbound: mpsc::UnboundedSender<String>,
     pending: Pending,
+    /// Cleared by the reader task when the agent's stdout closes.
+    alive: Arc<AtomicBool>,
     next_id: u64,
+    in_turn: Arc<AtomicBool>,
+    native_model: bool,
     session_id: String,
     agent_info: Value,
+    agent_id: String,
+    project_id: i64,
+    model: Option<String>,
 }
 
 #[derive(Default)]
 pub struct AcpManager {
     conn: Mutex<Option<Conn>>,
+    /// Shared with the reader task so a policy change applies to the live
+    /// session, not just to the next one.
+    policy: Arc<Mutex<PermissionPolicy>>,
+    perm_pending: PermPending,
 }
 
-fn spawn_line(cmd: &str, args: &[&str]) -> std::io::Result<(tokio::process::Child, ChildStdin, Pending)> {
-    let mut command = Command::new("cmd");
-    command.arg("/c").arg(cmd);
-    for a in args {
-        command.arg(a);
+impl Default for PermissionPolicy {
+    fn default() -> Self {
+        PermissionPolicy::Ask
     }
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command.spawn()?;
-    let stdin = child.stdin.take().expect("stdin");
-    Ok((child, stdin, Arc::new(Mutex::new(HashMap::new()))))
+}
+
+fn num(v: &Value, keys: &[&str]) -> i64 {
+    for k in keys {
+        if let Some(x) = v.get(*k).and_then(|x| x.as_i64()) {
+            return x;
+        }
+        if let Some(x) = v.get(*k).and_then(|x| x.as_f64()) {
+            return x as i64;
+        }
+    }
+    0
+}
+
+fn permission_reply(id: u64, chosen: Option<String>) -> Value {
+    match chosen {
+        Some(option_id) => json!({
+            "jsonrpc": "2.0", "id": id,
+            "result": { "outcome": { "outcome": "selected", "optionId": option_id } }
+        }),
+        None => json!({
+            "jsonrpc": "2.0", "id": id,
+            "result": { "outcome": { "outcome": "cancelled" } }
+        }),
+    }
+}
+
+fn pick_option(options: &Value, want_allow: bool) -> Option<String> {
+    let arr = options.as_array()?;
+    for o in arr {
+        let kind = o.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+        let id = o.get("optionId").and_then(|v| v.as_str())?;
+        let expected = if want_allow { ["allow_once", "allow_always"] } else { ["reject_once", "reject_always"] };
+        if expected.contains(&kind) {
+            return Some(id.to_string());
+        }
+    }
+    None
+}
+
+fn collect_values(options:&Value,models:&mut Vec<String>){
+    if let Some(list)=options.as_array(){
+        for item in list {
+            if item.get("options").is_some(){collect_values(&item["options"],models);}
+            else if let Some(id)=item["value"].as_str().or_else(||item["id"].as_str()){
+                if !models.iter().any(|m|m==id){models.push(id.to_string());}
+            }
+        }
+    }
 }
 
 impl AcpManager {
-    async fn call(conn: &mut Conn, method: &str, params: Value) -> Result<Value, String> {
+    pub async fn connected_to(&self,project:i64)->bool {
+        self.conn.lock().await.as_ref().is_some_and(|c|c.project_id==project && c.alive.load(Ordering::SeqCst))
+    }
+
+    async fn begin(conn: &mut Conn, method: &str, params: Value) -> Result<oneshot::Receiver<Value>, String> {
+        if !conn.alive.load(Ordering::SeqCst) {
+            return Err("the agent connection is closed".to_string());
+        }
         let id = conn.next_id;
         conn.next_id += 1;
         let (tx, rx) = oneshot::channel();
         conn.pending.lock().await.insert(id, tx);
         let msg = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-        conn.stdin
-            .write_all(format!("{msg}\n").as_bytes())
-            .await
-            .map_err(|e| e.to_string())?;
-        conn.stdin.flush().await.map_err(|e| e.to_string())?;
-        let resp = rx.await.map_err(|_| "agent closed the connection".to_string())?;
+        conn.outbound
+            .send(format!("{msg}\n"))
+            .map_err(|_| "agent connection closed".to_string())?;
+        Ok(rx)
+    }
+
+    async fn call(conn: &mut Conn, method: &str, params: Value) -> Result<Value, String> {
+        let rx = Self::begin(conn, method, params).await?;
+        Self::wait(method, rx, 90).await
+    }
+
+    async fn wait(method: &str, rx: oneshot::Receiver<Value>, seconds: u64) -> Result<Value, String> {
+        let resp = tokio::time::timeout(std::time::Duration::from_secs(seconds), rx)
+            .await.map_err(|_| format!("{method} timed out"))?
+            .map_err(|_| "agent closed the connection".to_string())?;
         if let Some(err) = resp.get("error") {
-            return Err(format!("{method} failed: {err}"));
+            let detail = err.to_string().to_lowercase();
+            let hint = if detail.contains("migration.lock") {
+                "MiniMax cannot open its migration.lock. Check write access to the signed-in Windows profile and retry."
+            } else if detail.contains("hard link") {
+                "MiniMax needs a writable profile that supports hard links."
+            } else if detail.contains("sqlite") || detail.contains("database") {
+                "The CLI cannot access its state database. Check profile write access and retry."
+            } else if detail.contains("access is denied") || detail.contains("eperm") {
+                "The CLI was denied access to local state. Check Windows profile permissions."
+            } else if detail.contains("authentication") || detail.contains("login") {
+                "Sign in through the provider CLI and reconnect."
+            } else if detail.contains("network") || detail.contains("econn") || detail.contains("enotfound") {
+                "Provider network unavailable. Check connectivity and retry."
+            } else {
+                return Err(format!("{method} failed: {err}"));
+            };
+            return Err(format!("{method} failed: {hint}"));
         }
         Ok(resp.get("result").cloned().unwrap_or(Value::Null))
     }
 
-    pub async fn connect(&self, app: AppHandle, agent_id: &str, cwd: &str) -> Result<ConnectInfo, String> {
-        let (cmd, args): (String, Vec<String>) = match agent_id {
-            "mcode" => ("mcode".into(), vec!["acp".into()]),
-            "codex" => ("npx".into(), vec!["-y".into(), "@agentclientprotocol/codex-acp".into()]),
-            "claude" => ("npx".into(), vec!["-y".into(), "@agentclientprotocol/claude-agent-acp".into()]),
-            other => return Err(format!("unknown agent: {other}")),
-        };
-        let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-        let (mut child, stdin, pending) = spawn_line(&cmd, &arg_refs).map_err(|e| e.to_string())?;
+    pub async fn connect(
+        &self,
+        sink: Arc<dyn EventSink>,
+        opts: ConnectOptions,
+    ) -> Result<ConnectInfo, String> {
+        let (cmd, args) = resolve_command(&opts)?;
 
-        // Reader task: dispatch responses to pending callers, stream notifications to the UI.
+        let mut command = if opts.agent_id=="imported" {
+            if !std::path::Path::new(&cmd).is_absolute() || !cmd.to_ascii_lowercase().ends_with(".exe") {
+                return Err("Select an ACP executable first.".into());
+            }
+            let mut direct=Command::new(&cmd);
+            direct.args(&args);
+            crate::spawn::hide_window_async(&mut direct);
+            direct
+        } else { agent_command(&cmd, &args) };
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command.kill_on_drop(true);
+        let mut child = command.spawn().map_err(|e| e.to_string())?;
+
+        let tree = crate::process_tree::ProcessTree::attach(&child)?;
+        // Adapters can log enough to fill a pipe. Drain without storing diagnostics.
+        if let Some(mut stderr) = child.stderr.take() {
+            tokio::spawn(async move { let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await; });
+        }
+        let stdin = child.stdin.take().expect("stdin");
         let stdout = child.stdout.take().expect("stdout");
+
+        let (outbound, mut rx) = mpsc::unbounded_channel::<String>();
+        tokio::spawn(async move {
+            let mut stdin = stdin;
+            while let Some(line) = rx.recv().await {
+                if stdin.write_all(line.as_bytes()).await.is_err() {
+                    break;
+                }
+                let _ = stdin.flush().await;
+            }
+        });
+
+        let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
+        let perm_pending = self.perm_pending.clone();
+        let policy_holder = self.policy.clone();
         let pending_reader = pending.clone();
-        let app_reader = app.clone();
+        let outbound_reader = outbound.clone();
+        let sink_reader = sink.clone();
+        let alive = Arc::new(AtomicBool::new(true));
+        let alive_reader = alive.clone();
+
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -90,55 +469,125 @@ impl AcpManager {
                     continue;
                 }
                 let Ok(msg) = serde_json::from_str::<Value>(trimmed) else { continue };
-                if let Some(id) = msg.get("id").and_then(|v| v.as_u64()) {
-                    if let Some(tx) = pending_reader.lock().await.remove(&id) {
-                        let _ = tx.send(msg);
+                let has_method = msg.get("method").and_then(|v| v.as_str()).is_some();
+                let id = msg.get("id").and_then(|v| v.as_u64());
+
+                match (id, has_method) {
+                    // Response to one of our requests.
+                    (Some(id), false) => {
+                        if let Some(tx) = pending_reader.lock().await.remove(&id) {
+                            let _ = tx.send(msg);
+                        }
                     }
-                    continue;
-                }
-                if msg.get("method").and_then(|v| v.as_str()) == Some("session/update") {
-                    let update = msg.pointer("/params/update").cloned().unwrap_or(Value::Null);
-                    let kind = update
-                        .get("sessionUpdate")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    // The skill catalog is large and recurring; never forward it.
-                    if kind == "available_commands_update" {
-                        continue;
+                    // A request FROM the agent. We must answer or it will hang.
+                    (Some(id), true) => {
+                        let method = msg.get("method").and_then(|v| v.as_str()).unwrap_or("");
+                        if method == "session/request_permission" {
+                            let options = msg.pointer("/params/options").cloned().unwrap_or(Value::Null);
+                            let policy = if sink_reader.decline_request(&msg["params"]) {
+                                PermissionPolicy::AutoDeny
+                            } else { *policy_holder.lock().await };
+                            let chosen = match policy {
+                                PermissionPolicy::AutoAllow => pick_option(&options, true),
+                                PermissionPolicy::AutoDeny => pick_option(&options, false),
+                                PermissionPolicy::Ask => {
+                                    // The host answers from another task so this
+                                    // reader keeps draining stdout and can still
+                                    // notice the agent dying while a card is open.
+                                    let (tx, rx) = oneshot::channel::<String>();
+                                    perm_pending.lock().await.insert(id, tx);
+                                    sink_reader.emit(
+                                        "acp://permission",
+                                        json!({ "requestId": id, "params": msg.get("params") }),
+                                    );
+                                    let outbound_reply = outbound_reader.clone();
+                                    tokio::spawn(async move {
+                                        let reply = permission_reply(id, rx.await.ok());
+                                        let _ = outbound_reply.send(format!("{reply}\n"));
+                                    });
+                                    continue;
+                                }
+                            };
+                            let reply = permission_reply(id, chosen);
+                            let _ = outbound_reader.send(format!("{reply}\n"));
+                        } else {
+                            // We advertise no fs/terminal capabilities, so anything
+                            // else is genuinely unsupported. Fail loudly, not silently.
+                            let reply = json!({
+                                "jsonrpc": "2.0", "id": id,
+                                "error": { "code": -32601, "message": format!("method not supported by host: {method}") }
+                            });
+                            let _ = outbound_reader.send(format!("{reply}\n"));
+                        }
                     }
-                    let _ = app_reader.emit("acp://update", json!({ "kind": kind, "update": update }));
+                    // Notification.
+                    (None, true) => {
+                        if msg.get("method").and_then(|v| v.as_str()) == Some("session/update") {
+                            let update = msg.pointer("/params/update").cloned().unwrap_or(Value::Null);
+                            let kind = update
+                                .get("sessionUpdate")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            if kind == "available_commands_update" {
+                                continue;
+                            }
+                            sink_reader.emit("acp://update", json!({ "kind": kind, "update": update }));
+                        }
+                    }
+                    _ => {}
                 }
+            }
+
+            // stdout closed: the agent exited or was killed. Nothing will ever
+            // answer the requests still in flight, so fail them instead of
+            // leaving the caller waiting forever.
+            alive_reader.store(false, Ordering::SeqCst);
+            let mut in_flight = pending_reader.lock().await;
+            for (_, tx) in in_flight.drain() {
+                let _ = tx.send(json!({
+                    "error": { "code": -32000, "message": "the agent process ended" }
+                }));
             }
         });
 
         let mut conn = Conn {
             child,
-            stdin,
+            _tree: tree,
+            in_turn: Arc::new(AtomicBool::new(false)),
+            native_model: false,
+            outbound,
             pending,
+            alive,
             next_id: 1,
             session_id: String::new(),
             agent_info: Value::Null,
+            agent_id: opts.agent_id.clone(),
+            project_id: opts.project_id,
+            model: opts.model.clone(),
         };
 
+        // Everything after the spawn can fail; if it does, the child must not be
+        // left running with nobody talking to it.
+        let result: Result<ConnectInfo, String> = async {
+        // Advertise no fs/terminal capabilities: we do not implement those yet,
+        // and claiming them would make the agent wait on calls we never answer.
         let init = Self::call(
             &mut conn,
             "initialize",
-            json!({
-                "protocolVersion": 1,
-                "clientCapabilities": { "fs": { "readTextFile": true, "writeTextFile": true }, "terminal": true }
-            }),
+            json!({ "protocolVersion": 1, "clientCapabilities": {} }),
         )
         .await?;
         conn.agent_info = init.get("agentInfo").cloned().unwrap_or(Value::Null);
 
-        let sess = Self::call(&mut conn, "session/new", json!({ "cwd": cwd, "mcpServers": [] })).await?;
+        let sess = Self::call(&mut conn, "session/new", json!({ "cwd": opts.cwd, "mcpServers": [] })).await?;
         conn.session_id = sess
             .get("sessionId")
             .and_then(|v| v.as_str())
             .ok_or("session/new returned no sessionId")?
             .to_string();
 
+        let mut settings = sess.get("configOptions").cloned().unwrap_or(json!([]));
         let mut models = Vec::new();
         if let Some(list) = sess.pointer("/models/availableModels").and_then(|v| v.as_array()) {
             for m in list {
@@ -148,55 +597,265 @@ impl AcpManager {
             }
         }
 
-        let default_permission_mode = sess
-            .pointer("/configOptions")
-            .and_then(|v| v.as_array())
-            .and_then(|arr| {
-                arr.iter()
-                    .find(|o| o.get("id").and_then(|v| v.as_str()) == Some("permissionMode"))
-            })
-            .and_then(|o| o.get("currentValue"))
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
+        conn.model = sess.pointer("/models/currentModelId").and_then(Value::as_str).map(String::from);
+        if let Some(option) = settings.as_array().and_then(|a| a.iter().find(|x| x["id"]=="model")) {
+            collect_values(&option["options"], &mut models);
+            if let Some(m) = option["currentValue"].as_str() { conn.model=Some(m.into()); }
+        }
+        if let Some(m)=&conn.model { if !models.contains(m) {models.push(m.clone());} }
+        let supports = |id: &str| settings.as_array().is_some_and(|a| a.iter().any(|x| x["id"] == id));
+        let mode_key = if supports("permissionMode") { "permissionMode" } else if supports("mode") { "mode" } else { "permissionMode" };
+        let effort_key = ["thinkingEffort", "effort", "reasoning_effort", "thought_level"]
+            .into_iter().find(|id| supports(id)).unwrap_or("thinkingEffort");
+        let mode_config = supports(mode_key) || opts.agent_id == "mcode";
+        let effort_config = supports(effort_key) || opts.agent_id == "mcode";
+        let use_native_model = !supports("model") && sess.get("models").is_some();
+        conn.native_model = use_native_model;
+        // Order matters: changing the model resets effort and context window to
+        // that model's defaults, so model must be applied first.
+        let mut applied = Vec::new();
+        let mut warnings = Vec::new();
+        // Codex reports grouped permission profiles. "default" is a host
+        // preference, not necessarily an ID accepted by the adapter.
+        let mut permission = opts.permission_mode.clone();
+        if opts.agent_id == "codex" && matches!(permission.as_deref(), Some("default" | "workspace-write")) {
+            let mut modes = Vec::new();
+            if let Some(mode) = settings.as_array().and_then(|a| a.iter().find(|o|o["id"] == mode_key)) {
+                collect_values(&mode["options"], &mut modes);
+            } else if let Some(available) = sess.pointer("/modes/availableModes") {
+                collect_values(available, &mut modes);
+            }
+            // Only writer jobs request the adapter's sandboxed workspace profile.
+            // Never substitute a full-access profile or replay a shell approval.
+            let writer = permission.as_deref() == Some("workspace-write");
+            let workspace = ["workspace-write", "agent"].into_iter()
+                .find(|id| modes.iter().any(|m| m == id));
+            if let Some(id) = workspace.filter(|_| writer) {
+                permission = Some(id.into());
+            } else if modes.iter().any(|id| id == "read-only") {
+                permission = Some("read-only".into());
+            } else if !modes.is_empty() && !modes.iter().any(|id| id == "default") {
+                return Err("Codex has no advertised read-only or default permission mode.".into());
+            } else {
+                permission = Some("default".into());
+            }
+            if writer && workspace.is_none() {
+                warnings.push("Codex did not offer project write access. Edits may need approval.".into());
+            }
+        }
+        let requested: Vec<(&str, Option<String>)> = vec![
+            ("model", opts.model.clone()),
+            (effort_key, opts.effort.clone()),
+            ("contextWindow", opts.context_window.clone()),
+            (mode_key, permission),
+        ];
+        for (config_id, value) in requested {
+            let Some(value) = value else { continue };
+            let sid = conn.session_id.clone();
+            let updated = if config_id == mode_key && !mode_config {
+                if sess.pointer("/modes/availableModes").and_then(Value::as_array)
+                    .is_some_and(|a| a.iter().any(|x| x["id"] == value)) {
+                    Self::call(&mut conn, "session/set_mode", json!({"sessionId":sid,"modeId":value})).await
+                } else {
+                    let current = sess.pointer("/modes/currentModeId").and_then(Value::as_str).unwrap_or("");
+                    if matches!(current, "bypassPermissions" | "agent-full-access" | "full-access" | "danger-full-access" | "auto") {
+                        return Err("Agent has no safe default permission mode.".into());
+                    }
+                    warnings.push("Agent controls its own permission mode. Host approval applies to ACP requests only.".into());
+                    continue;
+                }
+            } else if config_id == effort_key && !effort_config {
+                warnings.push("Effort control unavailable. Using the agent's configured effort.".into());
+                continue;
+            } else if config_id == "model" && use_native_model {
+                Self::call(&mut conn, "session/set_model", json!({"sessionId":sid,"modelId":value})).await
+            } else {
+                Self::call(&mut conn, "session/set_config_option",
+                    json!({ "sessionId": sid, "configId": config_id, "value": value })).await
+            };
+            match updated {
+                Ok(reply) => {
+                    if let Some(options) = reply.get("configOptions") { settings = options.clone(); }
+                    if config_id == "model" { conn.model = Some(value.clone()); }
+                    applied.push(format!("{config_id}={value}"));
+                }
+                Err(e) if config_id == mode_key || config_id == "model" => return Err(format!("{config_id} rejected: {e}")),
+                Err(e) => warnings.push(format!("{config_id} not applied: {e}")),
+            }
+        }
 
-        let default_effort = sess
-            .pointer("/configOptions")
-            .and_then(|v| v.as_array())
-            .and_then(|arr| {
-                arr.iter()
-                    .find(|o| o.get("id").and_then(|v| v.as_str()) == Some("thinkingEffort"))
-            })
-            .and_then(|o| o.get("currentValue"))
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-
-        let info = ConnectInfo {
-            agent: agent_id.to_string(),
+        Ok(ConnectInfo {
+            agent: opts.agent_id.clone(),
             session_id: conn.session_id.clone(),
             agent_info: conn.agent_info.clone(),
             models,
-            default_permission_mode,
-            default_effort,
-        };
-        *self.conn.lock().await = Some(conn);
-        Ok(info)
+            applied,
+            warnings,
+            settings,
+            current_model:conn.model.clone(),
+        })
+        }
+        .await;
+
+        match result {
+            Ok(info) => {
+                let mut slot = self.conn.lock().await;
+                if slot.as_ref().is_some_and(|c| c.alive.load(Ordering::SeqCst)) {
+                    return Err("Disconnect the current session first.".into());
+                }
+                *slot = Some(conn);
+                Ok(info)
+            }
+            Err(e) => {
+                let _ = conn.child.kill().await;
+                Err(e)
+            }
+        }
     }
 
-    pub async fn prompt(&self, text: &str) -> Result<Value, String> {
+    pub async fn set_policy(&self, policy: &str) -> String {
+        let p = PermissionPolicy::parse(policy);
+        *self.policy.lock().await = p;
+        p.as_str().to_string()
+    }
+
+    pub async fn respond_permission(&self, request_id: u64, option_id: String) -> Result<(), String> {
+        let tx = self
+            .perm_pending
+            .lock()
+            .await
+            .remove(&request_id)
+            .ok_or("no such pending permission request")?;
+        tx.send(option_id).map_err(|_| "permission waiter gone".to_string())
+    }
+
+    pub async fn set_config(&self, config_id: &str, value: &str) -> Result<Vec<String>, String> {
         let mut guard = self.conn.lock().await;
         let conn = guard.as_mut().ok_or("not connected")?;
-        let session_id = conn.session_id.clone();
-        Self::call(
+        if conn.in_turn.load(Ordering::SeqCst) { return Err("Wait for this turn to finish.".into()); }
+        let sid = conn.session_id.clone();
+        if config_id=="model" && conn.native_model {
+            Self::call(conn,"session/set_model",json!({"sessionId":sid,"modelId":value})).await?;
+            conn.model=Some(value.into());
+            return Ok(vec![format!("model={value}")]);
+        }
+        let res = Self::call(
             conn,
-            "session/prompt",
-            json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": text }] }),
+            "session/set_config_option",
+            json!({ "sessionId": sid, "configId": config_id, "value": value }),
         )
-        .await
+        .await?;
+        if config_id == "model" {
+            conn.model = Some(value.to_string());
+        }
+        let mut out = Vec::new();
+        if let Some(opts) = res.get("configOptions").and_then(|v| v.as_array()) {
+            for o in opts {
+                if let (Some(id), Some(cur)) = (
+                    o.get("id").and_then(|v| v.as_str()),
+                    o.get("currentValue").and_then(|v| v.as_str()),
+                ) {
+                    out.push(format!("{id}={cur}"));
+                }
+            }
+        }
+        if !out.iter().any(|s|s.starts_with(&format!("{config_id}="))) { out.push(format!("{config_id}={value}")); }
+        Ok(out)
+    }
+
+    pub async fn prompt(&self, text: &str, store: &Store, pricing: &Pricing) -> Result<PromptOutcome, String> {
+        self.prompt_checked(text,store,pricing,None).await
+    }
+
+    pub async fn prompt_checked(&self,text:&str,store:&Store,pricing:&Pricing,expected:Option<(i64,&str)>) -> Result<PromptOutcome,String> {
+        let mut guard = self.conn.lock().await;
+        let conn = guard.as_mut().ok_or("not connected")?;
+        if expected.is_some_and(|(id,sid)|id!=conn.project_id || sid!=conn.session_id){
+            return Err("Project or session changed. Reconnect before sending.".into());
+        }
+        if conn.in_turn.swap(true, Ordering::SeqCst) { return Err("A turn is in progress.".into()); }
+        struct Turn(Arc<AtomicBool>);
+        impl Drop for Turn { fn drop(&mut self) { self.0.store(false, Ordering::SeqCst); } }
+        let _turn = Turn(conn.in_turn.clone());
+        let session_id = conn.session_id.clone();
+        let (project_id, agent, selected) = (conn.project_id, conn.agent_id.clone(), conn.model.clone());
+        let rx = Self::begin(conn, "session/prompt",
+            json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": text }] })).await?;
+        drop(guard);
+        let res = Self::wait("session/prompt", rx, 1800).await?;
+
+        let usage = res.get("usage").cloned().unwrap_or(Value::Null);
+        let input = num(&usage, &["inputTokens", "input_tokens"]);
+        let output = num(&usage, &["outputTokens", "output_tokens"]);
+        let cache_read = num(
+            &usage,
+            &["cachedReadTokens", "cacheReadTokens", "cache_read_input_tokens", "cached_input_tokens"],
+        );
+        let cw_total = num(
+            &usage,
+            &["cacheCreationInputTokens", "cache_creation_input_tokens", "cache_write_input_tokens"],
+        );
+        let cw_1h = usage
+            .pointer("/cache_creation/ephemeral_1h_input_tokens")
+            .and_then(|x| x.as_i64())
+            .unwrap_or(0);
+        let cw_5m = usage
+            .pointer("/cache_creation/ephemeral_5m_input_tokens")
+            .and_then(|x| x.as_i64())
+            .unwrap_or(0);
+        let (w5, w1h) = if cw_5m + cw_1h > 0 { (cw_5m, cw_1h) } else { (cw_total, 0) };
+
+        let model = res
+            .get("_meta")
+            .and_then(|m| m.get("minimax-code/turn"))
+            .and_then(|t| t.pointer("/model/modelId"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .or(selected)
+            .unwrap_or_else(|| "unknown".to_string());
+
+        let cost = pricing.estimate(&model, input, output, cache_read, w5, w1h);
+
+        let record = UsageRecord {
+            project_id,
+            agent,
+            model: model.clone(),
+            input_tokens: input,
+            output_tokens: output,
+            cache_read_tokens: cache_read,
+            cache_write_5m_tokens: w5,
+            cache_write_1h_tokens: w1h,
+            cost_usd: cost,
+            raw: usage.to_string(),
+        };
+        store.record_usage(&record)?;
+
+        Ok(PromptOutcome {
+            stop_reason: res
+                .get("stopReason")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown")
+                .to_string(),
+            model,
+            input_tokens: input,
+            output_tokens: output,
+            cache_read_tokens: cache_read,
+            cache_write_tokens: w5 + w1h,
+            cost_usd: cost,
+            priced: cost.is_some(),
+        })
     }
 
     pub async fn disconnect(&self) -> Result<(), String> {
         let mut guard = self.conn.lock().await;
+        self.perm_pending.lock().await.clear();
         if let Some(mut conn) = guard.take() {
+            if conn.in_turn.load(Ordering::SeqCst) {
+                let stop = json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":conn.session_id}});
+                let _ = conn.outbound.send(format!("{stop}\n"));
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            conn.pending.lock().await.clear();
             let _ = conn.child.kill().await;
         }
         Ok(())

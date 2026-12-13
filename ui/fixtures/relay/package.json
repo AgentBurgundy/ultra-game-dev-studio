@@ -1,0 +1,7 @@
+{
+  "name": "relay-course",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node ugds.smoke.mjs" },
+  "dependencies": { "three": "^0.187.0" }
+}

@@ -1,0 +1,1041 @@
+#!/usr/bin/env node
+// End-to-end test of the real desktop app.
+//
+// Launches the built executable with an isolated data directory and the fake
+// ACP agent, then drives the actual WebView2 window over the Chrome DevTools
+// Protocol: real mouse and keyboard events, DOM assertions, screenshots and
+// console-error capture.
+//
+// No installs and no test code inside the app: WebView2 exposes CDP when the
+// process starts with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS.
+
+import { spawn, execSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = fileURLToPath(new URL('.', import.meta.url));
+const repo = resolve(here, '..');
+// UGDS_EXE lets the release script smoke-test the release executable with the
+// same scenario.
+const exe = process.env.UGDS_EXE || join(repo, 'src-tauri', 'target', 'debug', 'ultra-game-dev-studio.exe');
+const fakeAgent = join(here, 'fake-agent.mjs');
+
+const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+const artifacts = join(here, 'artifacts', stamp);
+const dataDir = join(artifacts, 'data');
+const projectDir = join(artifacts, 'project');
+mkdirSync(dataDir, { recursive: true });
+// The second project points at a folder that does not exist yet: the app has to
+// create it, and only after the dialog explains that it is missing.
+const projectDir2 = projectDir + '-two';
+// The app reads UGDS_WEBVIEW_DATA_DIR and points its WebView2 profile there.
+// Without it a run shares the profile of an instance the user already has
+// open, and WebView2 refuses to create a second environment on one profile
+// when the browser arguments differ.
+const webviewDir = join(artifacts, 'webview');
+mkdirSync(projectDir, { recursive: true });
+mkdirSync(webviewDir, { recursive: true });
+
+const agentLog = join(artifacts, 'agent.log');
+const agentConfig = join(artifacts, 'agent-config.json');
+writeFileSync(agentConfig, JSON.stringify({ log: agentLog, permission: true }, null, 2));
+
+const port = 9300 + Math.floor(Math.random() * 400);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const steps = [];
+const record = (name, ok, detail) => {
+  steps.push({ name, ok: !!ok, detail: detail === undefined ? null : detail });
+  process.stdout.write((ok ? '  ok    ' : '  FAIL  ') + name + (detail ? '  -- ' + detail : '') + '\n');
+};
+const check = (name, condition, detail) => {
+  record(name, condition, detail);
+  if (!condition) throw new Error('assertion failed: ' + name);
+};
+
+// ---- minimal CDP client -----------------------------------------------------
+
+class Cdp {
+  constructor(url) {
+    this.url = url;
+    this.nextId = 0;
+    this.pending = new Map();
+    this.handlers = new Map();
+  }
+  async connect() {
+    this.ws = new WebSocket(this.url);
+    await new Promise((resolveOpen, rejectOpen) => {
+      this.ws.addEventListener('open', resolveOpen, { once: true });
+      this.ws.addEventListener('error', () => rejectOpen(new Error('cannot open ' + this.url)), { once: true });
+    });
+    this.ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : String(ev.data));
+      if (msg.id && this.pending.has(msg.id)) {
+        const entry = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) entry.reject(new Error(msg.error.message));
+        else entry.resolve(msg.result);
+      } else if (msg.method) {
+        for (const fn of this.handlers.get(msg.method) || []) fn(msg.params);
+      }
+    });
+  }
+  send(method, params) {
+    const id = ++this.nextId;
+    return new Promise((res, rej) => {
+      this.pending.set(id, { resolve: res, reject: rej });
+      this.ws.send(JSON.stringify({ id, method, params: params || {} }));
+    });
+  }
+  on(method, fn) {
+    if (!this.handlers.has(method)) this.handlers.set(method, []);
+    this.handlers.get(method).push(fn);
+  }
+  close() {
+    try {
+      this.ws.close();
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
+// ---- page helpers -----------------------------------------------------------
+
+let cdp = null;
+const consoleErrors = [];
+const exceptions = [];
+
+const evalJs = async (expression) => {
+  const r = await cdp.send('Runtime.evaluate', {
+    expression,
+    returnByValue: true,
+    awaitPromise: true,
+  });
+  if (r.exceptionDetails) {
+    const d = r.exceptionDetails;
+    throw new Error('page eval failed: ' + ((d.exception && d.exception.description) || d.text));
+  }
+  return r.result.value;
+};
+
+const q = (selector) => JSON.stringify(selector);
+
+const textOf = (selector) =>
+  evalJs('(() => { const el = document.querySelector(' + q(selector) + '); return el ? el.textContent.trim() : null; })()');
+
+const centreOf = (selector, index) =>
+  evalJs(
+    '(() => { const el = document.querySelectorAll(' + q(selector) + ')[' + (index || 0) + '];' +
+      ' if (!el) return null; const r = el.getBoundingClientRect();' +
+      ' return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()'
+  );
+
+const click = async (selector, index) => {
+  const pt = await centreOf(selector, index || 0);
+  if (!pt) throw new Error('nothing to click at ' + selector + '[' + (index || 0) + ']');
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+};
+
+const clickText = async (selector, text) => {
+  const index = await evalJs(
+    '(() => { const els = Array.from(document.querySelectorAll(' + q(selector) + '));' +
+      ' return els.findIndex((e) => e.textContent.trim() === ' + q(text) + '); })()'
+  );
+  if (index < 0) throw new Error('no ' + selector + ' with text "' + text + '"');
+  await click(selector, index);
+};
+
+const typeInto = async (selector, text, index) => {
+  await click(selector, index || 0);
+  await cdp.send('Input.insertText', { text });
+};
+
+const pressEscape = async () => {
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27,
+  });
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27,
+  });
+};
+
+// Empties a field with real input: select everything, then delete it.
+const clearField = async (selector, index) => {
+  const i = index || 0;
+  await click(selector, i);
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65, modifiers: 2,
+  });
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65, modifiers: 2,
+  });
+  const selected = await evalJs(
+    '(() => { const el = document.querySelectorAll(' + q(selector) + ')[' + i + '];' +
+      ' return !!el && el.value.length > 0 && el.selectionStart === 0 && el.selectionEnd === el.value.length; })()'
+  );
+  if (!selected) {
+    const pt = await centreOf(selector, i);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 3 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 3 });
+  }
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8,
+  });
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8,
+  });
+};
+
+const clearAndType = async (selector, text, index) => {
+  await clearField(selector, index);
+  await cdp.send('Input.insertText', { text });
+};
+
+// A popover has to be on screen and on top of what it covers: existing is not
+// the same as visible, and only geometry catches a panel painted over it.
+const popoverBox = (selector) =>
+  evalJs(
+    '(() => { const p = document.querySelector(' + q(selector) + '); if (!p) return null;' +
+      ' const r = p.getBoundingClientRect();' +
+      ' const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);' +
+      ' return { inside: r.left >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight,' +
+      '          onTop: !!hit && p.contains(hit) }; })()'
+  );
+
+const pressEnter = async () => {
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: '\r',
+  });
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
+  });
+};
+
+const waitFor = async (expression, opts) => {
+  const options = opts || {};
+  const timeout = options.timeout || 20000;
+  const start = Date.now();
+  for (;;) {
+    if (await evalJs(expression)) return true;
+    if (Date.now() - start > timeout) {
+      throw new Error('timed out waiting for ' + (options.label || expression));
+    }
+    await sleep(150);
+  }
+};
+
+const shot = async (name) => {
+  const r = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(join(artifacts, name + '.png'), Buffer.from(r.data, 'base64'));
+};
+
+const readAgentLog = () => {
+  if (!existsSync(agentLog)) return [];
+  return readFileSync(agentLog, 'utf8')
+    .split('\n')
+    .filter((l) => l.trim())
+    .map((l) => JSON.parse(l));
+};
+
+const waitForLog = async (predicate, label, timeout) => {
+  const start = Date.now();
+  for (;;) {
+    const entries = readAgentLog();
+    if (predicate(entries)) return entries;
+    if (Date.now() - start > (timeout || 15000)) {
+      throw new Error('timed out waiting for the agent log: ' + label);
+    }
+    await sleep(150);
+  }
+};
+
+const waitForTarget = async () => {
+  const start = Date.now();
+  for (;;) {
+    try {
+      const res = await fetch('http://127.0.0.1:' + port + '/json/list');
+      if (res.ok) {
+        const list = await res.json();
+        const page = list.find(
+          (t) => t.type === 'page' && typeof t.url === 'string' && t.url.length > 0 && !t.url.startsWith('devtools://')
+        );
+        if (page) return page;
+      }
+    } catch {
+      /* not up yet */
+    }
+    // A window that cannot be created is a startup failure, not a slow start:
+    // say what the app printed instead of waiting out the timeout.
+    if (childExit) {
+      const tail = appOutput.join('').trim().slice(-900);
+      throw new Error(
+        'the app exited before opening a window (code ' + childExit.code + '): ' + (tail || 'no output')
+      );
+    }
+    if (Date.now() - start > 60000) {
+      throw new Error('the app never exposed a page target on port ' + port);
+    }
+    await sleep(300);
+  }
+};
+
+const killTree = (pid) => {
+  try {
+    execSync('taskkill /PID ' + pid + ' /T /F', { stdio: 'ignore' });
+  } catch {
+    /* already gone */
+  }
+};
+
+// ---- the scenario -----------------------------------------------------------
+
+const appOutput = [];
+let child = null;
+let childExit = null;
+const startedAt = Date.now();
+
+const run = async () => {
+  if (!existsSync(exe)) throw new Error('missing ' + exe + ' -- build the app first');
+
+  child = spawn(exe, [], {
+    env: Object.assign({}, process.env, {
+      UGDS_DATA_DIR: dataDir,
+      UGDS_AGENT_CMD: 'node "' + fakeAgent + '" --config "' + agentConfig + '"',
+      // A probe is a real headless turn against a real agent: never from a test run.
+      UGDS_DISABLE_PROBE: '1',
+      UGDS_WEBVIEW_DATA_DIR: webviewDir,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
+        '--remote-debugging-port=' + port + ' --remote-allow-origins=*',
+    }),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout.on('data', (d) => appOutput.push(String(d)));
+  child.stderr.on('data', (d) => appOutput.push(String(d)));
+  child.on('exit', (code, signal) => {
+    childExit = { code, signal };
+  });
+
+  const target = await waitForTarget();
+  cdp = new Cdp(target.webSocketDebuggerUrl);
+  await cdp.connect();
+
+  cdp.on('Runtime.consoleAPICalled', (p) => {
+    if (p.type === 'error') {
+      consoleErrors.push((p.args || []).map((a) => a.value || a.description || '').join(' '));
+    }
+  });
+  cdp.on('Runtime.exceptionThrown', (p) => {
+    const d = p.exceptionDetails || {};
+    exceptions.push((d.exception && d.exception.description) || d.text || 'unknown exception');
+  });
+  cdp.on('Log.entryAdded', (p) => {
+    if (p.entry && p.entry.level === 'error') consoleErrors.push(p.entry.text);
+  });
+
+  await cdp.send('Runtime.enable');
+  await cdp.send('Page.enable');
+  await cdp.send('Log.enable');
+
+  await waitFor('!!document.querySelector(".director-box textarea")',{label:'Director chat on startup'});
+  check('Director opens with editable game details',await evalJs('!!document.querySelector(".game-details textarea") && document.querySelector(".nav-selected").dataset.page==="director"'));
+  await shot('00-director');
+  // Exercise demo viewers before a project is selected.
+  const tabs = await evalJs('Array.from(document.querySelectorAll("nav [data-page]")).map((e) => e.textContent.trim())');
+  check('the stage offers the preview tabs', tabs.join('|') === 'Director|Command deck|Game map|Playtests|Direct chat|Prompt library|3D models|Rig & animation|Sprite sheets|Shader lab|Code', tabs.join(', '));
+
+  await click('[data-page="3d"]');
+  await waitFor('!!document.querySelector(".view3dstage[data-ready=\'1\']")', { label: '3D viewport', timeout: 30000 });
+  const model = await evalJs(
+    '(() => { const s = document.querySelector(".view3dstage"); const c = s.querySelector("canvas"); const r = c.getBoundingClientRect();' +
+      ' return { tris: Number(s.dataset.tris), verts: Number(s.dataset.verts), w: Math.round(r.width), h: Math.round(r.height),' +
+      '          failed: !!document.querySelector(".view3dfail") }; })()'
+  );
+  check(
+    'the 3D preview draws a sample model',
+    model.tris > 0 && model.w > 200 && model.h > 200 && !model.failed,
+    JSON.stringify(model)
+  );
+  const badge = await textOf('.previewhead .chip.warn');
+  check('the preview is labelled as a sample', /sample/i.test(badge || ''), badge);
+  await shot('07-preview-model');
+
+  await click('[data-page="rig"]');
+  await waitFor('!!document.querySelector(".view3dstage[data-mode=\'rig\'][data-ready=\'1\']")', {
+    label: 'rig viewport',
+    timeout: 30000,
+  });
+  const phaseA = await evalJs('document.querySelector(".view3dstage").dataset.phase');
+  await sleep(700);
+  const phaseB = await evalJs('document.querySelector(".view3dstage").dataset.phase');
+  check('the rig preview animates the walk cycle', phaseA !== phaseB, phaseA + ' -> ' + phaseB);
+  const boneButtons = await evalJs('document.querySelectorAll(".bonelist .bonebtn").length');
+  check('the rig preview lists the bones', boneButtons === 12, 'bones: ' + boneButtons);
+  await clickText('.bonelist .bonebtn', 'head');
+  const headOn = await evalJs('!!document.querySelector(".bonebtn.on")');
+  check('a bone can be selected', headOn === true, String(headOn));
+  await shot('08-preview-rig');
+
+  await click('[data-page="sprite"]');
+  await waitFor('!!document.querySelector(".spritepv[data-ready=\'1\']")', { label: 'sprite preview' });
+  const spriteA = await evalJs('Number(document.querySelector(".spritepv").dataset.frame)');
+  await sleep(700);
+  const spriteB = await evalJs('Number(document.querySelector(".spritepv").dataset.frame)');
+  check('the sprite preview plays the sheet', spriteA !== spriteB, spriteA + ' -> ' + spriteB);
+  const sheet = await evalJs(
+    '(() => { const c = document.querySelector(".spritesheet"); return c ? { w: c.width, h: c.height } : null; })()'
+  );
+  check('the sprite sheet shows every frame', !!sheet && sheet.w >= 256 && sheet.h >= 32, JSON.stringify(sheet));
+  await shot('09-preview-sprite');
+
+  await click('[data-page="code"]');
+  await waitFor('!!document.querySelector(".codepv[data-ready=\'1\']")', { label: 'code preview' });
+  const code = await evalJs(
+    '(() => { const root = document.querySelector(".codepv"); const first = root.querySelector(".cm-line");' +
+      ' return { lines: Number(root.dataset.lines), rendered: root.querySelectorAll(".cm-line").length,' +
+      '          tokens: root.querySelectorAll(".cm-line span").length, first: first ? first.textContent.trim() : "" }; })()'
+  );
+  // CodeMirror draws only the lines in view, so the rendered count is a
+  // fraction of the file; what has to hold is the file size, real tokens and
+  // the first line of the sample.
+  check(
+    'the code preview renders the sample file',
+    code.lines === 70 && code.rendered > 10 && code.tokens > 20 && /strict/.test(code.first),
+    JSON.stringify(code)
+  );
+  await shot('10-preview-code');
+
+  await click('[data-page="deck"]');
+  await waitFor('document.querySelectorAll(".class-card").length === 16', { label:'specialist deck' });
+  await shot('00-command-deck');
+  await click('[data-page="chat"]');
+  // 1. the window loads and the agent list is populated from the Rust side
+  await waitFor('document.querySelectorAll(".agentcard").length >= 3', { label: 'agent cards', timeout: 45000 });
+  const agentNames = await evalJs('Array.from(document.querySelectorAll(".agentname")).map((e) => e.textContent.trim())');
+  check('the app lists the detected agents', agentNames.length >= 3, agentNames.join(', '));
+  const versionLabel = await textOf('.ver');
+  check(
+    'the window shows the build version',
+    /^\d+\.\d+\.\d+$/.test(String(versionLabel || '').replace(/^v/, '')),
+    versionLabel
+  );
+
+  // The version probe and the card layout have to hold up on this machine: a
+  // .cmd shim on a path with spaces must report a real version, and no detail
+  // row may push its value out of the card.
+  const cards = await evalJs(
+    '(() => Array.from(document.querySelectorAll(".agentcard")).map((card) => {' +
+      ' const r = card.getBoundingClientRect();' +
+      ' const rows = Array.from(card.querySelectorAll(".meta div")).map((row) => {' +
+      '   const dd = row.querySelector("dd"); const dr = dd.getBoundingClientRect();' +
+      '   return { label: row.querySelector("dt").textContent.trim(), text: dd.textContent.trim(),' +
+      '            width: dr.width, inside: dr.width > 0 && dr.right <= r.right + 1 && dr.left >= r.left - 1 };' +
+      ' });' +
+      ' return { name: card.querySelector(".agentname").textContent.trim(),' +
+      '          installed: !!card.querySelector(".chip.ok"), rows };' +
+      '}))()'
+  );
+  const shellErrors = cards.flatMap((c) =>
+    c.rows
+      .filter((row) => /not recognized|cannot find|内部或外部命令/i.test(row.text))
+      .map((row) => c.name + ' ' + row.label + '=' + row.text)
+  );
+  check('no agent detail is a shell error', shellErrors.length === 0, shellErrors.join(' | '));
+  const noVersion = cards
+    .filter((c) => c.installed)
+    .flatMap((c) => c.rows.filter((row) => row.label === 'version' && (!row.text || row.text === '—')).map(() => c.name));
+  check('every installed agent reports a version', noVersion.length === 0, noVersion.join(', '));
+  const blank = cards.flatMap((c) =>
+    c.rows.filter((row) => row.label !== 'version' && !row.text).map((row) => c.name + ' ' + row.label)
+  );
+  check('auth and acp rows are not blank', blank.length === 0, blank.join(', '));
+  const overflow = cards.flatMap((c) =>
+    c.rows.filter((row) => !row.inside).map((row) => c.name + ' ' + row.label + ' (w=' + Math.round(row.width) + ')')
+  );
+  check('every agent detail fits inside its card', overflow.length === 0, overflow.join(', '));
+  const probeLines = await evalJs('Array.from(document.querySelectorAll(".probelin")).map((e) => e.textContent.trim())');
+  check(
+    'no probe runs when probing is disabled',
+    probeLines.length > 0 && probeLines.every((t) => t === 'Sign-in unknown'),
+    probeLines.join(', ')
+  );
+  // With nothing set up yet the app has to say what is missing, not just that
+  // it is disconnected: there is no project, so there is nothing to connect to.
+  const pillBefore = await textOf('.account-toggle');
+  check('provider status is independent of active sessions', ['Codex','Claude','MiniMax'].every(name=>pillBefore.includes(name)), pillBefore);
+  const hintBefore = await textOf('.stagehint');
+  check('the stage says there is no project yet', /no project/i.test(hintBefore || ''), hintBefore);
+  const placeholderBefore = await evalJs(
+    '(() => { const t = document.querySelector(".composer textarea"); return t ? t.placeholder : null; })()'
+  );
+  check('the composer asks for a project first', /add a project/i.test(placeholderBefore || ''), placeholderBefore);
+  await shot('01-agents');
+
+  // 2. create a project through the dialog
+  await click('.newprojbtn');
+  await waitFor('!!document.querySelector(".modal")', { label: 'new project dialog' });
+  const focusedField = await evalJs(
+    '(() => { const a = document.activeElement; return a ? a.getAttribute("data-field") : null; })()'
+  );
+  check('the dialog opens with the name field focused', focusedField === 'name', String(focusedField));
+  const hasPicker = await evalJs('!!document.querySelector(".modal .inputrow .btn")');
+  check('the dialog offers a folder picker', hasPicker === true, String(hasPicker));
+  const createDisabled = await evalJs(
+    '(() => { const b = document.querySelector(".modalactions .btn.primary"); return b ? b.disabled : null; })()'
+  );
+  check('Create stays disabled until the form is valid', createDisabled === true, String(createDisabled));
+  await typeInto('.modal [data-field="name"]', 'Harness Project');
+  await typeInto('.modal [data-field="folder"]', 'not-an-absolute-path');
+  // Blur the field so the problem is shown next to it rather than at submit.
+  await click('.modaltitle');
+  await waitFor('!!document.querySelector(".modal .fieldhint.bad")', { label: 'folder hint' });
+  const folderHint = await textOf('.modal .fieldhint.bad');
+  check('a relative folder is explained where it happens', /full path/i.test(folderHint || ''), folderHint);
+  await clearAndType('.modal [data-field="folder"]', projectDir);
+  await clickText('.modalactions .btn', 'Create project');
+  await waitFor('!document.querySelector(".modal")', { label: 'dialog closed' });
+  await waitFor('document.querySelectorAll(".projcard").length >= 1', { label: 'project card' });
+  const projectName = await textOf('.projcard .projname');
+  check('a project can be created from the UI', projectName === 'Harness Project', projectName);
+
+  // 3. connect an agent
+  await clickText('.agentcard .btn', 'Connect');
+  await waitFor('!!document.querySelector(".sessionbar")', { label: 'session bar', timeout: 30000 });
+  const models = await evalJs(
+    'Array.from(document.querySelectorAll(".sessionbar .field:first-child select option")).map((o) => o.value).filter(Boolean)'
+  );
+  check('connecting starts a session and offers models', models.length >= 2, models.join(', '));
+  const pill = await textOf('.account-toggle');
+  check('a live chat does not change auth', pill===pillBefore, pill);
+  const sendDisabled = await evalJs('(() => { const b = document.querySelector(".btn.send"); return b ? b.disabled : null; })()');
+  check('send stays disabled while the composer is empty', sendDisabled === true, String(sendDisabled));
+
+  // While a session is live the cards are gone and the agent is an icon in the
+  // top bar instead.
+  const cardsWhileLive = await evalJs('document.querySelectorAll(".agentcard").length');
+  check('the agent cards disappear while connected', cardsWhileLive === 0, 'cards: ' + cardsWhileLive);
+  await click('.connagent');
+  await waitFor('!!document.querySelector(".connpop")', { label: 'connection popover' });
+  const popName = await textOf('.connpopname');
+  check('the top bar button opens the connection details', /MiniMax Code|Codex|Claude/.test(popName || ''), popName);
+  // Existing is not the same as visible: a popover that paints under the panels
+  // below the top bar is cut off, and only geometry catches that.
+  const popBox = await evalJs(
+    '(() => { const p = document.querySelector(".connpop"); if (!p) return null;' +
+      ' const r = p.getBoundingClientRect();' +
+      ' const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);' +
+      ' return { inside: r.left >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight,' +
+      '          onTop: !!hit && p.contains(hit) }; })()'
+  );
+  check(
+    'the connection popover is on screen and on top',
+    !!popBox && popBox.inside && popBox.onTop,
+    JSON.stringify(popBox)
+  );
+  await shot('02b-connected-agent');
+  await click('.connagent');
+  await waitFor('!document.querySelector(".connpop")', { label: 'popover closed' });
+  await shot('02-connected');
+
+  const methods = readAgentLog()
+    .filter((e) => e.kind === 'request')
+    .map((e) => e.method);
+  check(
+    'the real app spoke ACP to the agent',
+    methods.indexOf('initialize') !== -1 && methods.indexOf('session/new') !== -1,
+    methods.join(' > ')
+  );
+
+  // 4. switch the host policy mid-session: this must affect the live session.
+  // The button only turns on once the Rust side has applied the policy, so this
+  // also removes the race between the policy change and the prompt below.
+  await clickText('.sessionbar .seg button', 'ask me');
+  await waitFor(
+    '(() => { const b = document.querySelector(".sessionbar .seg button.on"); return !!b && b.textContent.trim() === "ask me"; })()',
+    { label: 'ask policy applied' }
+  );
+
+  // 5. send a prompt with real keyboard input
+  await click('.composer textarea');
+  await cdp.send('Input.insertText', { text: 'Add a spawn controller with coyote time.' });
+  await pressEnter();
+  await waitFor('!!document.querySelector(".msg.you .bubble")', { label: 'user bubble' });
+  const userText = await textOf('.msg.you .bubble');
+  check('the prompt appears as a message', /spawn controller/.test(userText || ''), userText);
+
+  // 6. the ask policy must surface the permission request
+  await waitFor('!!document.querySelector(".permcard")', { label: 'permission card', timeout: 30000 });
+  const permTitle = await textOf('.permhead');
+  check('an ask-policy permission request reaches the UI', /SpawnController/.test(permTitle || ''), permTitle);
+  await shot('03-permission');
+  await clickText('.permcard .btn', 'Allow once');
+  await waitFor('!document.querySelector(".permcard")', { label: 'permission card dismissed' });
+
+  // 7. the reply streams in and is rendered, and the turn lands in the ledger
+  await waitFor(
+    '(() => { const el = document.querySelector(".transcript"); return !!el && el.textContent.indexOf("no changes needed") !== -1; })()',
+    { label: 'agent reply', timeout: 45000 }
+  );
+  const bubbleCount = await evalJs('document.querySelectorAll(".bubble.agent").length');
+  check('the streamed reply stays one message bubble', bubbleCount === 1, 'bubbles: ' + bubbleCount);
+  const hasCode = await evalJs('!!document.querySelector(".bubble.agent .md-code")');
+  check('the reply renders markdown', hasCode);
+  // A long transcript has to scroll inside its own box. If it does not, it
+  // pushes the composer off the bottom of the window and the window cannot be
+  // typed into any more.
+  const composerBox = await evalJs(
+    '(() => { const c = document.querySelector(".composer"); if (!c) return null; const r = c.getBoundingClientRect();' +
+      ' return { top: Math.round(r.top), bottom: Math.round(r.bottom), vh: window.innerHeight,' +
+      '          inside: r.top >= 0 && r.bottom <= window.innerHeight + 1 }; })()'
+  );
+  check('the composer stays on screen with a long transcript', !!composerBox && composerBox.inside, JSON.stringify(composerBox));
+  const atBottom = await evalJs(
+    '(() => { const t = document.querySelector(".transcript"); return t ? t.scrollTop + t.clientHeight >= t.scrollHeight - 2 : false; })()'
+  );
+  check('the transcript is scrolled to the newest message', atBottom === true, String(atBottom));
+  const inspectors = await evalJs('document.querySelectorAll(".inspector[open]").length');
+  check('usage no longer takes a panel of its own', inspectors === 0, 'inspectors: ' + inspectors);
+  const pillCost = await textOf('.costpill b');
+  check('the top bar shows the cost of the active project', !!pillCost && pillCost !== '$0.0000', pillCost);
+  await click('.costpill');
+  await waitFor('!!document.querySelector(".usagepop")', { label: 'usage popover' });
+  const cost = await textOf('.usagepop .costvalue');
+  check('the turn is recorded in the ledger', !!cost && cost !== '$0.0000', cost);
+  const modelChips = await evalJs(
+    'Array.from(document.querySelectorAll(".usagepop .connmodels .chip")).map((e) => e.textContent.trim())'
+  );
+  check('the popover names the connected models', modelChips.length >= 1, modelChips.join(', '));
+  const prows = await evalJs('Array.from(document.querySelectorAll(".usagepop .prow")).map((e) => e.textContent.trim())');
+  check('the popover breaks cost down by project', prows.length === 1 && /Harness Project/.test(prows[0]), prows.join(' | '));
+  const usageBox = await popoverBox('.usagepop');
+  check('the usage popover is on screen and on top', !!usageBox && usageBox.inside && usageBox.onTop, JSON.stringify(usageBox));
+  await shot('04-reply');
+  await pressEscape();
+  await waitFor('!document.querySelector(".usagepop")', { label: 'usage popover closed' });
+
+  // 8. changing effort mid-session must reach the agent
+  await evalJs(`(() => {
+    const select = Array.from(document.querySelectorAll('.sessionbar select')).find(s => Array.from(s.options).some(o => o.value === 'low'));
+    select.value = 'low';
+    select.dispatchEvent(new Event('change', {bubbles:true}));
+  })()`);
+  const entries = await waitForLog(
+    (log) =>
+      log.some(
+        (e) =>
+          e.kind === 'request' &&
+          e.method === 'session/set_config_option' &&
+          e.params.configId === 'thinkingEffort' &&
+          e.params.value === 'low'
+      ),
+    'thinkingEffort=low'
+  );
+  const configs = entries
+    .filter((e) => e.kind === 'request' && e.method === 'session/set_config_option')
+    .map((e) => e.params.configId + '=' + e.params.value);
+  check('changing effort mid-session reaches the agent', configs.indexOf('thinkingEffort=low') !== -1, configs.join(', '));
+
+  // 9. disconnect
+  await clickText('.stageactions .btn', 'Disconnect');
+  await waitFor('!document.querySelector(".sessionbar")', { label: 'session bar gone' });
+  const pillAfter = await textOf('.account-toggle');
+  check('disconnect does not imply signed out', pillAfter===pillBefore, pillAfter);
+  await waitFor('document.querySelectorAll(".agentcard").length >= 3', { label: 'agent cards back' });
+  const cardsBack = await evalJs('document.querySelectorAll(".agentcard").length');
+  check('the agent cards come back after disconnecting', cardsBack >= 3, 'cards: ' + cardsBack);
+  await shot('05-disconnected');
+
+  // 11. the transcript can be cleared
+  await click('.stageactions .iconbtn');
+  await waitFor('!!document.querySelector(".hero")', { label: 'empty transcript' });
+  const leftovers = await evalJs('document.querySelectorAll(".transcript .msg, .transcript .event").length');
+  check('the transcript can be cleared', leftovers === 0, 'entries: ' + leftovers);
+
+  // 12. connecting again after a disconnect starts a fresh session
+  await clickText('.agentcard .btn', 'Connect');
+  await waitFor('!!document.querySelector(".sessionbar")', { label: 'session bar again', timeout: 30000 });
+  // The fake agent answers with a fixed session id, so the proof that a new
+  // session was opened is a second session/new on the wire.
+  const sessionNews = readAgentLog().filter((e) => e.kind === 'request' && e.method === 'session/new').length;
+  check('reconnecting opens a second session', sessionNews >= 2, 'session/new calls: ' + sessionNews);
+
+  await click('.connect-all');
+  await waitFor('document.querySelectorAll(".chat-tabs>button .lamp").length===3',{label:'three providers online',timeout:30000});
+  check('Connect all preserves the existing session',readAgentLog().filter(e=>e.kind==='request'&&e.method==='session/new').length===sessionNews+2);
+  await click('.team-trigger');
+  await typeInto('.chat-tabs textarea','Reach the yard in 90 seconds.');
+  await click('.chat-tabs .launch');
+  await waitFor('Array.from(document.querySelectorAll(".chat-tabs>button small")).filter(el=>el.textContent.includes("Approval")).length===3',{label:'three concurrent approval requests'});
+  for (let i=0;i<3;i++) {
+    await click('.chat-tabs>button',i);
+    await waitFor('!!document.querySelector(".permcard")',{label:'provider approval'});
+    await clickText('.permcard .btn',i===1?'Reject':'Allow once');
+  }
+  await waitFor('Array.from(document.querySelectorAll(".chat-tabs>button small")).filter(el=>el.textContent.includes("Replied")).length===3',{label:'three completed fake turns'});
+  await shot('05b-team-replies');
+  await click('[data-page="director"]');
+  await typeInto('.game-details input','Harbor Rush');
+  await typeInto('.director-box textarea','Expand this arcade delivery idea.');
+  await pressEnter();
+  await waitFor('document.querySelector(".dir-director")?.textContent.includes("no changes needed")',{label:'Director answer',timeout:30000});
+  await waitFor('!document.querySelector(".director-box textarea").disabled',{label:'Director ready'});
+  check('Director has its own session',await evalJs('!!document.querySelector("[aria-label=\\"Disconnect Director\\"]")'));
+  const beforeFollowup=readAgentLog().filter(e=>e.method==='session/new').length;
+  await typeInto('.director-box textarea','What about multiplayer?');
+  await pressEnter();
+  await waitFor('document.querySelectorAll(".dir-director").length===2&&!document.querySelector(".director-box textarea").disabled',{label:'same Director conversation'});
+  check('Director reuses the session',readAgentLog().filter(e=>e.method==='session/new').length===beforeFollowup);
+  check('Director has saved details and receives the question',readAgentLog().some(e=>e.method==='session/prompt'&&e.params.prompt[0].text.includes('Harbor Rush')&&e.params.prompt[0].text.includes('multiplayer?')));
+  await typeInto('.director-box textarea','Build a POC');
+  await pressEnter();
+  await waitFor('!!document.querySelector(".build-card .permcard")',{label:'inline planning approval',timeout:30000});
+  check('planning stays in the Director',await evalJs('!document.querySelector(".inspector[open]")&&!document.querySelector(".plan-prototype")'));
+  check('planning includes the conversation',readAgentLog().some(e=>e.method==='session/prompt'&&e.params.prompt[0].text.includes('multiplayer?')&&e.params.prompt[0].text.includes('Build a POC')));
+  await click('.stop-team');
+  await waitFor('!document.querySelector(".stop-team")',{label:'stopped plan'});
+  await click('.make-brand');
+  await waitFor('!!document.querySelector(".brief-form textarea")',{label:'Brand artist'});
+  check('Brand artist uses the game title and scoped output',await evalJs('document.querySelector(".brief-form textarea").value.includes("Harbor Rush")&&document.querySelector(".brief-form input").value==="Branding"'));
+  await pressEscape();
+  await click('[data-page="deck"]');
+  await click('.hero-buttons .deck-btn');
+  await typeInto('.brief-form textarea','Discard me');
+  await pressEscape();
+  await click('.hero-buttons .deck-btn');
+  check('cancel discards brief edits',await evalJs('document.querySelector(".brief-form textarea").value===""'));
+  await pressEscape();
+  await click('.class-card',1);
+  await click('.example');
+  await click('.advanced');
+  await waitFor('document.querySelectorAll(".model-option option").length>=3',{label:'provider models in launcher'});
+  await click('.brief-form .launch');
+  await waitFor('!!document.querySelector(".result .permcard")',{label:'specialist approval'});
+  await click('.result .stop');
+  await waitFor('document.querySelector(".job-meta")?.textContent.includes("Stopped")',{label:'cancelled specialist'});
+  await click('.deck-x');
+  await click('[data-page="chat"]');
+
+  // 13. a second project takes over, and the ledger follows it
+  await click('.newprojbtn');
+  await waitFor('!!document.querySelector(".modal")', { label: 'second dialog' });
+  await pressEscape();
+  await waitFor('!document.querySelector(".modal")', { label: 'dialog closed by Escape' });
+  const closedByEscape = await evalJs('document.querySelectorAll(".modal").length === 0');
+  check('Escape closes the dialog', closedByEscape === true, String(closedByEscape));
+  await click('.newprojbtn');
+  await waitFor('!!document.querySelector(".modal")', { label: 'dialog again' });
+  await typeInto('.modal [data-field="name"]', 'Second Project');
+  await typeInto('.modal [data-field="folder"]', projectDir2);
+  await clickText('.modalactions .btn', 'Create project');
+  await waitFor('!!document.querySelector(".modalerror")', { label: 'missing folder error' });
+  const folderError = await textOf('.modalerror');
+  check('a folder that does not exist is refused', /does not exist/i.test(folderError || ''), folderError);
+  await click('.checkrow input');
+  await clickText('.modalactions .btn', 'Create project');
+  await waitFor('!document.querySelector(".modal")', { label: 'second project created' });
+  await waitFor('document.querySelectorAll(".projcard").length >= 2', { label: 'second project card' });
+  check('the folder was created on disk', existsSync(projectDir2), projectDir2);
+  await waitFor('document.querySelector(".crumb").textContent.includes("Second Project") && !document.querySelector(".sessionbar")',{label:'project isolation'});
+  const crumb = await textOf('.crumb');
+  check('creating a project selects it', /Second Project/.test(crumb || ''), crumb);
+  await click('.costpill');
+  await waitFor('!!document.querySelector(".usagepop")', { label: 'usage popover again' });
+  const secondUsage = await textOf('.usagepop');
+  check('the ledger follows the active project', /No turns recorded/.test(secondUsage || ''), (secondUsage || '').slice(0, 80));
+  const prows2 = await evalJs('Array.from(document.querySelectorAll(".usagepop .prow")).map((e) => e.textContent.trim())');
+  check('every project appears in the cost list', prows2.length === 2, prows2.join(' | '));
+  await shot('06-second-project');
+
+  // 14. Project views display actual project files only.
+  await pressEscape();
+  await waitFor('!document.querySelector(".usagepop")', { label: 'usage popover closed' });
+
+  await click('[data-page="files"]');
+  await waitFor('!!document.querySelector(".project-files .file-blank")',{label:'empty project files'});
+  check('an empty project has no sample art',await evalJs('!document.querySelector(".stage canvas, .stage .file-row, .stage .asset-picker")'));
+  await click('[data-page="code"]');
+  await waitFor('document.querySelector(".codepv")?.textContent.includes("No supported source files")',{label:'empty project source'});
+  check('an empty project has no sample code',await evalJs('!document.querySelector(".codepv .cm-line")'));
+  writeFileSync(join(projectDir2,'Jump.ts'),'export const jumpHeight = 4;');
+  await click('.codepvhead .deck-btn');
+  await waitFor('document.querySelector(".codehost")?.textContent.includes("jumpHeight")',{label:'real project source'});
+  check('code preview loaded a project file',await evalJs('document.querySelector("select.codepath").value==="Jump.ts"'));
+
+  // 14b. the shader workbench: compile, switch template and mesh, a broken
+  // shader, and a save into the project folder
+  await click('[data-page="shader"]');
+  await clickText('.file-browser .deck-btn', 'Create a shader');
+  await waitFor('!!document.querySelector(".shpvstage[data-ready=\'1\']") && document.querySelector(".shpv").dataset.compiled === "1"', {
+    label: 'shader workbench',
+    timeout: 30000,
+  });
+  const shader0 = await evalJs(
+    '(() => { const s = document.querySelector(".shpv"); const c = document.querySelector(".shpvstage canvas"); const r = c.getBoundingClientRect();' +
+      ' return { tpl: s.dataset.template, issues: Number(s.dataset.issues), lint: Number(s.dataset.lint), w: Math.round(r.width), h: Math.round(r.height),' +
+      '          state: document.querySelector(".shpvstate").textContent.trim(), failed: !!document.querySelector(".view3dfail") }; })()'
+  );
+  check(
+    'the shader workbench compiles its first template',
+    shader0.tpl === 'toon' && shader0.issues === 0 && shader0.w > 200 && shader0.h > 200 && !shader0.failed,
+    JSON.stringify(shader0)
+  );
+  check('the workbench says the shader compiles', shader0.state === 'compiles', shader0.state);
+  const shLayout = await evalJs(
+    '(() => { const box = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect();' +
+      ' return { l: Math.round(r.left), r: Math.round(r.right), b: Math.round(r.bottom), w: Math.round(r.width), h: Math.round(r.height) }; };' +
+      ' return { edit: box(".shpvedit"), stage: box(".shpvstage"), side: box(".shpvside"), vw: window.innerWidth, vh: window.innerHeight }; })()'
+  );
+  check(
+    'the workbench fits the stage in three columns',
+    !!shLayout.edit && !!shLayout.stage && !!shLayout.side &&
+      shLayout.edit.w > 200 && shLayout.stage.w > 200 && shLayout.side.w >= 200 &&
+      shLayout.edit.r <= shLayout.stage.l + 1 && shLayout.stage.r <= shLayout.side.l + 1 &&
+      shLayout.side.r <= shLayout.vw + 1 && shLayout.side.b <= shLayout.vh + 1,
+    JSON.stringify(shLayout)
+  );
+  // A canvas of the right size can still be blank, so the pixels are counted.
+  const countColours = () =>
+    evalJs(
+      '(() => { const c = document.querySelector(".shpvstage canvas"); const t = document.createElement("canvas"); t.width = 64; t.height = 64;' +
+        ' const g = t.getContext("2d"); g.drawImage(c, 0, 0, 64, 64); const d = g.getImageData(0, 0, 64, 64).data; const seen = new Set();' +
+        ' for (let i = 0; i < d.length; i += 4) seen.add((d[i] >> 3) + "," + (d[i + 1] >> 3) + "," + (d[i + 2] >> 3)); return seen.size; })()'
+    );
+  const colours = await countColours();
+  check('the shader draws on the canvas', colours > 12, 'distinct colours in a 64x64 sample: ' + colours);
+
+  const timeA = await evalJs('document.querySelector(".shpvstage").dataset.time');
+  await sleep(700);
+  const timeB = await evalJs('document.querySelector(".shpvstage").dataset.time');
+  check('the shader clock runs', timeA !== timeB, timeA + ' -> ' + timeB);
+  await shot('11-shader-toon');
+
+  await clickText('.tplbtn', 'Dissolve');
+  await waitFor('document.querySelector(".shpv").dataset.template === "dissolve" && document.querySelector(".shpv").dataset.compiled === "1"', {
+    label: 'dissolve template',
+  });
+  await clickText('.shpvside .seg button', 'Character');
+  await waitFor('document.querySelector(".shpv").dataset.mesh === "character" && document.querySelector(".shpv").dataset.compiled === "1"', {
+    label: 'character mesh',
+  });
+  const dissolve = await evalJs(
+    '(() => { const s = document.querySelector(".shpv"); return { tpl: s.dataset.template, mesh: s.dataset.mesh, issues: Number(s.dataset.issues),' +
+      '          text: document.querySelector(".shpvedit .cm-content").textContent }; })()'
+  );
+  check(
+    'every template compiles on the sample character',
+    dissolve.tpl === 'dissolve' && dissolve.mesh === 'character' && dissolve.issues === 0 && /uniform float uParam/.test(dissolve.text),
+    JSON.stringify(dissolve)
+  );
+  await shot('12-shader-dissolve-character');
+
+  await clickText('.shpvtabs .seg button', 'Vertex');
+  await waitFor('document.querySelector(".shpv").dataset.stage === "vertex"', { label: 'vertex stage' });
+  const vertexFirst = await evalJs('document.querySelector(".shpvedit .cm-line").textContent.trim()');
+  check('the vertex stage shows the vertex shader', /declarations in front/.test(vertexFirst), vertexFirst);
+  await clickText('.shpvtabs .seg button', 'Fragment');
+  await waitFor('document.querySelector(".shpv").dataset.stage === "fragment"', { label: 'fragment stage' });
+
+  // Break the shader on purpose: select everything in the editor, delete it,
+  // and type code that cannot compile. The canvas has to keep the last good
+  // shader and the panel has to report the error against the editor's lines.
+  await click('.shpvedit .cm-content');
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65, modifiers: 2 });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65, modifiers: 2 });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 });
+  await cdp.send('Input.insertText', { text: 'void main() { gl_FragColor = vec4( oops, 1.0 ); }' });
+  await waitFor('document.querySelector(".shpv").dataset.compiled === "0"', { label: 'broken shader reported' });
+  const broken = await evalJs(
+    '(() => { const s = document.querySelector(".shpv"); const issues = Array.from(document.querySelectorAll(".shpvissue")).map((e) => e.textContent.trim());' +
+      ' return { issues: Number(s.dataset.issues), text: issues.join(" | "), state: document.querySelector(".shpvstate").textContent.trim(),' +
+      '          canvas: !!document.querySelector(".shpvstage canvas"), ready: document.querySelector(".shpvstage").dataset.ready }; })()'
+  );
+  check(
+    'a broken shader is reported against the editor line',
+    broken.issues > 0 && /fragment line 1/.test(broken.text) && /oops/.test(broken.text) && broken.state === 'does not compile',
+    JSON.stringify(broken)
+  );
+  const coloursBroken = await countColours();
+  check(
+    'the canvas keeps the last shader that compiled',
+    broken.canvas && broken.ready === '1' && coloursBroken > 12,
+    'distinct colours while broken: ' + coloursBroken
+  );
+
+  await shot('13-shader-error');
+
+  await clickText('.tplbtn', 'Toon ramp');
+  await waitFor('document.querySelector(".shpv").dataset.compiled === "1" && document.querySelector(".shpv").dataset.issues === "0"', {
+    label: 'template restored',
+  });
+
+  await clickText('.shpvside .btn', 'Save to project');
+  await waitFor('/Saved /.test(document.querySelector(".shpvside .pstatus")?.textContent || "")', { label: 'shader saved' });
+  const savedVert = join(projectDir2, 'shaders', 'toon.vert.glsl');
+  const savedFrag = join(projectDir2, 'shaders', 'toon.frag.glsl');
+  check(
+    'the shader files are written into the project folder',
+    existsSync(savedVert) && existsSync(savedFrag) && /colorspace_fragment/.test(readFileSync(savedFrag, 'utf8')),
+    savedFrag
+  );
+
+  // 14c. the prompt studio: recipes, slots, checks, save, and use in chat
+  await click('[data-page="prompts"]');
+  await waitFor('!!document.querySelector(".plib[data-ready=\'1\']")', { label: 'prompt studio' });
+  const lib0 = await evalJs(
+    '(() => { const s = document.querySelector(".plib"); return { recipe: s.dataset.recipe, items: document.querySelectorAll(".plist .pitem").length,' +
+      '          chars: Number(s.dataset.chars), limit: s.dataset.limit, ok: document.querySelectorAll(".pcheck.ok").length,' +
+      '          warn: document.querySelectorAll(".pcheck.warn").length, title: document.querySelector(".plibhead h3").textContent.trim() }; })()'
+  );
+  check(
+    'the prompt studio lists every recipe',
+    lib0.items === 22 && lib0.recipe === 'prop-game-ready' && lib0.chars > 80 && lib0.limit === '1024' && lib0.ok >= 1,
+    JSON.stringify(lib0)
+  );
+  const plibLayout = await evalJs(
+    '(() => { const box = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect();' +
+      ' return { l: Math.round(r.left), r: Math.round(r.right), w: Math.round(r.width), h: Math.round(r.height) }; };' +
+      ' return { side: box(".plibside"), main: box(".plibmain"), text: box(".ptext"), vw: window.innerWidth }; })()'
+  );
+  check(
+    'the prompt studio fits the stage in two columns',
+    !!plibLayout.side && !!plibLayout.main && !!plibLayout.text &&
+      plibLayout.side.w >= 200 && plibLayout.main.w > 300 && plibLayout.side.r <= plibLayout.main.l + 1 &&
+      plibLayout.main.r <= plibLayout.vw + 1 && plibLayout.text.h >= 100,
+    JSON.stringify(plibLayout)
+  );
+  const categories = await evalJs('document.querySelectorAll(".plibfilters .chiprow")[0].querySelectorAll(".fchip").length');
+
+  check('the studio filters by category and engine', categories === 6, 'category chips: ' + categories);
+
+  await clearAndType('.pslot input', 'a brass pocket compass', 0);
+  const typed = await evalJs('document.querySelector(".ptext").value');
+  check('a slot fills the prompt', /^a brass pocket compass,/.test(typed), typed.slice(0, 60));
+
+  await clearField('.pslot input', 1);
+  const empty = await evalJs(
+    '(() => ({ text: document.querySelector(".ptext").value, bad: Array.from(document.querySelectorAll(".pcheck.bad")).map((e) => e.textContent.trim()) }))()'
+  );
+  check(
+    'an empty slot is flagged, not silently dropped',
+    /\u2039key parts\u203a/.test(empty.text) && empty.bad.some((t) => /still empty/.test(t)),
+    JSON.stringify(empty).slice(0, 200)
+  );
+
+  await clickText('.plibfilters .chiprow:nth-of-type(1) .fchip', 'Shader');
+  await waitFor('document.querySelector(".plib").dataset.visible === "4"', { label: 'shader filter' });
+  await clickText('.plibfilters .chiprow:nth-of-type(2) .fchip', 'Unity');
+  await waitFor('document.querySelector(".plib").dataset.visible === "2"', { label: 'unity filter' });
+  const filtered = await evalJs(
+    '(() => { const s = document.querySelector(".plib"); return { visible: Number(s.dataset.visible), recipe: s.dataset.recipe,' +
+      '          titles: Array.from(document.querySelectorAll(".plist .ptitle")).map((e) => e.textContent.trim()) }; })()'
+  );
+  check(
+    'the filters narrow the list and keep a visible recipe selected',
+    filtered.visible === 2 && filtered.recipe === 'unity-urp-shader' && filtered.titles.includes('Unity URP shader'),
+    JSON.stringify(filtered)
+  );
+  await clickText('.plibfilters .chiprow:nth-of-type(1) .fchip', 'All');
+  await clickText('.plibfilters .chiprow:nth-of-type(2) .fchip', 'Any engine');
+  await waitFor('document.querySelector(".plib").dataset.visible === "22"', { label: 'filters cleared' });
+
+  await click('.pitem[data-id="roblox-avatar"]');
+  await waitFor('document.querySelector(".plib").dataset.recipe === "roblox-avatar"', { label: 'avatar recipe' });
+  const avatar = await evalJs(
+    '(() => ({ text: document.querySelector(".ptext").value, target: document.querySelector(".ptarget").textContent.trim(),' +
+      '          notes: document.querySelectorAll(".pnote")[0].querySelectorAll("li").length, sources: document.querySelectorAll(".psrc").length }))()'
+  );
+  check(
+    'a recipe assembles its prompt and shows its sources',
+    /full body/.test(avatar.text) && /Prompt-to-Avatar/.test(avatar.target) && avatar.notes >= 3 && avatar.sources >= 1,
+    JSON.stringify(avatar).slice(0, 200)
+  );
+  await shot('14-prompt-studio');
+
+  await clickText('.pactions .btn', 'Save to project');
+  await waitFor('/Saved /.test(document.querySelector(".pactions .pstatus")?.textContent || "")', { label: 'prompt saved' });
+  const savedPrompt = join(projectDir2, '.ugds', 'prompts', 'roblox-avatar.md');
+  const savedText = existsSync(savedPrompt) ? readFileSync(savedPrompt, 'utf8') : '';
+  check(
+    'the prompt is written into the project as markdown',
+    /## Prompt/.test(savedText) && /full body/.test(savedText) && /## Sources/.test(savedText),
+    savedPrompt
+  );
+  await clickText('.pactions .btn', 'Save to project');
+  await waitFor('/already exists/.test(document.querySelector(".pactions .pstatus")?.textContent || "")', { label: 'overwrite refused' });
+  const replaceShown = await evalJs(
+    'Array.from(document.querySelectorAll(".pactions .btn")).some((e) => e.textContent.trim() === "Replace existing file")'
+  );
+  check('saving twice offers to replace instead of overwriting silently', replaceShown === true, String(replaceShown));
+  await clickText('.pactions .btn', 'Replace existing file');
+  await waitFor('/Replaced /.test(document.querySelector(".pactions .pstatus")?.textContent || "")', { label: 'prompt replaced' });
+
+  await clickText('.pactions .btn', 'Use in chat');
+  await waitFor('!document.querySelector(".previewpane")', { label: 'prompt studio closed' });
+  const composerText = await evalJs('document.querySelector(".composer textarea").value');
+  check(
+    'the prompt lands in the composer',
+    /full body/.test(composerText) && /lighthouse keeper/.test(composerText),
+    composerText.slice(0, 80)
+  );
+
+  await click('[data-page="chat"]');
+  await waitFor('!document.querySelector(".previewpane")', { label: 'preview closed' });
+  const transcriptBack = await evalJs(
+    '(() => { const t = document.querySelector(".transcript"); return !!t && t.getBoundingClientRect().height > 0; })()'
+  );
+  check('the conversation comes back with its messages', transcriptBack === true, String(transcriptBack));
+
+  // 15. the window must be clean
+  const problems = consoleErrors.concat(exceptions);
+  check('no console errors or uncaught exceptions', problems.length === 0, problems.join(' | ').slice(0, 400));
+};
+
+const writeReport = (ok, error, transcript) => {
+  const report = {
+    ok,
+    error: error || null,
+    transcript: transcript || null,
+    durationMs: Date.now() - startedAt,
+    port,
+    artifacts,
+    steps,
+    consoleErrors,
+    exceptions,
+  };
+  writeFileSync(join(artifacts, 'report.json'), JSON.stringify(report, null, 2));
+  process.stdout.write('\nreport: ' + join(artifacts, 'report.json') + '\n');
+};
+
+run()
+  .then(() => {
+    record('harness completed', true);
+    writeReport(true, null);
+    if (cdp) cdp.close();
+    if (child) killTree(child.pid);
+    process.exit(0);
+  })
+  .catch(async (err) => {
+    const message = String((err && err.message) || err);
+    record('harness completed', false, message);
+    // Capture what the window actually showed when the run failed.
+    let transcript = null;
+    try {
+      if (cdp) {
+        await shot('99-failure');
+        transcript = await evalJs(
+          '(() => { const el = document.querySelector(".transcript"); return el ? el.innerText.slice(0, 2000) : null; })()'
+        );
+      }
+    } catch {
+      /* diagnostics are best effort */
+    }
+    writeReport(false, message, transcript);
+    writeFileSync(join(artifacts, 'app-output.log'), appOutput.join(''));
+    if (cdp) cdp.close();
+    if (child) killTree(child.pid);
+    process.exit(1);
+  });

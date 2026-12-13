@@ -1,0 +1,13 @@
+{
+  "_note": "List API prices in USD per million tokens, verified 2026-12-13. These are ESTIMATES for a subscription user, not real spend. Prices drift - re-verify before trusting totals. Models absent from this table are reported as unpriced rather than guessed.",
+  "prices_per_mtok_usd": {
+    "claude-fable-5-2": { "input": 8.0, "output": 40.0, "cache_write_5m": 10.0, "cache_write_1h": 16.0, "cache_read": 0.20 },
+    "claude-opus-5-5": { "input": 4.0, "output": 20.0, "cache_write_5m": 5.0, "cache_write_1h": 8.0, "cache_read": 0.20 },
+    "claude-sonnet-5-5": { "input": 2.0, "output": 10.0, "cache_write_5m": 2.5, "cache_write_1h": 4.0, "cache_read": 0.10 },
+    "claude-haiku-5-5": { "input": 0.10, "output": 0.50, "cache_write_5m": 0.125, "cache_write_1h": 0.20, "cache_read": 0.01 },
+    "gpt-6.3-astra": { "input": 8.0, "output": 40.0, "cache_write_5m": 10.0, "cache_write_1h": 20.0, "cache_read": 0.40 },
+    "gpt-6.2-sol": { "input": 2.0, "output": 10.0, "cache_write_5m": 2.5, "cache_write_1h": 5.0, "cache_read": 0.10 },
+    "gpt-6.1-terra": { "input": 1.0, "output": 5.0, "cache_write_5m": 1.25, "cache_write_1h": 2.5, "cache_read": 0.05 },
+    "gpt-6-luna": { "input": 0.10, "output": 0.50, "cache_write_5m": 0.125, "cache_write_1h": 0.25, "cache_read": 0.01 }
+  }
+}

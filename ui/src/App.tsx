@@ -1,199 +1,419 @@
+import {ApprovalBar} from './ApprovalBar';
+import {StudioUpdates} from './StudioUpdates';
+import {DirectorChat} from './DirectorChat';
+import {version as uiVersion} from '../package.json';
+import {useBuilds} from './useBuilds';
+import {ProjectActions} from './ProjectActions';
+import {useDirector,carryConcept} from './useDirector';
+import {useBranding} from './branding';
+import {Connections} from './Connections';
+import {GameMap} from './gamemap';
+import {Playtests} from './playtest';
+import {ImportGame} from './importgame';
+import {call,type GameIndex,type Adapter,type Draft,type Check,type Route} from './game';
+import './game.css';
+import {TeamReview} from './teamreview';
 import { useEffect, useRef, useState } from 'react';
+import { ICONS, Icon, usd } from './kit';
+import { AgentsPanel, ConnectedAgentButton, PermCard, ProjectsPanel, SessionBar } from './panels';
+import { Composer, StageHead, Transcript } from './stage';
+import { UsageButton } from './usagebutton';
+import { NewProjectDialog } from './newproject';
+import { PreviewPane, PreviewTabs, type PreviewTab } from './previews';
+import { Deck, useBoard } from './deck';
+import type { AgentStatus, ConnectInfo, Ledger, LogEntry, Project, ProjectTotal, PromptOutcome, Role } from './types';
 
-declare global {
-  interface Window {
-    __TAURI__?: any;
-  }
-}
-
-type AgentStatus = {
-  id: string;
-  name: string;
-  installed: boolean;
-  path: string | null;
-  version: string | null;
-  acp: string;
-  auth: string;
-  drivable: boolean;
-  notes: string[];
+declare global {interface Window {__TAURI__?:any}}
+const invoke=(cmd:string,args?:object)=>window.__TAURI__.core.invoke(cmd,args);
+type Screen=PreviewTab|'director'|'deck'|'map'|'verify';
+const screens:[Screen,string,string][]=[
+  ['director','Director','M3 4h18v13H9l-6 4zM12 6l1.2 3 3 .9-3 1.1-1.2 3-1.2-3-3-1.1 3-.9z'],
+  ['deck','Command deck','M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'],
+  ['map','Game map','M3 4l6-2 6 3 6-2v16l-6 2-6-3-6 2zM9 2v16m6-13v16'],
+  ['verify','Playtests','M4 4v16l16-8z'],
+  ['chat','Direct chat','M4 4h16v13H9l-5 4zm4 5h8m-8 4h5'],
+  ['prompts','Prompt library','M3 5c3-1 6-1 9 1 3-2 6-2 9-1v14c-3-1-6-1-9 1-3-2-6-2-9-1zm9 1v14'],
+  ['files','Project files',ICONS.folder],
+  ['3d','3D models','M12 2 3 7v10l9 5 9-5V7L12 2zM3 7l9 5 9-5m-9 5v10'],
+  ['rig','Rig & animation','M9 5a3 3 0 1 0 6 0 3 3 0 1 0-6 0M3 8l9 3 9-3m-9 3v4l-6 7m6-7 6 7'],
+  ['sprite','Sprite sheets','M3 4h18v16H3zM9 4v16m6-16v16M3 12h18'],
+  ['shader','Shader lab','M9 3h6m-5 0v7l-6 9q-1 2 2 2h12q3 0 2-2l-6-9V3M7 15h10'],
+  ['code','Code','M8 6l-6 6 6 6m8-12 6 6-6 6m-2-15-4 18']
+];
+type Channel={
+  conn:ConnectInfo|null; current:Record<string,string>; log:LogEntry[]; connecting:boolean; busy:boolean;
+  turn?:string; policy:string; perms:{requestId:number;params:any}[]; prompt:string; error:string
 };
+const blank=():Channel=>({conn:null,current:{},log:[],connecting:false,busy:false,policy:'ask',perms:[],prompt:'',error:''});
+const builtinNames:Record<string,string>={mcode:'MiniMax Code',codex:'Codex',claude:'Claude Code'};
+const configValues=(info:ConnectInfo)=>Object.fromEntries((info.settings??[]).map(x=>[x.id,x.currentValue]));
 
-type ProbeResult = { id: string; ok: boolean; detail: string };
-
-type ConnectInfo = {
-  agent: string;
-  session_id: string;
-  agent_info: any;
-  models: string[];
-  default_permission_mode: string | null;
-  default_effort: string | null;
-};
-
-const invoke = (cmd: string, args?: Record<string, unknown>) =>
-  window.__TAURI__.core.invoke(cmd, args);
-
-export default function App() {
-  const [agents, setAgents] = useState<AgentStatus[]>([]);
-  const [probes, setProbes] = useState<Record<string, ProbeResult>>({});
-  const [probing, setProbing] = useState<string | null>(null);
-  const [conn, setConn] = useState<ConnectInfo | null>(null);
-  const [connecting, setConnecting] = useState<string | null>(null);
-  const [prompt, setPrompt] = useState('');
-  const [log, setLog] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-  const logRef = useRef<HTMLDivElement>(null);
-
-  const push = (line: string) => setLog((prev) => [...prev, line]);
-
-  const refresh = async () => {
-    try {
-      setAgents(await invoke('detect_agents'));
-    } catch (e) {
-      push('detect failed: ' + String(e));
-    }
+export default function App(){
+  const [showImport,setImport]=useState(false);
+  const [index,setIndex]=useState<GameIndex|null>(null);
+  const [adapter,setAdapter]=useState<Adapter|null>(null);
+  const [checks,setChecks]=useState<Check[]>([]);
+  const [revision,rescan]=useState(0);
+  const [target,setTarget]=useState('');
+  const [draft,setDraft]=useState<Draft>();
+  const [installed,setAgents]=useState<AgentStatus[]>([]);
+  const [scanning,setScanning]=useState(false);
+  const [projects,setProjects]=useState<Project[]>([]);
+  const [pid,setPid]=useState<number|null>(null);
+  const currentProject=useRef(pid);currentProject.current=pid;
+  const [showNew,setShowNew]=useState(false);
+  const [tab,setTab]=useState<Screen>('director');
+  const [loaded,setLoaded]=useState(false);
+  const [totals,setTotals]=useState<ProjectTotal[]>([]);
+  const [ledger,setLedger]=useState<Ledger|null>(null);
+  const [channels,setChannels]=useState<Record<string,Channel>>({});
+  const [focus,setFocus]=useState('');
+  const [error,setError]=useState('');
+  const [version,setVersion]=useState(uiVersion);
+  const [switching,setSwitching]=useState(false);
+  const logRef=useRef<HTMLDivElement>(null);
+  const taRef=useRef<HTMLTextAreaElement>(null);
+  const counter=useRef(0);
+  const generation=useRef(0);
+  const active=projects.find(p=>p.id===pid)??null;
+  const names:Record<string,string>={...builtinNames,imported:'Imported ACP'};
+  const agents:AgentStatus[]=adapter?[...installed,{id:'imported',name:names.imported,installed:true,auth:'unknown',acp:adapter.acp?'acp':'stdio',version:null,path:adapter.path,drivable:null,notes:[]}]:installed;
+  const current=channels[focus]??blank();
+  const {conn,policy,perms,log,busy,prompt}=current;
+  const online=agents.filter(a=>channels[a.id]?.conn);
+  const pending=Object.values(channels).some(c=>c.connecting);
+  const requesting=agents.find(a=>channels[a.id]?.perms.length);
+  const update=(key:string,fn:(c:Channel)=>Channel)=>{
+    setChannels(prev=>({...prev,[key]:fn(prev[key]??blank())}));
   };
-
-  useEffect(() => {
-    refresh();
-  }, []);
-
-  useEffect(() => {
-    const unlisten = window.__TAURI__.event.listen('acp://update', (e: any) => {
-      const kind = e.payload?.kind;
-      const u = e.payload?.update;
-      if (kind === 'agent_message_chunk') {
-        const text = u?.content?.text ?? '';
-        setLog((prev) => {
-          if (prev.length && prev[prev.length - 1].startsWith('agent> ')) {
-            const copy = prev.slice(0, -1);
-            copy.push('agent> ' + prev[prev.length - 1].slice(7) + text);
-            return copy;
+  const patch=(key:string,v:Partial<Channel>)=>update(key,c=>({...c,...v}));
+  const write=(key:string,role:Role,text:string)=>{
+    const id=++counter.current;
+    update(key,c=>({...c,log:[...c.log,{role,text,id}]}));
+  };
+  const scanSeq=useRef(0);
+  const scan=async()=>{
+    const ticket=++scanSeq.current;
+    setScanning(true);
+    try{const a:AgentStatus[]=await invoke('detect_agents');
+      if(ticket!==scanSeq.current)return;
+      setAgents(a.map(agent=>agent.installed?{...agent,auth:'checking'}:agent));
+      await Promise.all(a.filter(agent=>agent.installed).map(async agent=>{
+        const auth=await invoke('account_status',{id:agent.id}).catch(()=> 'unknown');
+        if(ticket===scanSeq.current)setAgents(old=>old.map(item=>item.id===agent.id?{...item,auth}:item));
+      }));
+      setFocus(old=>old||a.find(x=>x.installed)?.id||a[0]?.id||'');
+    }catch(e){setError(String(e))}finally{if(ticket===scanSeq.current)setScanning(false)}
+  };
+  const usage=async()=>{
+    const stamp=generation.current;
+    try{
+      const [l,t]=await Promise.all([invoke('get_ledger',{projectId:pid??0}),invoke('project_totals')]);
+      if(stamp===generation.current){setLedger(l);setTotals(t)}
+    }catch(e){setError(String(e))}
+  };
+  const board=useBoard(pid,()=>{void usage();rescan(n=>n+1)});
+  const builds=useBuilds(active,board,index);
+  const director=useDirector(active,installed,()=>void usage(),builds);
+  const go=(page:Route,path='')=>{setTarget(path);setTab(page)};
+  const assign=(d:Draft)=>{setDraft(d);setTab('deck')};
+  const refresh=()=>rescan(n=>n+1);
+  const art=useBranding(pid??0,index,refresh);
+  // Reconcile status with the underlying local transports, even if an idle agent exits.
+  const liveRef=useRef({channels,director});liveRef.current={channels,director};
+  const hasChats=!!director.session||online.length>0;
+  useEffect(()=>{
+    if(!hasChats)return;
+    let disposed=false;
+    const timer=setInterval(async()=>{
+      const before=liveRef.current;
+      try{
+        const live:string[]=await invoke('chat_sessions',{projectId:pid??0});
+        if(disposed)return;
+        const latest=liveRef.current;
+        if(before.director.session&&before.director.session===latest.director.session&&!live.includes('director'))latest.director.lost();
+        for(const [key,c] of Object.entries(before.channels)){
+          if(c.conn&&!live.includes(key))update(key,old=>old.conn!==c.conn?old:
+            {...blank(),log:old.log,prompt:old.prompt,error:'Session ended. Reconnect to continue.'});
+        }
+      }catch{ /* a missed status sample is not a disconnect */ }
+    },3500);
+    return ()=>{disposed=true;clearInterval(timer)};
+  },[pid,hasChats]);
+  useEffect(()=>{
+    if(!active)return;
+    let live=true;
+    const projectId=active.id;
+    const failed=(e:unknown)=>{if(live)setError(String(e))};
+    call<GameIndex>('inspect_game',{path:active.path}).then(i=>{if(live)setIndex(i)}).catch(failed);
+    call<Adapter|null>('project_adapter',{projectId}).then(a=>{if(live)setAdapter(a)}).catch(failed);
+    call<Check[]>('check_history',{projectId}).then(r=>{if(live)setChecks(r)}).catch(failed);
+    return ()=>{live=false};
+  },[pid,revision]);
+  const playtesting=board.running.some(j=>j.spec.role==='review');
+  useEffect(()=>{
+    if(!playtesting||!active)return;
+    let live=true;
+    const t=setInterval(()=>{void call<GameIndex>('inspect_game',{path:active.path}).then(i=>{
+      if(live)setIndex(old=>old?.entries.length===i.entries.length?old:i);
+    }).catch(()=>{})},4500);
+    return ()=>{live=false;clearInterval(t)};
+  },[playtesting,pid]);
+  const configureAdapter=async(remove:boolean,acp:boolean)=>{
+    const stamp=generation.current;
+    try{
+      const a=await call<Adapter|null>('choose_adapter',{projectId:pid,remove,acp});
+      if(generation.current!==stamp)return;
+      if(!remove&&!a)return;
+      setAdapter(a);
+      if(remove){if(focus==='imported')setFocus(installed[0]?.id??'');patch('imported',blank())}
+    }catch(e){if(generation.current===stamp)setError(String(e))}
+  };
+  useEffect(()=>{
+    void scan();
+    invoke('list_projects').then((ps:Project[])=>{
+      setProjects(ps);setPid(ps.find(p=>String(p.id)===localStorage.getItem('last-project'))?.id??ps[0]?.id??null);
+    }).catch((e:unknown)=>setError(String(e))).finally(()=>setLoaded(true));
+    window.__TAURI__.app?.getVersion?.().then(setVersion).catch(()=>setVersion(uiVersion));
+  },[]);
+  useEffect(()=>{void usage();if(pid)localStorage.setItem('last-project',String(pid))},[pid]);
+  useEffect(()=>{
+    let open=true;
+    const u=window.__TAURI__.event.listen('acp://update',({payload:p}:any)=>{
+      if(!open||p.projectId!==pid||p.agentId==='director')return;
+      const k=p.agentId,chunk=p.update?.content?.text??'';
+      if(p.kind==='agent_message_chunk'){
+        const id=++counter.current;
+        update(k,c=>{
+          const log=c.log.slice();
+          for(let i=log.length-1;i>=0;i--){
+            if(log[i].role==='you')break;
+            if(log[i].role==='agent'){log[i]={...log[i],text:log[i].text+chunk};return {...c,log};}
           }
-          return [...prev, 'agent> ' + text];
+          return {...c,log:[...log,{role:'agent',id,text:chunk}]};
         });
-      } else if (kind === 'usage_update') {
-        push('usage> used=' + u?.used + ' / ' + u?.size);
-      } else {
-        push(kind + '> ' + JSON.stringify(u).slice(0, 200));
-      }
+      }else if(p.kind==='tool_call')write(k,'sys',p.update.title??'Tool call');
+      else if(p.kind==='usage_update')write(k,'usage','Context '+(p.update.used??0).toLocaleString()+' / '+(p.update.size??0).toLocaleString());
     });
-    return () => { unlisten.then((f: any) => f()); };
-  }, []);
+    const a=window.__TAURI__.event.listen('acp://permission',({payload:p}:any)=>{
+      if(open&&p.projectId===pid)update(p.agentId,c=>({...c,perms:[...c.perms.filter(old=>old.requestId!==p.requestId),p]}));
+    });
+    return ()=>{open=false;u.then((f:()=>void)=>f());a.then((f:()=>void)=>f())};
+  },[pid]);
+  useEffect(()=>{logRef.current?.scrollTo({top:logRef.current.scrollHeight})},[log,busy,tab]);
+  useEffect(()=>{const el=taRef.current;if(el){el.style.height='auto';el.style.height=Math.min(el.scrollHeight,190)+'px'}},[prompt,tab]);
 
-  useEffect(() => {
-    logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
-  }, [log]);
-
-  const runProbe = async (id: string) => {
-    setProbing(id);
-    push('probing ' + id + ' ...');
-    try {
-      const r: ProbeResult = await invoke('probe_agent', { id });
-      setProbes((p) => ({ ...p, [id]: r }));
-      push('probe ' + id + ' -> ' + (r.ok ? 'OK' : 'FAILED') + ' ' + r.detail.slice(0, 200));
-    } catch (e) {
-      push('probe error: ' + String(e));
-    } finally {
-      setProbing(null);
+  const switchProject=async(id:number|null)=>{
+    if(id===pid||switching)return;
+    if(director.busy||pending||Object.values(channels).some(c=>c.busy)){
+      setError('Stop or finish the active chat before switching projects.');return;
+    }
+    setSwitching(true);
+    try{
+      if(director.session&&!await director.disconnect())throw Error('Could not disconnect the Director.');
+      await Promise.all(online.map(a=>invoke('acp_disconnect',{agentId:a.id})));
+      generation.current++;setIndex(null);setTarget('');setAdapter(null);setChecks([]);setDraft(undefined);if(focus==='imported')setFocus(installed[0]?.id??'');setChannels({});setLedger(null);setError('');setPid(id);return true;
+    }catch(e){setError(String(e))}finally{setSwitching(false)}
+  };
+  const removeProjects=async(ids:number[])=>{
+    if(switching||director.busy||pending||Object.values(channels).some(c=>c.busy)||builds.working(ids))
+      throw Error('Please finish or stop the current work first.');
+    const remaining=projects.filter(p=>!ids.includes(p.id));
+    if(pid&&ids.includes(pid)){
+      if(board.running.length)throw Error('Stop the active tasks first.');
+      if(!await switchProject(remaining[0]?.id??null))throw Error('Could not close the active project.');
+      setTab('director');
+    }
+    await invoke('remove_projects',{ids});
+    setProjects(remaining);
+    if(!remaining.length)localStorage.removeItem('last-project');
+    for(const id of ids)for(const key of Object.keys(localStorage)){
+      if(['direction','director','design','engine','art','budget','reconnect'].some(prefix=>key===prefix+'-'+id)||
+          ['worker','plan','run-plan'].some(prefix=>key.startsWith(prefix+'-'+id+'-')))localStorage.removeItem(key);
+    }
+    rescan(n=>n+1);void usage();
+  };
+  const newProject=()=>{if(director.busy||pending||Object.values(channels).some(c=>c.busy)){setError('Finish or stop the chat first.');return;}setShowNew(true)};
+  const created=async(p:Project)=>{
+    setShowNew(false);
+    if(!active)try{carryConcept(p.id)}catch{setError('The project was created, but the concept could not be copied.')}
+    setProjects(old=>[p,...old]);await switchProject(p.id);
+  };
+  const importGame=()=>{
+    if(switching||director.busy||pending||Object.values(channels).some(c=>c.busy)){setError('Finish or stop the active chat before importing.');return}
+    setImport(true)
+  };
+  const imported=async(p:Project,d?:Draft,issue?:string)=>{
+    setImport(false);setProjects(old=>[p,...old.filter(x=>x.id!==p.id)]);
+    if(p.id!==pid){if(!await switchProject(p.id))return}else refresh();
+    if(issue)setError(issue);
+    if(d)assign(d);else go('map');
+  };
+  const connect=async(id:string,activate=true)=>{
+    if(activate){setTab('chat');setFocus(id)}
+    if(!active){newProject();return;}
+    if(channels[id]?.conn||channels[id]?.connecting||switching)return;
+    patch(id,{turn:'',connecting:true,error:'',policy:'ask',perms:[]});
+    try{
+      const info:ConnectInfo=await invoke('acp_connect',{opts:{agentId:id,projectId:active.id,cwd:active.path,effort:'medium',permissionMode:'default'}});
+      patch(id,{conn:info,current:{model:info.current_model??'',...configValues(info)}});
+      write(id,'sys','Connected to '+names[id]+' in '+active.name);
+      for(const w of info.warnings)write(id,'config',w);
+    }catch(e){patch(id,{error:String(e)});write(id,'error',String(e))}
+    finally{patch(id,{connecting:false})}
+  };
+  const disconnect=async()=>{
+    try{await invoke('acp_disconnect',{agentId:focus});
+      patch(focus,{conn:null,perms:[],current:{},busy:false,policy:'ask'});
+      write(focus,'sys','Disconnected');
+    }catch(e){write(focus,'error',String(e))}
+  };
+  const configure=async(configId:string,value:string)=>{
+    if(busy)return;
+    try{
+      if(configId==='host'){
+        const result=await invoke('acp_set_permission_policy',{agentId:focus,policy:value});
+        patch(focus,{policy:result});return;
+      }
+      const result:string[]=await invoke('acp_set_config',{agentId:focus,configId,value});
+      const values=Object.fromEntries(result.map(x=>[x.slice(0,x.indexOf('=')),x.slice(x.indexOf('=')+1)]));
+      update(focus,c=>({...c,current:{...c.current,...values}}));
+      write(focus,'config',result.join(' · '));
+    }catch(e){write(focus,'error',String(e))}
+  };
+  const answerChat=async(agentId:string,requestId:number,optionId:string)=>{
+    await invoke('acp_respond_permission',{agentId,requestId,optionId});
+    update(agentId,c=>({...c,perms:c.perms.filter(p=>p.requestId!==requestId)}));
+  };
+  const respond=(requestId:number,optionId:string)=>answerChat(focus,requestId,optionId).catch(e=>write(focus,'error',String(e)));
+  const sendTurn=async(id:string,text:string,clear=false)=>{
+    const channel=channels[id];
+    const session=channel?.conn;
+    if(!text.trim()||!session||channel.busy||switching)return;
+    const stamp=generation.current;
+    const valid=()=>stamp===generation.current;
+    patch(id,{busy:true,turn:'Working',...(clear?{prompt:''}:{})});
+    write(id,'you',text);
+    try{
+      const r:PromptOutcome=await invoke('acp_prompt',{text,agentId:id,projectId:pid,sessionId:session.session_id});
+      if(!valid())return;
+      write(id,'usage',[r.stop_reason,r.model,'in '+r.input_tokens.toLocaleString(),'out '+r.output_tokens.toLocaleString(),'cache r/w '+r.cache_read_tokens+'/'+r.cache_write_tokens,r.cost_usd===null?'unpriced':usd(r.cost_usd)].join(' · '));
+      update(id,c=>{
+        if(c.conn!==session)return c;
+        let replied=false;
+        for(let i=c.log.length-1;i>=0&&c.log[i].role!=='you';i--){
+          if(c.log[i].role==='agent'&&c.log[i].text.trim()){replied=true;break;}
+        }
+        return {...c,turn:r.stop_reason==='end_turn'?(replied?'Replied':'No reply'):'Stopped'};
+      });
+      await usage();
+    }catch(e){
+      if(valid()){
+        write(id,'error',String(e));
+        update(id,c=>c.conn===session?{...c,turn:'Failed'}:c);
+      }
+    }finally{
+      if(valid())update(id,c=>c.conn===session?{...c,busy:false,perms:[]}:c);
     }
   };
-
-  const connect = async (id: string) => {
-    setConnecting(id);
-    try {
-      const info: ConnectInfo = await invoke('acp_connect', { agentId: id, cwd: '.' });
-      setConn(info);
-      push('connected ' + id + ' session=' + info.session_id);
-      push('models: ' + info.models.join(', '));
-      push('default permissionMode=' + info.default_permission_mode + ' effort=' + info.default_effort);
-    } catch (e) {
-      push('connect failed: ' + String(e));
-    } finally {
-      setConnecting(null);
-    }
+  const send=()=>void sendTurn(focus,prompt,true);
+  const team=Object.keys(builtinNames).map(id=>{
+    const c=channels[id];
+    return {id,name:names[id],model:c?.current.model||'Provider default',
+      ready:!!c?.conn&&!c.busy&&!switching,
+      status:c?.perms.length?'Approval':c?.busy?'Working':c?.connecting?'Connecting':c?.error?'Retry':c?.conn?c.turn||'Online':'Offline'};
+  });
+  const show=(id:string)=>{setFocus(id);setTab('chat')};
+  const catalogs=Object.fromEntries(online.map(a=>[a.id,channels[a.id].conn!]));
+  if(director.session&&!catalogs[director.session.agent])catalogs[director.session.agent]=director.session;
+  const sessions=[
+    {id:'director',name:'Director'+(director.session?' · '+names[director.session.agent]:''),connected:!!director.session,
+      state:director.phase==='connecting'?'Connecting':director.phase==='thinking'?'Thinking':director.phase==='closing'?'Closing':director.session?'Online':director.error?'Retry':'Idle'},
+    ...agents.map(a=>{const c=channels[a.id];return {id:a.id,name:names[a.id],connected:!!c?.conn,
+      state:c?.connecting?'Connecting':c?.perms.length?'Approval':c?.busy?'Working':c?.conn?'Online':c?.error?'Retry':a.installed?'Offline':'Missing'}})
+  ];
+  const focused=sessions.find(row=>row.id===focus);
+  const canConnect=installed.some(a=>a.installed&&!channels[a.id]?.conn&&!channels[a.id]?.connecting);
+  const connectBuiltins=()=>{
+    if(!active)return importGame();
+    installed.filter(a=>a.installed).forEach(a=>void connect(a.id,false));
   };
-
-  const send = async () => {
-    if (!prompt.trim() || !conn) return;
-    const text = prompt;
-    setPrompt('');
-    setBusy(true);
-    push('you> ' + text);
-    try {
-      const res: any = await invoke('acp_prompt', { text });
-      push('stop> ' + res?.stopReason + ' usage=' + JSON.stringify(res?.usage ?? {}));
-    } catch (e) {
-      push('prompt failed: ' + String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="app">
-      <aside className="rail">
-        <h1>Ultra Game Dev Studio</h1>
-        <p className="sub">Phase 0 spike</p>
-        <button onClick={refresh}>Rescan</button>
-        {agents.map((a) => (
-          <div className="card" key={a.id}>
-            <div className="row">
-              <strong>{a.name}</strong>
-              <span className={a.installed ? 'ok' : 'bad'}>{a.installed ? 'installed' : 'missing'}</span>
-            </div>
-            <div className="meta">{a.version ?? 'unknown version'}</div>
-            <div className="meta">auth: {a.auth}</div>
-            <div className="meta">acp: {a.acp}</div>
-            {probes[a.id] && (
-              <div className={probes[a.id].ok ? 'ok' : 'bad'}>
-                probe: {probes[a.id].ok ? 'drivable' : 'not drivable'}
-              </div>
-            )}
-            <ul className="notes">
-              {a.notes.map((n, i) => (
-                <li key={i}>{n}</li>
-              ))}
-            </ul>
-            <div className="actions">
-              <button disabled={!a.installed || probing === a.id} onClick={() => runProbe(a.id)}>
-                {probing === a.id ? 'Probing...' : 'Live probe'}
-              </button>
-              <button disabled={!a.installed || connecting === a.id} onClick={() => connect(a.id)}>
-                {connecting === a.id ? 'Connecting...' : 'Connect ACP'}
-              </button>
-            </div>
-          </div>
-        ))}
-      </aside>
-
-      <main className="main">
-        <header className="bar">
-          {conn ? (
-            <span>
-              connected: <b>{conn.agent}</b> · session {conn.session_id.slice(0, 12)}…
-            </span>
-          ) : (
-            <span>not connected</span>
-          )}
-        </header>
-        <div className="log" ref={logRef}>
-          {log.map((l, i) => (
-            <div key={i} className="line">{l}</div>
-          ))}
-        </div>
-        <div className="composer">
-          <input
-            value={prompt}
-            placeholder={conn ? 'Send a prompt to the agent...' : 'Connect an agent first'}
-            disabled={!conn || busy}
-            onChange={(e) => setPrompt(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && send()}
-          />
-          <button onClick={send} disabled={!conn || busy}>
-            {busy ? '...' : 'Send'}
+  const [remember,setRemember]=useState(false);
+  const restored=useRef<number|null>(null);
+  useEffect(()=>{
+    setRemember(!!pid&&localStorage.getItem('reconnect-'+pid)==='yes');
+    restored.current=null;
+  },[pid]);
+  useEffect(()=>{
+    if(!active||!installed.length||switching||restored.current===pid)return;
+    restored.current=pid;
+    if(localStorage.getItem('reconnect-'+pid)==='yes')connectBuiltins();
+  },[pid,installed,switching]);
+  return <div className="app studio">
+    <header className="topbar">
+      <button className="wordline studio-brand" onClick={()=>setTab('director')} aria-label="Ultra Game Dev Studio">
+        <svg viewBox="0 0 36 32" width="34" height="32" aria-hidden="true"><path fill="#c1acff" d="M2 3h8v18h5v7H7v-4H2zM14 3h8v17h-8z"/><path fill="#8871ff" d="M26 3h8v21h-5v4H15v-7h11z"/><path fill="#66e4d1" d="M26 3h8v7h-8z"/></svg>
+        <span>Ultra<span> Studio</span></span>{version&&<small className="ver">v{version}</small>}
+      </button>
+      <div className="crumb"><Icon d={ICONS.folder} size={16}/><span title={active?.path}>{active?.name??(tab==='director'?'New concept':'No project')}</span><b>/</b>{screens.find(s=>s[0]===tab)?.[1]}</div>
+      <div className="topright">
+        <StudioUpdates version={version} busy={director.busy||switching||builds.working(projects.map(p=>p.id))||
+          board.running.length>0||Object.values(channels).some(c=>c.busy||c.connecting||c.perms.length>0)}
+          draft={!!director.thread.draft.trim()||Object.values(channels).some(c=>!!c.prompt.trim())}/>
+        {conn&&tab==='chat'&&<ConnectedAgentButton probe={null} agentId={conn.agent} name={names[conn.agent]} version={agents.find(a=>a.id===focus)?.version??null} sessionId={conn.session_id} onDisconnect={disconnect}/>}
+        <Connections agents={installed} scan={scan} scanning={scanning}/>
+        <UsageButton ledger={ledger} projectName={active?.name??'New concept'} totals={totals} activeProjectId={pid} models={(tab==='director'?director.session:conn)?.models??[]} currentModel={tab==='director'?director.session?.current_model??null:current.current.model??null} onSelectProject={switchProject}/>
+      </div>
+    </header>
+    <ApprovalBar pid={pid} projects={projects} jobs={board.running} names={names} channels={channels} answerChat={answerChat} refresh={board.refresh}
+      reviewArt={builds.pending&&tab!=='director'?()=>setTab('director'):undefined}/>
+    <div className="workspace" style={switching?{pointerEvents:'none'}:undefined}>
+      <aside className="panel side">
+        <ProjectsPanel onRemove={removeProjects} activeIcon={art.icon} projects={projects} activeProject={pid} onSelect={switchProject} onNew={newProject}/>
+        {active&&<ProjectActions key={active.id} project={active} revision={revision} report={setError}/>}
+        <button className="deck-btn import-game" onClick={importGame}><Icon d={ICONS.folder} size={15}/>Import game</button>
+        <nav>{screens.filter(([id])=>active?!['3d','rig','sprite'].includes(id):id!=='files').map(([id,label,d],i)=><div key={id}>
+          {(i===0||id==='3d'||id==='files')&&<div className="nav-section">{i===0?'Workspace':'Workbench'}</div>}
+          <button data-page={id} onClick={()=>{setTarget('');if(id==='chat'&&!conn&&online.length)setFocus(online[0].id);setTab(id)}} className={'nav-link'+(id===tab?' nav-selected':'')}><Icon d={d} size={17}/>{label}
+            {id==='deck'&&board.running.length>0&&<span className="small-count">{board.running.length}</span>}
+            {id==='chat'&&requesting&&<i className="lamp"/>}
+            {id==='director'&&director.session&&<i className="lamp"/>}
+            {id==='director'&&builds.pending&&<span className="small-count">Review art</span>}
           </button>
-        </div>
+        </div>)}</nav>
+        {tab==='chat'&&<div className="suppliers">
+          <button className="deck-btn connect-all" disabled={switching||(!canConnect&&!!active)} onClick={()=>{if(!active)return newProject();connectBuiltins()}}><Icon d={ICONS.plug}/>{!active?'Add project':pending?'Connecting…':canConnect?'Open direct chats':'Direct chats open'}</button>
+          {active&&<label className="remember-connect"><input type="checkbox" checked={remember} onChange={e=>{localStorage.setItem('reconnect-'+pid,e.target.checked?'yes':'no');setRemember(e.target.checked)}}/>Open on project switch</label>}
+        </div>}
+      </aside>
+      <main className="stage">
+        {error&&<button className="deck-error" onClick={()=>setError('')}>{error} ×</button>}
+        {tab==='director'?(loaded?<DirectorChat index={index} refresh={refresh} builds={builds} key={pid??0} director={director} project={active} art={art}
+          detected={index?.profile.engine??board.profile.engine} models={catalogs} working={board.running.some(j=>j.spec.role==='branding')}
+          assign={assign} create={newProject} rescan={scan} scanning={scanning}/>:<div className="previewloading">Opening Director…</div>):
+          tab==='map'||tab==='verify'?(!active?<div className="game-page"><h1>Open an existing game</h1><button className="launch" onClick={importGame}>Import game</button></div>:!index?<div className="game-page">Indexing project… <button className="deck-btn" onClick={refresh}>Retry</button></div>:
+          tab==='map'?<GameMap key={pid} game={index} refresh={refresh} checks={checks} jobs={board.rows} go={go} draft={assign} adapter={adapter} configure={configureAdapter} locked={!!channels.imported?.conn||!!channels.imported?.connecting||board.running.some(j=>j.spec.agent==='imported')}/>:
+          <Playtests key={pid} projectId={active.id} game={index} checks={checks} draft={assign} refresh={refresh} storeRun={r=>{if(active.id===currentProject.current)setChecks(old=>[r,...old].slice(0,40))}}/>):
+          tab==='deck'?<Deck builds={builds} art={art} key={pid} incoming={draft} consumed={()=>setDraft(undefined)} git={!!index?.git} refresh={refresh} openImport={importGame} board={board} agents={agents} project={active} open={newProject} models={catalogs}/>:<>
+          {tab==='chat'&&<>
+            <StageHead status={focused?focused.name+' · '+focused.state:scanning?'Finding providers…':'Select a provider'} conn={conn} hasProject={!!active} canClear={!!log.length} onClear={()=>patch(focus,{log:[]})} onDisconnect={disconnect}/>
+            <div className="chat-tabs">
+              {team.map(m=><button key={m.id} title={m.name+' · '+m.status} onClick={()=>show(m.id)} className={m.id===focus?'chosen':''}>{m.name}<small>{m.status==='Offline'?'':' · '+m.status}</small>{channels[m.id]?.conn&&<i className="lamp"/>}</button>)}
+              {active&&<TeamReview key={active.id} team={team} project={active.name} engine={board.profile.engine} send={sendTurn}/>}
+            </div>
+            {conn?<SessionBar conn={conn} current={current.current} policy={policy} onConfig={configure} onPolicy={p=>configure('host',p)}/>:
+            <AgentsPanel agents={agents.filter(a=>!channels[a.id]?.conn)} probes={{}} scanning={scanning} connecting={agents.filter(a=>channels[a.id]?.connecting).map(a=>a.id)} canConnect={!!active&&!switching} onConnect={connect} onRescan={scan}/>}
+            {current.error&&<div className="deck-error provider-error"><span>{names[focus]} · {current.error}</span><button className="deck-btn" disabled={current.connecting} onClick={()=>void connect(focus)}>Retry</button></div>}
+            {perms.map(p=><PermCard key={p.requestId} perm={p} onRespond={respond}/>)}
+          </>}
+          <PreviewTabs tab={tab} project={!!active} onPick={t=>{setTarget('');setTab(t)}}/>
+          <Transcript log={log} busy={busy} agentId={conn?.agent??''} hasProject={!!active} hasConn={!!conn} logRef={logRef} hidden={tab!=='chat'}/>
+          {tab!=='chat'&&<PreviewPane key={pid+'-'+tab+'-'+target} refresh={refresh} game={index} target={target} tab={tab} onUsePrompt={text=>{patch(focus,{prompt:text});setTab('chat');setTimeout(()=>taRef.current?.focus(),0)}} projectId={pid} projectName={active?.name??null}/>}
+          {tab==='chat'&&<Composer value={prompt} onChange={v=>patch(focus,{prompt:v})} onSend={send} disabled={!conn||busy} connected={!!conn} hasProject={!!active} busy={busy} taRef={taRef}/>}
+        </>}
       </main>
     </div>
-  );
+    {showImport&&<ImportGame projects={projects} agents={agents} close={()=>setImport(false)} done={imported}/>}
+    {showNew&&<NewProjectDialog onClose={()=>setShowNew(false)} onCreated={created}/>}
+  </div>;
 }

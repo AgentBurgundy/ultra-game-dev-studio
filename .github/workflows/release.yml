@@ -1,0 +1,68 @@
+name: Release Windows Studio
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Serialize releases so short bursts of pushes do not supersede one another.
+concurrency:
+  group: studio-windows-release
+  queue: max
+
+jobs:
+  checks:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: studio-windows
+      - name: Verify artifacts
+        run: sha256sum --check SHA256SUMS.txt
+      - name: Attest Windows executable
+        uses: actions/attest@v4
+        with:
+          subject-path: Ultra-Studio-Latest.exe
+      - name: Publish the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.checks.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$VERSION"
+          files=(Ultra-Studio-Latest.exe "ultra-game-dev-studio-$VERSION-windows-x64.zip" SHA256SUMS.txt)
+          # A rerun of an older commit must never move Latest backwards.
+          releases=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName')
+          newest=$(printf '%s\n' "$tag" "$releases" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          latest=false
+          if [[ "$newest" == "$tag" ]]; then latest=true; fi
+          if existing=$(gh release view "$tag" --json isDraft,targetCommitish 2>/dev/null); then
+            [[ "$(jq -r .targetCommitish <<< "$existing")" == "$GITHUB_SHA" ]] || { echo "Version already used by another commit"; exit 1; }
+            if [[ "$(jq -r .isDraft <<< "$existing")" == true ]]; then
+              gh release upload "$tag" "${files[@]}" --clobber
+              gh release edit "$tag" --draft=false --latest="$latest"
+            else
+              echo "$tag was already published for this commit."
+            fi
+          else
+            gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" \
+              --title "Ultra Game Dev Studio $tag" --generate-notes --latest="$latest"
+          fi
+          gh api "repos/$GH_REPO/releases/tags/$tag" | jq -e \
+            '.assets | any(.name == "Ultra-Studio-Latest.exe" and .state == "uploaded" and .uploader.login == "github-actions[bot]" and (.digest | startswith("sha256:")))'

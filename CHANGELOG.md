@@ -1,0 +1,88 @@
+# Changelog
+
+All notable changes to Ultra Game Dev Studio. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Preview tabs in the stage: 3D model, rig, sprite and code. Each shows a
+  sample asset built in code and says so, so nothing here pretends to be your
+  project. The rig view draws the skeleton over the model and plays a walk
+  cycle you can scrub, pause and slow down; the sprite view plays an
+  eight-frame sheet scaled without smoothing; the code view is a read-only
+  CodeMirror with the studio highlighting.
+- Prompt studio tab: 22 prompt recipes for 3D models, rigging, shaders, 2D art
+  and code. Each is written for a named tool (Meshy, Tripo, Roblox Studio, an
+  image model, or your coding agent) and tagged by engine, because the rules
+  differ by tool. Fill the slots, watch the prompt assemble, and read the
+  checks: each one quotes the tool's own documentation where a rule comes from
+  a vendor, and says "studio rule" where it does not. A prompt can be copied,
+  sent to the composer, or saved into the project as markdown. The same
+  recipes are exported to `docs/prompts.md`.
+- Shader tab: a live GLSL workbench. Edit the fragment and vertex shaders, read
+  the compiler's errors against the editor's own line numbers, and watch the
+  result on a sphere, a cube, a plane or the sample character. The compile check
+  mirrors what three.js puts in front of a `ShaderMaterial`, so its verdict
+  matches the renderer, and the shader on screen is always the last one that
+  compiled. Four templates (toon ramp, dissolve, hologram, wind sway), uniform
+  sliders, a lint for three.js and portability pitfalls, and a save of both
+  stages into the project as `.glsl` files.
+- Prompts and shaders can be saved into the active project folder. The path is
+  checked in Rust: nothing outside the project, no traversal, a fixed list of
+  file types, a size cap, and an existing file is never replaced unless you say
+  so.
+- three.js and CodeMirror are now dependencies of the UI.
+
+### Fixed
+
+- No console windows. Every child process the app starts (the `--version`
+  call for each detected agent, the live probes, and the agent session
+  itself) is now created without a console window, so launching the app no
+  longer flashes three black `cmd` windows.
+- The disconnected state says what is actually missing: the top bar and the
+  stage show "no project" and the composer asks for a project when none is
+  selected, instead of everything reading "disconnected".
+
+
+## [0.2.0] - 2026-12-13
+
+### Added
+
+- New project dialog: a name, a folder with a native folder picker, an option
+  to create the folder when it is missing, and problems explained next to the
+  field that has them instead of a silent failure.
+- Usage and cost now live behind one small button in the top bar. It shows the
+  estimated spend of the active project, the models connected to the session,
+  and a cost list per project that also switches project.
+
+### Changed
+
+- The right-hand usage panel is gone: the window is projects, agents and the
+  conversation.
+- A project folder that does not exist is refused with a clear message unless
+  "create the folder" is ticked, and a folder already used by another project
+  is rejected.
+
+## [0.1.0] - 2026-12-13
+
+First working build. Not yet published as a GitHub release.
+
+### Added
+
+- Agent detection for MiniMax Code, Codex CLI and Claude Code: install state,
+  version, auth state and ACP entry point, plus a live probe for drivability.
+- ACP client over stdio: initialize, session/new, session/prompt with streaming
+  chunks, session/set_config_option, and permission requests answered by the
+  host policy (auto-allow, ask, auto-deny).
+- Projects in a local SQLite file, with a per-project usage ledger and estimated
+  cost at published list prices. A model with no verified price is reported as
+  unpriced rather than guessed.
+- Desktop UI: projects and agents panels, session controls for model, effort,
+  context window, agent permission mode and host policy, a transcript with
+  markdown rendering, permission cards, and a usage and cost panel.
+- Test harness: a scriptable fake ACP agent, headless protocol tests, command
+  surface guards, and a GUI end-to-end driver that runs the real window.
+- Release tooling: `scripts/release.ps1`, `docs/release.md` and CI workflows.

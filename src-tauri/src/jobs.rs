@@ -1,0 +1,381 @@
+//! Every assignment owns a process, a session, its own approval IDs, and a
+//! bounded transcript. Only finished results and initial briefs go to SQLite.
+use crate::{acp::{AcpManager, ConnectOptions, EventSink, PromptOutcome}, pricing::Pricing, store::{Project,Store}};
+use serde::{Deserialize,Serialize};
+use serde_json::Value;
+use std::{collections::HashMap, path::{Path,PathBuf},sync::{Arc,Mutex}, time::{SystemTime,UNIX_EPOCH}};
+use tokio::sync::watch;
+
+#[derive(Clone,Serialize,Deserialize,Debug)]
+pub struct Spec {
+    pub project_id:i64,
+    pub role:String,
+    pub agent:String,
+    pub model:Option<String>,
+    pub effort:String,
+    pub goal:String,
+    pub prompt:String,
+    pub scope:String,
+    pub engine:String,
+}
+#[derive(Clone,Serialize,Deserialize)]
+pub struct Job {
+    pub id:i64,
+    pub spec:Spec,
+    pub started:u64,
+    pub ended:Option<u64>,
+    pub status:String,
+    pub activity:String,
+    pub reply:String,
+    pub approvals:Vec<Value>,
+    pub outcome:Option<PromptOutcome>,
+    pub warnings:Vec<String>,
+    pub models:Vec<String>,
+    #[serde(default)] pub tree:Option<String>,
+    #[serde(default)] pub applied:bool,
+    #[serde(default)] pub applied_patch:Option<String>,
+}
+#[derive(Serialize)]
+pub struct PendingJob {
+    id:i64,
+    project:i64,
+    role:String,
+    agent:String,
+    approvals:Vec<Value>,
+}
+fn now()->u64 {SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()}
+pub(crate) fn paths(scope:&str)->Result<Vec<String>,String> {
+    let mut result=Vec::new();
+    for item in scope.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+        let p=item.replace('\\',"/").trim_end_matches('/').to_lowercase();
+        if p.contains([':', '*','?','\n','\r']) || p.split('/').any(|s|s.is_empty() || s=="." || s==".." || s.ends_with(['.',' '])) {
+            return Err("Use project-relative files or folders separated by commas, without wildcards.".into());
+        }
+        result.push(p);
+    }
+    Ok(result)
+}
+fn overlaps(a:&[String],b:&[String])->bool{
+    a.is_empty() || b.is_empty() || a.iter().any(|x|b.iter().any(|y| x==y || x.starts_with(&format!("{y}/")) || y.starts_with(&format!("{x}/"))))
+}
+fn advisory(id:&str)->bool{matches!(id,"orchestrator"|"review"|"import")}
+
+// PTC labels are not commands. A match may suppress a retry, never authorize it.
+// Scope this guard to one Playtester session so unrelated work is unaffected.
+#[derive(Default)]
+struct CheckRequests(HashMap<String, u32>);
+impl CheckRequests {
+    fn decline(&mut self, params:&Value) -> Option<u32> {
+        let title = params.pointer("/toolCall/title")?.as_str()?;
+        let label = title.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        let check = label.strip_prefix("ptc:")?.trim();
+        if check.is_empty() {return None;}
+        let outside = check.contains("sibling director") || check.contains("sibling folder");
+        let count = self.0.entry(check.to_owned()).or_default();
+        *count += 1;
+        if outside || *count > 1 { Some(*count) } else { None }
+    }
+}
+
+pub struct Live {
+    checks: Mutex<CheckRequests>,
+    job: Mutex<Job>,
+    root:PathBuf,
+    paths:Vec<String>,
+    manager:AcpManager,
+    cancel:watch::Sender<bool>,
+}
+impl Live {
+    pub fn snapshot(&self)->Job { self.job.lock().unwrap().clone() }
+    pub fn stop(&self){self.cancel.send_replace(true);}
+    pub async fn answer(&self,request_id:u64,option_id:String)->Result<(),String>{
+        let valid=self.job.lock().unwrap().approvals.iter().any(|a|a["requestId"]==request_id &&
+            a.pointer("/params/options").and_then(Value::as_array).is_some_and(|opts|opts.iter().any(|o|o["optionId"]==option_id)));
+        if !valid {return Err("This decision expired.".into());}
+        self.manager.respond_permission(request_id,option_id).await?;
+        self.job.lock().unwrap().approvals.retain(|a|a["requestId"]!=request_id);
+        Ok(())
+    }
+    pub async fn execute(self:&Arc<Self>,store:&Store,pricing:&Pricing) {
+        self.execute_in(store,pricing,false).await;
+    }
+    pub async fn execute_in(self:&Arc<Self>,store:&Store,pricing:&Pricing,isolate:bool){
+        let mut stop=self.cancel.subscribe();
+        let mut spec=self.snapshot().spec;
+        let prepared=async {
+            let mut cwd=store.project(spec.project_id)?.path;
+            if isolate && !*stop.borrow() {
+                let id=self.snapshot().id;
+                self.job.lock().unwrap().activity="Preparing Git worktree".into();
+                cwd=tokio::task::spawn_blocking(move||crate::changes::prepare(Path::new(&cwd),id)).await.map_err(|e|e.to_string())??;
+                let mut job=self.job.lock().unwrap();
+                job.tree=Some(cwd.clone());
+                job.activity="Connecting".into();
+                store.save_job(&job)?;
+            }
+            Ok::<_,String>(cwd)
+        }.await;
+        // Always record the worktree before honouring cancellation. Dropping a
+        // spawn_blocking future would leave an untracked checkout on disk.
+        let run=async {
+            let cwd=prepared?;
+            let _preview=if spec.role=="review"{
+                let id=self.snapshot().id;
+                let result=crate::play::for_qa(Path::new(&cwd),id).await;
+                if let Some((_,url))=&result{
+                    spec.prompt.push_str(&format!("\n\nOpen this local playtest URL in a browser tool: {url}\nStudio captures the visible game canvas periodically while this URL runs and saves frames to Playtests/Captures/task-{id}/. Check that folder before taking additional screenshots. Do not search outside the project. Report blocked browser access instead of requesting repeated probes."));
+                }
+                result
+            }else{None};
+            let permissions=if spec.agent=="codex" && !advisory(&spec.role) {"workspace-write"} else {"default"};
+            let opts=ConnectOptions{agent_id:spec.agent.clone(), project_id:spec.project_id,
+                cwd, model:spec.model.clone(),
+                effort:Some(spec.effort.clone()),permission_mode:Some(permissions.into()),context_window:None,command_override:crate::workspace::override_for(store,spec.project_id,&spec.agent)?};
+            let info = self.manager.connect(Arc::new(Feed(Arc::downgrade(self))),opts).await?;
+            {
+                let mut j=self.job.lock().unwrap();
+                j.status="running".into();
+                j.activity="Working".into();
+                j.models=info.models;
+                j.warnings=info.warnings;
+            }
+            self.manager.prompt(&spec.prompt,store,pricing).await
+        };
+        let result=tokio::select! {
+            biased;
+            _=stop.wait_for(|v|*v)=>None,
+            res=run=>Some(res),
+        };
+        let _=self.manager.disconnect().await;
+        let mut j=self.job.lock().unwrap();
+        j.approvals.clear();
+        j.ended=Some(now());
+        let (state,detail)=match result {
+            None=>("cancelled","Stopped by you".into()),
+            Some(Err(e))=>("failed",e),
+            Some(Ok(r))=>{
+                let reason=r.stop_reason.clone();
+                j.outcome=Some(r);
+                match reason.as_str(){
+                    "end_turn" if !j.reply.is_empty()=>("review","Agent report received".into()),
+                    "cancelled"=>("cancelled","Cancelled by agent".into()),
+                    _=>("failed",format!("Turn ended without a full result ({reason})")),
+                }
+            }
+        };
+        j.status=state.into();
+        j.activity=detail;
+    }
+}
+struct Feed(std::sync::Weak<Live>);
+impl EventSink for Feed {
+    fn decline_request(&self, params:&Value)->bool {
+        let Some(run)=self.0.upgrade() else{return true};
+        let mut job=run.job.lock().unwrap();
+        if job.spec.agent!="mcode" || job.spec.role!="review" {return false;}
+        let Some(count)=run.checks.lock().unwrap().decline(params) else{return false};
+        let warning="Skipped a repeated or out-of-project MiniMax check. See the playtest report for any gaps.";
+        if !job.warnings.iter().any(|w|w==warning) {job.warnings.push(warning.into());}
+        if count>=4 {
+            job.warnings.push("Stopped the Playtester after repeated requests for the same check.".into());
+            run.stop();
+        }
+        true
+    }
+    fn emit(&self,event:&str,p:Value){
+        let Some(run)=self.0.upgrade() else{return};
+        let mut j=run.job.lock().unwrap();
+        if j.ended.is_some(){return;}
+        if event=="acp://permission" {j.approvals.push(p);return;}
+        match p["kind"].as_str().unwrap_or("") {
+            "agent_message_chunk"=>if let Some(text)=p.pointer("/update/content/text").and_then(Value::as_str){
+                j.reply.push_str(text);
+                if j.reply.len()>65536 {
+                    let pos=j.reply.ceil_char_boundary(j.reply.len()-60000);
+                    j.reply.drain(..pos);
+                    j.reply.insert_str(0,"[Earlier output trimmed]\n");
+                }
+            },
+            "tool_call"|"tool_call_update"=>if let Some(title)=p["update"]["title"].as_str(){j.activity=title.chars().take(180).collect()},
+            _=>{}
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Hub(Mutex<HashMap<i64,Arc<Live>>>);
+impl Hub {
+    pub fn busy(&self)->bool{self.0.lock().map_or(true,|active|!active.is_empty())}
+    pub fn remove_projects(&self,store:&Store,ids:&[i64])->Result<(),String>{
+        let active=self.0.lock().map_err(|e|e.to_string())?;
+        if active.values().any(|live|ids.contains(&live.job.lock().unwrap().spec.project_id)){
+            return Err("Stop the active project tasks first.".into());
+        }
+        let mut db=store.conn.lock().map_err(|e|e.to_string())?;
+        let tx=db.transaction().map_err(|e|e.to_string())?;
+        for id in ids{
+            if *id<=0{return Err("Invalid project.".into())}
+            for table in ["studio_jobs","studio_runs","studio_adapters","usage"]{
+                tx.execute(&format!("DELETE FROM {table} WHERE project_id=?1"),[id]).map_err(|e|e.to_string())?;
+            }
+            if tx.execute("DELETE FROM projects WHERE id=?1",[id]).map_err(|e|e.to_string())?!=1{
+                return Err("The project list changed. Refresh and try again.".into())
+            }
+        }
+        tx.commit().map_err(|e|e.to_string())
+    }
+    pub fn start(&self,store:&Store, spec:Spec)->Result<Arc<Live>,String>{
+        if spec.goal.trim().is_empty() || spec.goal.len()>10000 || spec.prompt.trim().is_empty() || spec.prompt.len()>40000 ||
+            spec.scope.len()>1500 || spec.role.len()>64 || spec.engine.len()>64 || spec.effort.len()>64 || spec.model.as_ref().is_some_and(|m|m.len()>250) ||
+            !matches!(spec.agent.as_str(),"mcode"|"codex"|"claude"|"imported") {
+            return Err("Check the provider, goal and brief length.".into());
+        }
+        crate::workspace::override_for(store,spec.project_id,&spec.agent)?;
+        let root=std::fs::canonicalize(store.project(spec.project_id)?.path).map_err(|_|"Project folder is unavailable.")?;
+        let files=paths(&spec.scope)?;
+        let mut active=self.0.lock().unwrap();
+        store.project(spec.project_id)?;
+        if active.len()>=8 {return Err("Eight specialists are already working. Stop one or wait for a result.".into());}
+        for live in active.values(){
+            let prev=live.job.lock().unwrap();
+            let nested=root.starts_with(&live.root) || live.root.starts_with(&root);
+            if nested && !advisory(&prev.spec.role) && !advisory(&spec.role)
+               && (root!=live.root || overlaps(&files,&live.paths)) {
+                return Err(format!("Possible conflict with task #{}. Choose separate files or wait until it finishes.",prev.id));
+            }
+        }
+        let mut j=Job{id:0,started:now(),ended:None,status:"starting".into(),activity:"Connecting".into(),
+            spec,reply:String::new(),approvals:vec![],outcome:None,warnings:vec![],models:vec![],tree:None,applied:false,applied_patch:None};
+        j.id=store.new_job(&j)?;
+        let id=j.id;
+        let live=Arc::new(Live{job:Mutex::new(j),root,paths:files,manager:AcpManager::default(),cancel:watch::channel(false).0,checks:Mutex::default()});
+        active.insert(id,live.clone());
+        Ok(live)
+    }
+    pub fn get(&self,id:i64,project_id:i64)->Result<Arc<Live>,String>{
+        self.0.lock().unwrap().get(&id).filter(|l|l.job.lock().unwrap().spec.project_id==project_id).cloned().ok_or("Task is no longer active.".into())
+    }
+    pub fn finish(&self,store:&Store,live:&Live)->Result<(),String>{
+        let mut map=self.0.lock().unwrap();
+        let j=live.snapshot();
+        store.save_job(&j)?;
+        map.remove(&j.id);
+        Ok(())
+    }
+    pub fn list(&self,store:&Store,project_id:i64)->Result<Vec<Job>,String>{
+        let map=self.0.lock().unwrap();
+        let mut list=store.history(project_id)?;
+        for live in map.values(){
+            let j=live.snapshot();
+            if j.spec.project_id==project_id{
+                list.retain(|old|old.id!=j.id);
+                list.push(j);
+            }
+        }
+        list.sort_by_key(|j|std::cmp::Reverse(j.id));
+        Ok(list)
+    }
+    // Only live sessions can accept a response. Do not scan history or send
+    // full project prompts and transcripts to check the other projects.
+    pub fn pending_elsewhere(&self,project_id:i64)->Vec<PendingJob>{
+        let mut pending:Vec<_>=self.0.lock().unwrap().values().filter_map(|live|{
+            let j=live.job.lock().unwrap();
+            if j.spec.project_id==project_id||j.ended.is_some()||j.approvals.is_empty(){return None}
+            Some(PendingJob{id:j.id,project:j.spec.project_id,role:j.spec.role.clone(),
+                agent:j.spec.agent.clone(),approvals:j.approvals.clone()})
+        }).collect();
+        pending.sort_by_key(|j|j.id);
+        pending
+    }
+}
+impl Store {
+    pub fn project(&self,id:i64)->Result<Project,String>{
+        self.list_projects()?.into_iter().find(|p|p.id==id).ok_or("Select a project first.".into())
+    }
+    fn new_job(&self,j:&Job)->Result<i64,String>{
+        let db=self.conn.lock().map_err(|e|e.to_string())?;
+        db.execute("INSERT INTO studio_jobs(project_id,payload) VALUES(?1,?2)",rusqlite::params![j.spec.project_id,serde_json::to_string(j).map_err(|e|e.to_string())?]).map_err(|e|e.to_string())?;
+        Ok(db.last_insert_rowid())
+    }
+    fn save_job(&self,j:&Job)->Result<(),String>{
+        let db=self.conn.lock().map_err(|e|e.to_string())?;
+        db.execute("UPDATE studio_jobs SET payload=?1 WHERE id=?2",rusqlite::params![serde_json::to_string(j).map_err(|e|e.to_string())?,j.id]).map_err(|e|e.to_string())?;
+        Ok(())
+    }
+    fn history(&self,project_id:i64)->Result<Vec<Job>,String>{
+        let db=self.conn.lock().map_err(|e|e.to_string())?;
+        let mut s=db.prepare("SELECT id,payload FROM studio_jobs WHERE project_id=?1 ORDER BY id DESC LIMIT 40").map_err(|e|e.to_string())?;
+        let rows=s.query_map([project_id],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).map_err(|e|e.to_string())?;
+        let mut list=vec![];
+        for row in rows {
+            let (id,json)=row.map_err(|e|e.to_string())?;
+            let mut j:Job=serde_json::from_str(&json).map_err(|e|e.to_string())?;
+            j.id=id;
+            j.applied_patch=None;
+            if j.ended.is_none(){j.status="interrupted".into(); j.activity="Studio closed during this task. Check the working tree before retrying.".into();}
+            list.push(j);
+        }
+        Ok(list)
+    }
+}
+
+#[derive(Serialize,Debug)]
+pub struct Profile { pub engine:String, pub markers:Vec<String>,pub checks:Vec<String> }
+pub fn inspect(root:&Path)->Profile {
+    let mut markers=vec![];
+    for f in ["AGENTS.md","README.md","CLAUDE.md","src","src/server","src/client","src/shared","selene.toml","aftman.toml","wally.toml","Assets","Assets/Scripts","Packages/manifest.json","ProjectSettings/ProjectVersion.txt","package.json","tsconfig.json","vite.config.ts","tests","art","models"] {
+        if root.join(f).exists(){markers.push(f.to_string());}
+    }
+    if let Ok(dir)=root.read_dir(){
+        for e in dir.take(500).flatten(){
+            let name=e.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".project.json") && name.len()<=100 && !name.chars().any(char::is_control) {markers.push(name);}
+        }
+    }
+    markers.sort();markers.truncate(32);
+    let has=|f:&str|markers.iter().any(|m|m==f);
+    let mut checks=vec![];
+    let mut engine="Auto";
+    if has("package.json") {
+        let path=root.join("package.json");
+        if path.symlink_metadata().is_ok_and(|m|m.is_file() && m.len()<512000) {
+            if let Some(manifest)=std::fs::read(path).ok().and_then(|s|serde_json::from_slice::<Value>(&s).ok()){
+                if ["dependencies","devDependencies"].iter().any(|key|manifest[key].get("three").is_some()){engine="three.js";}
+                for key in ["test","typecheck","lint","build","test:e2e","check"] {
+                    if manifest["scripts"][key].is_string(){ checks.push(format!("npm run {key}")); }
+                }
+            }
+        }
+    }
+    if has("ProjectSettings/ProjectVersion.txt") || (has("Assets") && has("Packages/manifest.json")) { engine="Unity"; }
+    if has("wally.toml") || markers.iter().any(|m|m.ends_with(".project.json")) {engine="Roblox";}
+    if root.join("ugds.smoke.mjs").is_file(){checks.insert(0,"Seeded smoke".into());}
+    if engine=="Roblox" && root.join("default.project.json").is_file(){checks.push("Rojo build".into());}
+    if engine=="Unity" && root.join("ProjectSettings/ProjectVersion.txt").is_file(){
+        checks.extend(["Unity EditMode".into(),"Unity PlayMode".into()]);
+    }
+    Profile{engine:engine.into(),markers,checks}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn playtester_skips_sibling_scans_and_declines_repeated_checks_only() {
+        let mut checks=CheckRequests::default();
+        let request=|title:&str| serde_json::json!({"toolCall":{"title":title}});
+        assert_eq!(checks.decline(&request("PTC: Check node, browsers, sibling directories, git availability")),Some(1));
+        assert_eq!(checks.decline(&request("PTC: Inspect game loop")),None);
+        assert_eq!(checks.decline(&request("ptc:  inspect game loop ")),Some(2));
+        assert_eq!(checks.decline(&request("PTC: Inspect level")),None);
+        assert_eq!(checks.decline(&request("Run command")),None);
+        assert_eq!(checks.decline(&request("Run command")),None);
+    }
+    #[test]
+    fn conflicts_are_case_insensitive_and_component_aware(){
+        let a=paths(r"Src\game, ui").unwrap();
+        for s in ["src","src/game/player.luau","UI/", ""] {assert!(overlaps(&a,&paths(s).unwrap()));}
+        assert!(!overlaps(&a,&paths("src/gameplay,renderer").unwrap()));
+        for s in ["../src",r"C:\game","/src","src/**"] {assert!(paths(s).is_err());}
+    }
+}

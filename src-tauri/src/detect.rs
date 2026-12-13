@@ -12,7 +12,8 @@ pub struct AgentStatus {
     pub version: Option<String>,
     pub acp: String,
     pub auth: String,
-    pub drivable: bool,
+    /// A version probe alone cannot verify a model turn.
+    pub drivable: Option<bool>,
     pub notes: Vec<String>,
 }
 
@@ -47,7 +48,7 @@ fn pathext() -> Vec<String> {
         .collect()
 }
 
-fn find_on_path(name: &str) -> Option<PathBuf> {
+pub(crate) fn find_on_path(name: &str) -> Option<PathBuf> {
     let path = env::var("PATH").ok()?;
     let exts = pathext();
     for dir in env::split_paths(&path) {
@@ -65,14 +66,115 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
     None
 }
 
-/// Run `<path> --version` through cmd.exe so .cmd/.bat shims work.
+/// `.cmd` and `.bat` shims cannot be started directly: CreateProcess only
+/// understands real executables, so those have to go through `cmd /c`.
+fn needs_shell(p: &Path) -> bool {
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(ext.as_str(), "cmd" | "bat")
+}
+
+/// One argument as it should appear on a `cmd /c` line.
+fn quote_arg(arg: &str) -> String {
+    let plain = !arg.is_empty()
+        && !arg
+            .chars()
+            .any(|c| matches!(c, ' ' | '\t' | '"' | '&' | '<' | '>' | '|' | '^'));
+    if plain {
+        arg.to_string()
+    } else {
+        format!("\"{}\"", arg.replace('"', "\\\""))
+    }
+}
+
+/// The command line for `path` with `args`, without the outer `cmd /c` quotes.
+fn command_line(path: &Path, args: &[&str]) -> String {
+    let mut line = format!("\"{}\"", path.display());
+    for arg in args {
+        line.push(' ');
+        line.push_str(&quote_arg(arg));
+    }
+    line
+}
+
+/// `cmd /c <line>`.
+///
+/// The line is wrapped in one more pair of quotes and handed over verbatim.
+/// Two rules make this necessary: `cmd` strips the first and the last quote of
+/// its command line whenever the line holds more than two quote characters,
+/// so the outer pair absorbs that and leaves the quoted path intact; and
+/// `Command::arg` would escape the inner quotes, after which `cmd` looks for a
+/// program whose name literally ends in a quote.
+#[cfg(windows)]
+fn shell_command(line: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = Command::new("cmd");
+    cmd.args(["/d","/c"]).raw_arg(format!("\"{}\"", line));
+    crate::spawn::hide_window(&mut cmd);
+    cmd
+}
+
+#[cfg(not(windows))]
+fn shell_command(line: &str) -> Command {
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c").arg(line);
+    cmd
+}
+
+#[cfg(windows)]
+fn shell_command_async(line: &str) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new("cmd");
+    cmd.args(["/d","/c"]).raw_arg(format!("\"{}\"", line));
+    crate::spawn::hide_window_async(&mut cmd);
+    cmd
+}
+
+/// A real executable needs no shell, but it still must not open a window.
+fn direct_command(p: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new(p);
+    cmd.args(args);
+    crate::spawn::hide_window(&mut cmd);
+    cmd
+}
+
+fn direct_command_async(p: &Path, args: &[&str]) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(p);
+    cmd.args(args);
+    crate::spawn::hide_window_async(&mut cmd);
+    cmd
+}
+
+#[cfg(not(windows))]
+fn shell_command_async(line: &str) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new("sh");
+    cmd.arg("-c").arg(line);
+    cmd
+}
+
+/// First output line of `<path> --version`, or `None` when it cannot be run.
+/// A failed or silent command is not a version: reporting the shell error text
+/// as if it were one is exactly the bug this guards against.
 fn run_version(p: &Path) -> Option<String> {
-    let line = format!("\"{}\" --version", p.display());
-    let out = Command::new("cmd").arg("/c").arg(line).output().ok()?;
+    let out = if needs_shell(p) {
+        shell_command(&command_line(p, &["--version"])).output().ok()?
+    } else {
+        direct_command(p, &["--version"]).output().ok()?
+    };
+    if !out.status.success() {
+        return None;
+    }
     let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
     let combined = if stdout.is_empty() { stderr } else { stdout };
-    combined.lines().next().map(|s| s.trim().to_string())
+    let first = combined.lines().next().unwrap_or("").trim();
+    if first.is_empty() {
+        None
+    } else {
+        Some(first.chars().take(80).collect())
+    }
 }
 
 fn exists(p: PathBuf) -> bool {
@@ -105,7 +207,7 @@ fn agent(
         version,
         acp: acp.to_string(),
         auth,
-        drivable: installed,
+        drivable: if installed { None } else { Some(false) },
         notes,
     }
 }
@@ -128,7 +230,7 @@ pub fn detect_all() -> Vec<AgentStatus> {
             "codex",
             "Codex CLI",
             "codex",
-            "adapter: npx -y @agentclientprotocol/codex-acp",
+            "local adapter or npx @agentclientprotocol/codex-acp",
             &[".codex/auth.json"],
             vec![
                 "codex exec reads stdin even with a positional prompt.".into(),
@@ -140,7 +242,7 @@ pub fn detect_all() -> Vec<AgentStatus> {
             "claude",
             "Claude Code",
             "claude",
-            "adapter: npx -y @agentclientprotocol/claude-agent-acp",
+            "local adapter or npx @agentclientprotocol/claude-agent-acp",
             &[".claude/.credentials.json"],
             vec![
                 "Credentials file presence does not prove a live session.".into(),
@@ -148,6 +250,76 @@ pub fn detect_all() -> Vec<AgentStatus> {
             ],
         ),
     ]
+}
+
+// Use status endpoints only. Never pass raw account data to the UI or ledger.
+fn auth_label(id:&str,success:bool,stdout:&[u8],stderr:&[u8])->Option<bool>{
+    match id{
+        "codex"=>{
+            for buf in [stdout,stderr] {
+                for line in String::from_utf8_lossy(buf).lines() {
+                    let line=line.trim().to_lowercase();
+                    if success && line.starts_with("logged in") {return Some(true)}
+                    if line.starts_with("not logged in") {return Some(false)}
+                }
+            }
+            None
+        }
+        "claude"=>serde_json::from_slice::<serde_json::Value>(stdout).ok()?["loggedIn"].as_bool(),
+        "mcode"=>{
+            let msg:serde_json::Value=serde_json::from_slice(stdout).ok()?;
+            if msg["id"]!=2{return None}
+            let account=&msg["result"];
+            let status=account["state"].as_str().or_else(||account["authState"].as_str()).or_else(||account["status"].as_str())
+                .or_else(||account.pointer("/account/status").and_then(|v|v.as_str()));
+            match status{
+                Some("authenticated")=>Some(true),
+                Some("anonymous"|"login_required"|"reauthentication_required"|"expired"|"logged_out")=>Some(false),
+                _=>None
+            }
+        }
+        _=>None
+    }
+}
+async fn account_check(id:&str)->Option<bool>{
+    use tokio::io::{AsyncBufReadExt,AsyncWriteExt,BufReader};
+    let args:&[&str]=match id {
+        "claude"=>&["auth","status","--json"],
+        "codex"=>&["login","status"],
+        "mcode"=>&["app-server","--stdio"],
+        _=>return None
+    };
+    let path=find_on_path(id)?;
+    let mut cmd=if needs_shell(&path){shell_command_async(&command_line(&path,args))}else{direct_command_async(&path,args)};
+    use std::process::Stdio;
+    cmd.kill_on_drop(true).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if id=="mcode"{cmd.stdin(Stdio::piped()).stderr(Stdio::null());}
+    let mut child=cmd.spawn().ok()?;
+    let _tree=crate::process_tree::ProcessTree::attach(&child).ok()?;
+    if id=="mcode"{
+        let mut input=child.stdin.take()?;
+        let mut lines=BufReader::new(child.stdout.take()?).lines();
+        let init=serde_json::json!({"jsonrpc":"2.0","method":"initialize","id":1,"params":{
+            "protocolVersion":1,"clientInfo":{"name":"Ultra Studio","version":env!("CARGO_PKG_VERSION")},
+            "capabilities":{"desktopService":{"transportProtocolVersion":2}}}});
+        input.write_all(format!("{init}\n").as_bytes()).await.ok()?;
+        while let Some(line)=lines.next_line().await.ok()?{
+            let Ok(msg)=serde_json::from_str::<serde_json::Value>(&line) else{continue};
+            if msg["id"]==1 {
+                if msg.get("error").is_some(){return None}
+                input.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"account/read\",\"params\":{}}\n").await.ok()?;
+            } else if msg["id"]==2{return auth_label(id,true,line.as_bytes(),&[])}
+        }
+        return None;
+    }
+    let result=child.wait_with_output().await.ok()?;
+    auth_label(id,result.status.success(),&result.stdout,&result.stderr)
+}
+
+pub async fn account_status(id:&str)->&'static str{
+    match tokio::time::timeout(std::time::Duration::from_secs(8),account_check(id)).await {
+        Ok(Some(true))=>"signed in",Ok(Some(false))=>"signed out",_=>"unknown"
+    }
 }
 
 pub fn environment() -> Vec<EnvironmentStatus> {
@@ -181,13 +353,17 @@ pub async fn probe(id: &str) -> Result<ProbeResult, String> {
         other => return Err(format!("unknown agent: {other}")),
     };
     let path = find_on_path(exe).ok_or_else(|| format!("{exe} not found on PATH"))?;
-    let line = format!("\"{}\" {}", path.display(), args.join(" "));
-    let out = tokio::process::Command::new("cmd")
-        .arg("/c")
-        .arg(line)
-        .output()
-        .await
-        .map_err(|e| e.to_string())?;
+    let out = if needs_shell(&path) {
+        shell_command_async(&command_line(&path, &args))
+            .output()
+            .await
+            .map_err(|e| e.to_string())?
+    } else {
+        direct_command_async(&path, &args)
+            .output()
+            .await
+            .map_err(|e| e.to_string())?
+    };
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     let ok = out.status.success();
     let detail = if ok {
@@ -198,4 +374,86 @@ pub async fn probe(id: &str) -> Result<ProbeResult, String> {
         combined.chars().rev().take(600).collect::<String>().chars().rev().collect()
     };
     Ok(ProbeResult { id: id.to_string(), ok, detail })
+}
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn accounts_use_explicit_provider_results() {
+        assert_eq!(auth_label("mcode",true,br#"{"id":2,"result":{"state":"authenticated"}}"#,&[]),Some(true));
+        assert_eq!(auth_label("mcode",true,br#"{"id":2,"result":{"state":"temporarily_unavailable"}}"#,&[]),None);
+        assert_eq!(auth_label("claude",true,br#"{"loggedIn":false}"#,&[]),Some(false));
+        assert_eq!(auth_label("codex",true,&[],b"Logged in using ChatGPT"),Some(true));
+        assert_eq!(auth_label("codex",false,&[],b"Not logged in"),Some(false));
+        assert_eq!(auth_label("codex",false,&[],b"Access denied"),None);
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = env::temp_dir().join(format!("ugds-detect-{}-{}", std::process::id(), name));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("scratch dir");
+        dir
+    }
+
+    #[test]
+    fn a_shim_on_a_path_with_spaces_reports_its_version() {
+        let dir = scratch("space dir");
+        let shim = dir.join("fake agent.cmd");
+        fs::write(&shim, "@echo off\r\necho fake-agent 9.9.9\r\n").expect("write shim");
+        let version = run_version(&shim);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(version.as_deref(), Some("fake-agent 9.9.9"));
+    }
+
+    #[test]
+    fn a_failing_command_is_not_reported_as_a_version() {
+        let dir = scratch("failing");
+        let shim = dir.join("broken.cmd");
+        fs::write(&shim, "@echo off\r\necho boom 1>&2\r\nexit /b 3\r\n").expect("write shim");
+        let version = run_version(&shim);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(version, None);
+    }
+
+    #[test]
+    fn arguments_that_need_it_are_quoted() {
+        let line = command_line(
+            Path::new(r"C:\tools\fake.cmd"),
+            &["--version", "Reply with exactly OK."],
+        );
+        assert_eq!(
+            line,
+            "\"C:\\tools\\fake.cmd\" --version \"Reply with exactly OK.\""
+        );
+    }
+
+    /// The complaint this guards: every child the app starts has to come up
+    /// without a console window, whether it goes through `cmd /c` or not.
+    #[test]
+    fn no_child_process_gets_a_console_window() {
+        use crate::spawn::test_support as support;
+        let exe = support::current_exe();
+        let args = support::probe_args();
+        let line = command_line(&exe, &args);
+
+        let shell = support::console_report(&mut shell_command(&line));
+        assert!(support::says_no_console(&shell), "shell child: {shell}");
+
+        let direct = support::console_report(&mut direct_command(&exe, &args));
+        assert!(support::says_no_console(&direct), "direct child: {direct}");
+
+        let shell_async = support::console_report_async(&mut shell_command_async(&line));
+        assert!(support::says_no_console(&shell_async), "async shell child: {shell_async}");
+
+        let direct_async = support::console_report_async(&mut direct_command_async(&exe, &args));
+        assert!(support::says_no_console(&direct_async), "async direct child: {direct_async}");
+    }
+
+    #[test]
+    fn plain_arguments_stay_unquoted() {
+        let line = command_line(Path::new(r"C:\tools\fake.cmd"), &["--version"]);
+        assert_eq!(line, "\"C:\\tools\\fake.cmd\" --version");
+    }
 }

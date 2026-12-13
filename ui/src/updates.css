@@ -1,0 +1,20 @@
+.studio-updates{display:flex;align-items:center;justify-content:center;gap:6px;background:transparent;color:#cbc7dd;font-size:12px;font-weight:550;border:1px solid #383748;border-radius:9px;height:34px;padding:0 11px;white-space:nowrap}
+.studio-updates:hover{background:#262436;color:#f1efff}
+.studio-updates.available{background:#cdbaff;color:#201739;font-weight:650;border-color:transparent}
+.studio-updates.available:hover{background:#e0d3ff}
+.update-dialog{background:#191a26;color:#eeeafa;margin:auto;padding:24px;width:min(500px,92vw);max-height:84vh;border:1px solid #46445b;border-radius:16px;text-align:left;box-shadow:0 18px 70px #0009;white-space:normal}
+.update-dialog::backdrop{background:#080812bb;backdrop-filter:blur(4px)}
+.update-dialog header,.update-dialog footer{display:flex;align-items:center;gap:12px}
+.update-dialog header .iconbtn{margin-left:auto}
+.update-symbol{display:grid;place-items:center;color:#d7c4ff;background:#332b49;width:42px;height:42px;border-radius:12px}
+.update-dialog h2{margin:0 0 4px;font-size:18px}
+.update-dialog small,.update-dialog p,.update-notes{font-size:13px;line-height:1.55;color:#b7b5cd;overflow-wrap:anywhere}
+.update-status{margin:20px 0 12px;padding-top:18px;border-top:1px solid #333348;font-size:15px;font-weight:650}
+.update-notes{padding:12px;max-height:22vh;overflow:auto;scrollbar-width:thin;background:#10111c;border-radius:10px;white-space:pre-wrap}
+.update-dialog p{margin:12px 0 0}
+.update-dialog .update-wait,.update-dialog [role=alert]{color:#ffce8c}
+.update-dialog footer{margin-top:23px;gap:8px;flex-wrap:wrap}
+.update-github{margin-right:auto;background:none;border:none;padding:0;color:#cab3fd;font-size:13px}
+.update-github:hover{text-decoration:underline}
+.update-dialog .launch,.update-dialog .deck-btn{min-height:34px;margin:0;font-size:13px}
+@media(max-width:1170px){.studio-updates:not(.available) span{display:none}.studio-updates:not(.available){padding:0;width:34px}.studio-updates.available{font-size:11px;padding:0 8px}}
