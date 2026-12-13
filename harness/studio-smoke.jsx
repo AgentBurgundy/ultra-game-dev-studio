@@ -1,0 +1,93 @@
+// Render without a desktop, real projects or agent connections. The
+// scheduler uses the regular plan parser and a simulated native bridge.
+import {renderToStaticMarkup} from 'react-dom/server';
+import {PlanningCard} from '../ui/src/PlanningCard';
+import {TeamModels} from '../ui/src/TeamModels';
+import {DirectorPlan} from '../ui/src/director';
+import {strict as assert} from 'node:assert';
+import {DirectorChat} from '../ui/src/DirectorChat';
+import {DirectorAssets,ProjectFiles} from '../ui/src/DirectorAssets';
+import {QuickFind} from '../ui/src/QuickFind';
+import {useDirector} from '../ui/src/useDirector';
+import {useBuilds} from '../ui/src/useBuilds';
+import {nextSteps} from '../ui/src/iteration';
+
+const render=renderToStaticMarkup;
+const web=render(<PlanningCard initial={{release:'Web',engine:'Unity'}} action="Start build"/>);
+assert.ok(web.includes("Where should the web version live?") && web.includes("Play will look for a Unity Web export.")&&!web.includes("Which desktop systems"));
+const steam=render(<PlanningCard initial={{release:'Steam',engine:'Unity'}} action="Start build"/>);
+assert.ok(steam.includes("native Unity player") && !steam.includes("CrazyGames"));
+const ui=render(<TeamModels id={17} providers={[{id:'p',name:'StudioTest',connected:true,hints:{'demo':'flagship'},models:['demo']}]} director={{agent:'p',model:null}}/>);
+assert.ok(ui.includes("Best available") && ui.includes("Gameplay model") && ui.includes("Integration engineer model") && ui.includes("flagship tier"));
+const job={spec:{role:'orchestrator',goal:'Test',agent:'p',engine:'Unity'},id:42,status:'review',reply:'{}',approvals:[]};
+const child={spec:{role:'code',agent:'p',model:'requested'},approvals:[],id:43,status:'running',session_model:'observed',warnings:[]};
+const stub={board:{rows:[job,child]},get:()=>({active:true,links:{0:43},linked:true}),steps:()=>[{role:'code',slot:0,goal:'Build the game',scope:'Assets',dependsOn:[]}],route:()=>({agent:'p',model:'expected'})};
+const work=render(<DirectorPlan job={job} builds={stub}/>);
+assert.ok(work.includes('observed')&&work.includes('requested'));
+
+const storage=new Map();
+globalThis.localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+const project={name:'Snow Day',id:14,path:'/games/snow'};
+const index={profile:{engine:'Unity',markers:[],checks:[]},entries:[{kind:'Scene',bytes:88,path:'Assets/Town.unity'},{kind:'Script',bytes:99,path:'Assets/Jump.cs'},{kind:'Image',bytes:2000,path:'Playtests/Captures/task-44/frame-01.png'}]};
+const builds={board:{rows:[],running:[]}};
+function TestChat({project,index}){
+ const director=useDirector(project,[{id:'codex',name:'Demo',installed:true,auth:'signed in'}],()=>{},builds,index);
+ return <DirectorChat project={project} builds={builds} director={director} index={index} art={{picks:{},images:[]}} detected="Unity" models={{}}/>;
+}
+const home=render(<TestChat project={project} index={index}/>);
+assert.ok(home.includes('Add a level')&&home.includes('Polish gameplay')&&home.includes('Playtest gallery')&&!home.includes('Surprise me'));
+assert.ok(render(<TestChat project={null} index={null}/>).includes('Expand my idea'));
+storage.set('director-draft-14','Fix the landing animation');
+assert.ok(render(<TestChat project={project} index={index}/>).includes('Update game'));
+storage.set('chat-only-14','yes');
+assert.ok(!render(<TestChat project={project} index={index}/>).includes('Update game'));
+const qa={...child,id:44,spec:{...child.spec,role:'review'},status:'review',reply:'FAIL: jump stalls\nMore details'};
+const finished={...stub,board:{rows:[job,qa]},get:()=>({complete:true,links:{0:44},linked:true}),steps:()=>[{role:'review',slot:0,goal:'Test jump',scope:'',dependsOn:[]}]};
+const review=render(<DirectorPlan inChat prepare={()=>{}} showFrames={()=>{}} job={job} builds={finished}/>);
+assert.ok(review.includes('Needs fixes')&&review.includes('Draft fixes')&&review.includes('Full report')&&review.includes('Screenshots')&&review.includes('Show assignments')&&!review.includes('More details'));
+const gallery=render(<DirectorAssets id={14} index={index} tests gallery={{task:44,plan:42}}/>);
+assert.ok(gallery.includes('frame-01.png')&&gallery.includes('Playtest #44'));
+const files=render(<ProjectFiles id={14} mode="files" index={index} target="Assets/Jump.cs"/>);
+assert.ok(files.includes('Jump.cs')&&files.includes('Copy path'));
+const search=render(<QuickFind projects={[project]} project={14} index={index}/>);
+assert.ok(search.includes('Search Studio and project files'));
+
+async function runScenario(mode,request,tasks,player='Builds/Snow.exe'){
+  const local={...index,profile:{...index.profile,markers:['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json']}};
+  const rows=[];
+  const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
+    const j={id:rows.length+1,started:1,status:'review',reply:spec.role==='orchestrator'?JSON.stringify({tasks}):spec.role==='review'?'PASS: loop and retry tested':'done',approvals:[],models:[],spec};
+    rows.unshift(j);return j;
+  }};
+  globalThis.window={__TAURI__:{core:{invoke:async(cmd,args)=>{
+    assert.ok(cmd==='inspect_game'||cmd==='latest_build');
+    return cmd==='inspect_game'?local:player?{kind:'Windows',path:player}:{kind:'Unity project',path:'ProjectSettings/ProjectVersion.txt'};
+  }}}};
+  let team;
+  function Team(){
+    team=useBuilds(project,board,local,[{id:'p',name:'Demo',installed:true,auth:'signed in'}],{current:{}});
+    return null;
+  }
+  storage.clear();
+  render(<Team/>);
+  const id=await team.request(mode,request,[],'3D playable hero character','Snow Day','Unity','p',null);
+  const run=team.get(rows.find(j=>j.id===id));
+  for(let i=0;run.active&&i<40;i++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(run.issue,'');
+  assert.equal(run.complete,true);
+  return [...rows].reverse().map(j=>j.spec);
+}
+(async()=>{
+  const tasks=[{role:'review',scope:'',goal:'Check the level.'}];
+  const test=await runScenario('test',nextSteps[2][2],tasks);
+  assert.deepEqual(test.map(s=>s.role),['orchestrator','review']);
+  assert.ok(test[1].prompt.includes('Builds/Snow.exe'));
+  const missing=await runScenario('test',nextSteps[2][2],tasks,'');
+  assert.ok(missing[1].prompt.includes('No exported Unity player detected'));
+  const level=await runScenario('build',nextSteps[1][2],[
+    {role:'world',scope:'Assets/Town.unity',goal:'Create a second level.'},
+    {role:'code',scope:'Assets/Jump.cs',goal:'Integrate the new level.',dependsOn:[1]},...tasks]);
+  assert.deepEqual(level.map(s=>s.role),['orchestrator','world','code','review']);
+  assert.ok(level.every(s=>s.prompt.includes('transition from the previous level')));
+  console.log('Simulated 3 complete workflows using the real Director scheduler and a fake Unity project.');
+})().catch(e=>{console.error(e);process.exitCode=1});

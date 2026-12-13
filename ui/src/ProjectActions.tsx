@@ -13,15 +13,25 @@ type Target={path:string;kind:string};
 export function ProjectActions({project,revision,report,detected}:{project:Project;revision:number;detected:string;report:(s:string)=>void}){
   const [target,setTarget]=useState<Target|null>(null);
   const [busy,setBusy]=useState(false);
+  const [scanning,setScanning]=useState(true);
   const projectId=project.id;
   const engine=useSyncExternalStore(subscribe,()=>buildEngine(localStorage.getItem('engine-'+projectId)||'Auto',getDetails(projectId).planning,detected));
   const editor=target?.kind==='Unity project';
-  const caption=editor?'Open in Unity':engine==='Unity'?(target?'Play Unity':'Check Unity'):engine==='Unity Web'?'Play Unity Web':'Play latest';
+  const caption=scanning?'Checking build…':!target?'Find build':editor?'Open in Unity':engine==='Unity'?'Play Unity':engine==='Unity Web'?'Play Unity Web':'Play latest';
   useEffect(()=>{
-    let live=true;
-    const scan=()=>call<Target|null>('latest_build',{projectId,engine}).then(t=>{if(live)setTarget(t)}).catch(()=>{if(live)setTarget(null)});
+    let live=true,ticket=0;
+    setScanning(true);
+    async function scan(){
+      const request=++ticket;
+      try{
+        const current=await call<Target|null>('latest_build',{projectId,engine});
+        if(live&&request===ticket)setTarget(current);
+      }catch{if(live&&request===ticket)setTarget(null)}
+      finally{if(live&&request===ticket)setScanning(false)}
+    }
     void scan();
     window.addEventListener('focus',scan);
+    // Discard results from the previous project or engine.
     return ()=>{live=false;window.removeEventListener('focus',scan)};
   },[projectId,revision,engine]);
   async function play(){
@@ -36,11 +46,15 @@ export function ProjectActions({project,revision,report,detected}:{project:Proje
     }catch(e){report(String(e).replace(/^Error: /,''))}
     finally{setBusy(false)}
   }
-  return <div className="project-actions">
-    <button className="deck-btn play-build" title={editor?'Open the source project with its matching Unity Editor. No native player is available.':target?target.kind+' · '+target.path:'Check for a playable build'} disabled={busy} onClick={play}>
+  return <div className="launcher">
+    <div className="project-actions">
+    <button className="deck-btn play-build" title={editor?'Open the source project with its matching Unity Editor. No native player is available.':target?target.kind+' · '+target.path:'Check for a playable build'} disabled={busy||scanning} onClick={play}>
       <Icon d="M6 4l13 8-13 8z" size={15}/>{busy?'Opening…':caption}
     </button>
     <button className="deck-btn open-folder" aria-label="Open game folder" title={'Open folder · '+project.path}
       onClick={()=>call('open_game_folder',{projectId}).catch(e=>report(String(e)))}><Icon d={ICONS.folder} size={16}/></button>
+    </div>
+    <small title={target?.path}>{scanning?'Scanning game folder…':target?
+      editor?'Unity source · no player yet':target.kind+' · '+target.path.split(/[\\/]/).pop():'No playable build found'}</small>
   </div>;
 }

@@ -1,0 +1,113 @@
+/* Keep routine actions quiet until a player needs them. */
+.studio .quick-find,.find-dialog header,.find-dialog footer,.find-dialog [role=option],
+.director-foot,.message-tools,.copy-text,.team-toggle,.report-tools,.report-actions,
+.frame-pin,.frame-actions,.file-view>footer {
+  display:flex;align-items:center;gap:8px
+}
+.studio .quick-find {
+  border:1px solid #413753;border-radius:9px;background:#241e36;color:#dfd4f4;
+  font-size:12px;height:32px;flex:none;padding:0 8px 0 10px
+}
+.quick-find kbd {font:10px var(--mono);padding:3px 5px;background:#151325;border-radius:4px;color:#c5b2ee}
+.studio .quick-find:hover,.find-dialog [role=option]:hover {background:#342949;color:#fff}
+.find-dialog {
+  width:min(620px,90vw);margin:12vh auto auto;padding:0;overflow:hidden;
+  color:#f9f5ff;border:1px solid #5a4879;border-radius:16px;background:#19172a;
+  box-shadow:0 25px 90px #04030ec9
+}
+.find-dialog::backdrop {background:#060413aa;backdrop-filter:blur(5px)}
+.find-dialog header {height:62px;padding:0 18px;gap:12px;color:#c9acef;border-bottom:1px solid #39324d}
+.studio .find-dialog input {flex:1;min-width:0;background:none;color:white;border:0;outline:0;font:15px var(--sans)}
+.find-dialog [role=listbox] {max-height:min(50vh,440px);padding:7px;overflow:auto;scrollbar-width:thin}
+.find-dialog [role=option] {
+  width:100%;text-align:left;padding:11px 14px;border:1px solid transparent;gap:14px;
+  border-radius:8px;background:none;color:#e7e2f4;font-size:14px
+}
+.find-dialog [role=option][aria-selected=true] {background:linear-gradient(95deg,#493470,#2d2647);border-color:#65508c}
+.find-dialog span,.find-dialog small {display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.find-dialog small {color:#b2aacc;margin-top:3px;font-size:11px}
+.find-dialog em {font:11px var(--mono);color:#c7b8e7;margin-left:auto}
+.find-dialog footer {padding:12px 20px;border-top:1px solid #39324d;color:#b6abc9;gap:16px;font-size:11px}
+.find-dialog p {padding:18px;text-align:center;color:#b6abc9}
+.studio[data-motion=on] .find-dialog[open] {animation:ultra-arrive .15s ease-out}
+@media(max-width:1260px){.quick-find span{display:none}.studio .topbar{gap:12px}}
+@media(max-width:1080px){.quick-find kbd{display:none}.studio .quick-find{padding-inline:7px}}
+.studio .launcher .project-actions {padding-bottom:0}
+.launcher>small {display:block;color:#afa6c9;margin:5px 2px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10px}
+.launcher {min-width:0}
+.director-compose[data-chat-only=true] .director-box {border-color:#51958a}
+.director-pane,.game-details {min-width:0}
+.director-pane .director-bar {flex-shrink:0}
+.director-intro .project-facts {display:flex;flex-wrap:wrap;justify-content:center;gap:5px 14px;font-size:12px;color:#c5b9df}
+.project-facts span:first-child {color:var(--good);font-weight:600}
+.director-compose {position:relative;flex:none}
+.director-room .jump-live {
+  position:absolute;top:-39px;left:50%;transform:translateX(-50%);background:#34294f;
+  border:1px solid #67538d;border-radius:20px;box-shadow:0 3px 18px #0b061980;z-index:2
+}
+.director-tools .quick-open {margin:0;color:#decfff;background:#302941;border-radius:8px;height:30px;width:30px}
+.director-tools .quick-open[aria-expanded=true] {background:#5d4688}
+.quick-steps {margin:2px auto 12px}
+.director-foot {justify-content:center;min-width:0;line-height:1.4;padding-block:8px 12px}
+.director-foot>span {min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.director-foot .chat-toggle {background:none;border:1px solid #56476e;border-radius:12px;font-size:11px;color:#c7b8e4;padding:2px 9px;flex:none}
+.director-foot .chat-toggle:hover {border-color:#9d87ca}
+.director-foot .chat-toggle[aria-pressed=true] {color:#92f6df;border-color:#41766f;background:#173731}
+.brief-interview .brief-progress {padding-block:6px}
+.brief-progress button {flex:1;height:25px;padding:0;border:0;background:none}
+.brief-progress button::after {content:'';display:block;height:4px;border-radius:5px;background:#393350}
+.brief-progress button[aria-current=step]::after {background:#c5a0ff;box-shadow:0 0 10px #a388ff55}
+.brief-progress button[data-done=true]::after {background:#8dddcf}
+.brief-progress button:hover::after {background:#e4d6ff}
+.dir-you {position:relative}
+.message-tools {opacity:0;gap:6px;transition:opacity .12s}
+.dir-you .message-tools {position:absolute;top:100%;right:0;white-space:nowrap;padding-top:1px}
+.director-messages article:last-child.dir-you {margin-bottom:24px}
+.director-messages article:hover .message-tools,.message-tools:focus-within {opacity:1}
+.message-tools button,.copy-text {
+  background:transparent;color:#b9acd6;border:0;border-radius:5px;font-size:11px;padding:3px 5px;line-height:1.4
+}
+.copy-text {gap:5px;flex:none}
+.message-tools button:hover,.copy-text:hover {color:white;background:#ffffff12}
+@media(hover:none){.message-tools{opacity:1}}
+.team-toggle {
+  justify-content:space-between;color:#d9c6ff;background:#221e36;border:0;border-bottom:1px solid #39324d;
+  padding:10px 18px;width:100%;font-size:12px
+}
+.team-toggle:hover {background:#2b2444}
+.team-toggle span:last-child {color:#bdb3d8;font:11px var(--mono)}
+.team-toggle span:first-child::before {content:'▸';display:inline-block;margin-right:8px}
+.team-toggle[aria-expanded=true] span:first-child::before {transform:rotate(90deg)}
+.build-card[data-verdict="QA passed"] .build-head {background:linear-gradient(100deg,#1d3b3e,#1b2032)}
+.build-card[data-verdict="QA passed"] .build-head small:first-child {color:#91f6dc}
+.build-card:is([data-verdict="Needs fixes"],[data-verdict="Untested"]) .build-head {background:linear-gradient(100deg,#443034,#241f35)}
+.build-card:is([data-verdict="Needs fixes"],[data-verdict="Untested"]) :is(small.attention,.build-summary b) {color:#ffcd92}
+.report-tools {justify-content:space-between;margin-bottom:6px}
+.report-actions {padding:0 12px 13px;flex-wrap:wrap}
+.report-actions:empty {display:none}
+.report-actions .deck-btn:last-child {margin-left:auto}
+.build-outcome .build-summary {max-height:clamp(190px,38vh,500px);scrollbar-width:thin}
+.frame-actions,.frame-pin {display:flex;flex-wrap:wrap;padding:10px 14px;background:#1e1c32;color:#c5bdd8;font-size:12px}
+.frame-actions .deck-btn:last-child,.frame-pin button {margin-left:auto}
+.frame-pin {border-radius:9px;color:#99e7d3;overflow-wrap:anywhere}
+.frame-compare {flex:1;min-height:0;display:flex;gap:6px}
+.frame-compare figure {margin:0;display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;min-width:0;min-height:0}
+.frame-compare img {width:100%;object-fit:contain;min-height:0;flex:1}
+.frame-compare figcaption {padding:10px;color:#c7bce2;font-size:12px;overflow-wrap:anywhere}
+.asset-dialog header span {flex:none;font-size:12px;color:#c7bce2}
+.file-view>.file-blank {flex:1;padding:20px}
+.file-view audio {width:min(460px,95%)}
+.file-view>footer {flex-wrap:wrap;flex:none}
+.file-view>footer span {flex:1;min-width:100px}
+@media(max-aspect-ratio:5/4){.frame-compare{flex-direction:column}}
+@container(max-width:520px){
+  .director-tools {padding-inline:7px}
+  .director-tools .launch {padding-inline:9px;font-size:12px}
+  .director-tools .launch svg {display:none}
+  .director-bar {flex-wrap:wrap}
+  .director-bar .on-shift {display:none}
+  .director-actions {gap:4px}
+  .director-tools select {padding-inline:4px}
+  .director-intro .project-facts {gap:3px 10px}
+}
+@media(prefers-reduced-motion:reduce){.message-tools{transition:none}}

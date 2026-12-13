@@ -143,6 +143,11 @@ export function intent(message:string):Intent {
   if(/^(?:plan|design|draft|outline|describe|suggest|pitch|give me ideas|think|expand|help)\b/.test(command)&&!/\band (?:then )?(?:build|implement|code)\b/.test(command))return plan?'plan':'chat';
   if(/^(?:test|playtest|qa|run (?:a )?(?:playtest|qa))\b/.test(command))return 'test';
   if(!plan&&(/^(?:resume|continue|proceed|go ahead|do it|carry on|keep going|start building)(?: please| now)?$/.test(command)||/^let'?s go[!.]*$/.test(s)||constructionOrder(s)))return 'resume';
+  // A direct edit can start production. Questions and edits to design prose stay in discussion.
+  if(/^(?:polish|improve|refine|tune|optimi[sz]e|balance|rebalance|smooth out|clean up|speed up|repair|debug|extend|rework|adjust|update|revise)\s+\S/.test(command)){
+    if(indirect(s)||/^(?:update|improve) (?:me|us|my instructions|your answers?|your instructions)\b/.test(command)||/\b(?:ideas?|pitch|brief|outline|proposal|description|prompts?|plans?|design doc|concept(?! art)|story|wording|text|answers?|summary|message|suggestions?|explanation|hypothetical|later|maybe|someday|eventually|not yet)\b/.test(command))return 'chat';
+    return 'build';
+  }
   const action=/(?:^|(?:\band\b|\bthen\b|[,.!])\s+(?:please )?)(?:build|implement|code|start building|start coding|prototype|develop|make|create|generate|draw|model|add|fix|design and build)\s+(.+)/.exec(command);
   if(action&&!/^(?:me )?(?:a |an |the )?(?:\w+ )?(?:plan|list|idea|pitch|brief|proposal|outline|guide|story|suggestions?|description|prompt|document|concepts?(?! art)|design doc)\b/.test(action[1]))return 'build';
   if(/^(?:build|prototype|start building|start coding|implement|make it playable|ship it)[.!]*$/.test(command))return 'build';

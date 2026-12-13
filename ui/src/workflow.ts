@@ -1,3 +1,4 @@
+import {hasGame,iterationGuide,iterationKind,type Iteration} from './iteration.ts';
 import {unityEngine} from './planning.ts';
 import {bytes,designContext,fileList,handoffs,shorten} from './briefContext.ts';
 import type {GameIndex} from './game';
@@ -50,6 +51,7 @@ export function entryPoints(index:GameIndex,engine=index.profile.engine){
 }
 export function needsArt(input:string,index:GameIndex) {
   if(/\b(skip (the )?(art|references?)|no (art|images|models)|code only|text.only)\b/i.test(input))return false;
+  if(iterationKind(input)&&hasGame(index)&&!/\b(?:(?:create|design|make|generate|draw|redraw|add|new|replace|redesign|rework) (?:\S+ ){0,3}(?:characters?|sprites?|art|models?|tilesets?|enemies|boss)|concept art|reference sheets?|turnaround)\b/i.test(input))return false;
   if(/\b(sprite[s]?|characters?|concept art|turnaround|3d model[s]?|reference sheets?)\b/i.test(input))return true;
   if(/\b(logo|branding|cover art|icon|fix|debug|playtest|qa|review)\b/i.test(input))return false;
   return !entryPoints(index).length||/\b(new game|from scratch|new prototype)\b/i.test(input);
@@ -71,6 +73,7 @@ export function artDirection(input:string,description:string,engine:string){
   return {format,sprites,pixelHud};
 }
 function gameRequest(input:string){
+  if(iterationKind(input))return false;
   if(/\b(game|poc|prototype|proof of concept|build it|continue (the )?build|first playable|vertical slice)\b/i.test(input))return true;
   // "Make a platformer" requests the game. "Draw tiles for my platformer" doesn't.
   const title=input.split(/\bplatformer\b/i);
@@ -91,7 +94,7 @@ export function productionAssets(input:string,description:string,index:GameIndex
 }
 // Preserve original slot numbers for persisted job links, including legacy
 // runs that inserted both production artists and a second integration task.
-export type QueueOptions={staff?:Staff;skipped?:number[]; allowSprites?:boolean; revision?:number; ui?:boolean;pixelHud?:boolean; deliveredSprites?:number[];post?:boolean};
+export type QueueOptions={iteration?:Iteration;staff?:Staff;skipped?:number[]; allowSprites?:boolean; revision?:number; ui?:boolean;pixelHud?:boolean; deliveredSprites?:number[];post?:boolean};
 // Reserve slots outside the original five-task plan and its generated steps.
 export const hudSlot=100;
 const uiSlot=101,wireSlot=102,postSlot=103;
@@ -189,7 +192,9 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
       dependencies.push([visible.length]);
     }
   });
-  return withStaff(visible,plan,options.staff,is3d,implementation&&(needsUI||!!assets.length||!!wired),options.skipped);
+  // Connecting a level to an existing character must not order a new rig and world.
+  const staff=options.iteration&&options.staff?{...options.staff,automatic:false}:options.staff;
+  return withStaff(visible,plan,staff,is3d,implementation&&(needsUI||!!assets.length||!!wired),options.skipped);
 }
 
 export function findLinks(plan:Job,items:ReturnType<typeof schedule>,rows:Job[],links:Links){
@@ -286,7 +291,7 @@ export function testContext(root:string,index:GameIndex,writers:Job[],engine=ind
     'Files present in the task folders: '+fileList(files,2600),
     'Inspect and test this checkout only. File presence is not proof of a working game. Report any blocked or untested cases.'].join('\n');
 }
-export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[],root:string,index:GameIndex,notes:string,references:string[]):Spec{
+export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[],root:string,index:GameIndex,notes:string,references:string[],iteration?:Iteration):Spec{
   const {project_id,agent,model}=plan.spec;
   const engine=plan.spec.engine==='Auto'?index.profile.engine:plan.spec.engine;
   const {role,goal}=step;
@@ -304,7 +309,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
     return paths.slice(0,8);
   });
   const task=[
-    goal,context,
+    goal,context,iterationGuide(iteration,review),
     review&&engine!=='Unity'?'Inspect game-only screenshots at launch, during the signature action and after failure or retry. During extended play sample every 20-30 seconds. Prefer Studio captures when provided. Save extra game-only PNGs under Playtests/Captures/plan-'+plan.id+'/. Never capture unrelated windows.':'',
     modelRoles.includes(role)||role==='rigging'||role==='animation'?'Deliver a self-contained .glb file under 32 MB with embedded buffers, textures and materials. Use ordinary uncompressed nonsparse accessors backed by the binary chunk. Check a fresh load, geometry, scale and named parts. Procedural runtime shapes alone do not count.':'',
     role==='animation'?'Export the supplied skinned character with functioning skeletal animation clips. Validate the tracks against its actual joints.':'',

@@ -1,3 +1,4 @@
+import {hasGame,iterationKind,iterationGuide,playtestEvidence} from './iteration';
 import {unityEngine,buildEngine} from './planning';
 import {planningBoundary} from './briefContext';
 import {useEffect,useReducer,useRef} from 'react';
@@ -293,11 +294,19 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
         const step=items[i];
         const previous=step.dependsOn.map(n=>children[n-1]!);
         const assignment=step.role==='concept'&&run.feedback?{...step,goal:step.goal+'\nRevise the previous design. Open '+JSON.stringify(run.prior)+' and preserve those originals. Developer feedback:\n'+run.feedback}:step;
-        const spec=stepSpec(parent,assignment,previous,p.path,index,direction(getDetails(p.id)),run.references);
+        const spec=stepSpec(parent,assignment,previous,p.path,index,direction(getDetails(p.id)),run.references,run.iteration);
         const pick=route(roleKey(step),{agent,model:model??null},rows);
         if(pick.blocked)throw Error(pick.reason);
         spec.agent=pick.agent;spec.model=pick.model;
-        if(run.entry&&unityEngine(engine)&&spec.role==='review')spec.prompt+='\nUnity target selected by Studio: '+JSON.stringify(run.entry);
+        if(unityEngine(engine)&&spec.role==='review'){
+          const target=await call<{kind:string;path:string}|null>('latest_build',{projectId:p.id,engine});
+          if(target&&target.kind!=='Unity project'){
+            run.entry=target.path;
+            spec.prompt+='\nUnity target selected by Studio: '+JSON.stringify(target.path);
+          }else{
+            spec.prompt+='\nNo exported Unity player detected. Report UNTESTED for missing runtime evidence. A scene on disk is not a player. Do not start a build or substitute unrelated HTML.';
+          }
+        }
         if(run.stopped)return;
         // Start one job per acknowledgement, then fill other free slots
         // immediately. The native hub arbitrates reservations across projects.
@@ -426,7 +435,8 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const index=await inspect(project);
     if(engine==='Auto')engine=index.profile.engine;
     if(mode==='test'&&!entryPoints(index,engine).length)throw Error('I found no game entry point in '+project.path+'. I’ll wait for a playable build.');
-    const goal=(mode==='test'?'Playtest':mode==='plan'?'Plan':'Build')+' · '+title;
+    const iteration=mode!=='test'&&(hasGame(index)||entryPoints(index,engine).length)?iterationKind(briefRequest):undefined;
+    const goal=(mode==='test'?'Playtest':mode==='plan'?'Plan':iteration==='level'?'New level':iteration==='polish'?'Polish':iteration?'Update':'Build')+' · '+title;
     const description=notes+' '+lines.filter(l=>l.who==='you').map(l=>l.text).join(' ');
     const profile={...index.profile,engine};
     const style=artDirection(input,description,profile.engine);
@@ -435,6 +445,8 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const artwork=mode!=='test'&&(needsArt(input,{...index,profile})||!!assets.length);
     const post=ui&&style.format==='3d'&&!/\b(?:skip|without|no) post[- ]?processing\b/i.test(input);
     const constraints=mode==='test'?['Return only a single read-only review task. No implementation or production work.']:[
+      iterationGuide(iteration),
+      iteration&&'For changes to gameplay, integrate into the existing entry point, refresh the requested build and finish with a regression playtest.',
       artwork?'Start with a 2D concept sheet for the project.':'Reuse existing art and preserve working files. Skip new art production unless requested.',
       'For parallel work give independent tasks separate, non-overlapping folders or files. Depend only on actual prerequisites. Reserve changes to shared entry points for integration.',
       post&&'Post-processing is handled by a dedicated specialist. Leave an integration point in the render loop.',
@@ -443,12 +455,13 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     ];
     const brief=planBrief(lines,briefRequest)+planningBoundary+[
       ...constraints,'Working directory: '+project.path,'Existing entries: '+JSON.stringify(entryPoints(index,engine).slice(0,5)),
+      playtestEvidence(input,project.id,board.rows),
     ].filter(Boolean).join('\n');
     const pick=route('orchestrator',{agent,model});
     if(pick.blocked)throw Error(pick.reason);
     const job=await board.launch({role:'orchestrator',scope:'',project_id:project.id,agent:pick.agent,model:pick.model,engine,effort:roleOf('orchestrator').effort,goal,
       prompt:compileBrief('orchestrator',engine,index.profile,notes,brief,'')});
-    begin(job,{artFirst:artwork,assets,ui,post,staff:staffFor(undefined,input),pixelHud:style.pixelHud,allowSprites:style.sprites,testOnly:mode==='test',planOnly:mode==='plan'},agent,model);
+    begin(job,{iteration,artFirst:artwork,assets,ui,post,staff:staffFor(undefined,input),pixelHud:style.pixelHud,allowSprites:style.sprites,testOnly:mode==='test',planOnly:mode==='plan'},agent,model);
     return job.id;
   }
   const working=(ids:number[])=>Array.from(runs.values()).some(r=>ids.includes(r.project)&&r.active);

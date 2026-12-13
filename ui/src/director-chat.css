@@ -124,8 +124,6 @@
 .brief-interview header,.brief-interview footer,.brief-questions fieldset>div,.brief-progress {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .brief-interview header span {margin-left:auto;font:12px var(--mono);color:#c8baff}
 .brief-progress {flex-wrap:nowrap;padding:16px 0}
-.brief-progress i {flex:1;height:4px;border-radius:6px;background:#303044}
-.brief-progress i[data-done=true] {background:#b59aff}
 .brief-questions {overflow:auto;min-height:0;flex:1;scrollbar-width:thin}
 .brief-questions h2 {font-size:22px;outline:none;letter-spacing:-.5px;margin:4px 0}
 .brief-questions p,.brief-questions small {display:block;color:#b8b5cd;font-size:12px;line-height:1.5;margin:8px 0}

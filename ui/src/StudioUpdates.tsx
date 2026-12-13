@@ -43,7 +43,7 @@ export function StudioUpdates({version,busy,draft}:Props){
     setError('');
     try{
       await call('install_studio_update',{version:offer.version});
-      if(!portable){setInstalling(false);dialog.current?.close()}
+      if(!portable){lock.current=false;setInstalling(false);dialog.current?.close()}
     }
     catch(e){setError(String(e));setInstalling(false);lock.current=false}
   }

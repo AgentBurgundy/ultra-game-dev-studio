@@ -12,6 +12,13 @@ pub(crate) fn source(path: &Path) -> bool {
         "lua"|"luau"|"cs"|"js"|"jsx"|"ts"|"tsx"|"mjs"|"glsl"|"vert"|"frag"|"shader"|"hlsl"|"wgsl"|"rs")
 }
 
+// The web entry point and stylesheets are displayable as plain text.
+// Keep the patch application allowlist (source) separate.
+pub(crate) fn preview_text(path: &Path) -> bool {
+    source(path) || matches!(path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase().as_str(),
+        "html" | "css")
+}
+
 pub(crate) fn regular(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
@@ -22,7 +29,7 @@ pub(crate) fn regular(meta: &fs::Metadata) -> bool {
 }
 
 pub fn list(root: &Path) -> Result<Vec<String>,String> {
-    Ok(scan(root)?.0.into_iter().filter(|(p,n)|source(Path::new(p)) && *n<=MAX_FILE_BYTES as u64)
+    Ok(scan(root)?.0.into_iter().filter(|(p,n)|preview_text(Path::new(p)) && *n<=MAX_FILE_BYTES as u64)
         .map(|(p,_)|p).take(1000).collect())
 }
 pub fn scan(root:&Path) -> Result<(Vec<(String,u64)>,bool),String> {
@@ -74,13 +81,26 @@ pub fn resolve(root:&Path, rel:&str) -> Result<std::path::PathBuf,String> {
 }
 pub fn read(root:&Path, rel:&str) -> Result<String,String> {
     let denied="Choose a source file inside this project.";
-    if !source(Path::new(rel)) {return Err(denied.into());}
+    if !preview_text(Path::new(rel)) {return Err(denied.into());}
     let path=resolve(root,rel)?;
     let mut text=String::new();
     fs::File::open(path).map_err(|_|denied)?.take(MAX_FILE_BYTES as u64+1)
         .read_to_string(&mut text).map_err(|_|"Cannot read file as UTF-8.")?;
     if text.len()>MAX_FILE_BYTES || text.contains('\0') {return Err("Choose a text file up to 256 KB.".into());}
     Ok(text)
+}
+
+#[test]
+fn web_preview_does_not_expand_patch_types() {
+    let root=std::env::temp_dir().join(format!("studio-web-text-{}",std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    for file in ["index.html","style.css"] {
+        assert!(!source(Path::new(file)));
+        fs::write(root.join(file),"<script>never executed</script>").unwrap();
+        assert_eq!(read(&root,file).unwrap(),"<script>never executed</script>");
+    }
+    assert_eq!(list(&root).unwrap(),["index.html","style.css"]);
+    assert!(read(&root,"../index.html").is_err());
 }
 
 #[test]

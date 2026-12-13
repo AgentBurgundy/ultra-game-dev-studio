@@ -50,6 +50,16 @@ export function cleanAnswers(raw:unknown):Answers{
   }
   return result;
 }
+export type Interview={mode:'ask'|'edit';page:number;answers:Answers;request?:string};
+export function readInterview(id:number,draft:string):Interview|undefined{
+  try{
+    const saved=JSON.parse(localStorage.getItem('interview-'+id)||'null');
+    if(!saved||!Number.isInteger(saved.page)||!chapters[saved.page])return;
+    if(saved.mode!=='edit'&&(saved.mode!=='ask'||!draft.trim()||draft!==saved.request))return;
+    return {mode:saved.mode,page:saved.page,answers:cleanAnswers(saved.answers),request:saved.request};
+  }catch{return}
+}
+
 export function planningBrief(input:Answers){
   const a=cleanAnswers(input);
   const lines=chapters.flatMap(c=>c.questions).filter(q=>q.key!=='engine'&&a[q.key]).map(q=>q.label+' - '+a[q.key]);

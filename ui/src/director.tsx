@@ -1,5 +1,7 @@
 import {useRef,useState} from 'react';
 import {modelStatus,roleKey} from './modelRouting';
+import {CopyText} from './CopyText';
+import {fixRequest} from './iteration';
 import {Picture} from './DirectorAssets';
 import {call} from './game';
 import {Portrait} from './pixel';
@@ -71,7 +73,7 @@ export function ConceptReview({job,builds}:{job:Job;builds:Builds}){
  </section>;
 }
 
-export function DirectorPlan({job,builds,inChat=false}:{job:Job;builds:Builds;inChat?:boolean}){
+export function DirectorPlan({job,builds,inChat=false,prepare,showFrames}:{job:Job;builds:Builds;inChat?:boolean;prepare?:(text:string)=>void;showFrames?:(task:number,plan:number)=>void}){
  const {board}=builds;
  const run=builds.get(job);
  const planning=isActive(job);
@@ -90,11 +92,17 @@ export function DirectorPlan({job,builds,inChat=false}:{job:Job;builds:Builds;in
  const complete=!reviewing&&!!items.length&&done===items.length&&!run.issue&&!run.active&&!run.stopped;
  const issue=run.issue||(!planning&&!items.length?(job.status==='review'?'The Director returned an incomplete plan. No tasks were started.':job.activity):'');
  const [err,setErr]=useState('');
+ const [showTasks,setShowTasks]=useState<boolean>();
+ const [full,setFull]=useState(false);
+ const expanded=showTasks??(!inChat||!complete);
  const stop=()=>run.active?builds.stop(run).catch(e=>setErr(String(e))):live&&board.command('cancel_job',live.id);
  const last=tasks[tasks.length-1];
  const verdict=complete&&last?.spec.role==='review'?jobLabel(last):undefined;
+ const report=last?.reply?.trim()||'';
+ const brief=report.split('\n').find(line=>verdict==='Needs fixes'&&/^[#*\s-]*FAIL\b/i.test(line))||report.split('\n')[0];
+ const summary=brief.length>300?brief.slice(0,300)+'…':brief;
  const state=reviewing?'Review concept art':pending?'Needs approval':run.stopped?'Stopped':planning?'Planning':issue?'Paused':complete?(verdict??'Team finished'):run.active?(running.length>1?running.length+' specialists active':live?stepName(items[tasks.indexOf(live)])+' working':'Checking files'):run.planOnly?'Plan ready':'Ready to continue';
- return <section className="build-card" data-plan={job.id} aria-label="Director progress">
+ return <section className="build-card" data-verdict={verdict} data-plan={job.id} aria-label="Director progress">
    <div className="build-head">
      <div><small className={pending||issue||verdict==='Needs fixes'||verdict==='Untested'?'attention':run.active||planning?'pulse':''} role="status">{state}</small>
        <strong>{taskTitle(job)}</strong><small className="model-caption">{job.spec.agent} · {modelStatus(job).model} · {job.spec.engine}</small></div>
@@ -104,7 +112,11 @@ export function DirectorPlan({job,builds,inChat=false}:{job:Job;builds:Builds;in
    {planning?<p className="build-note">Checking your game folder and organizing the team…</p>:
      !!items.length&&<div className="step-meter" aria-label={done+' of '+items.length+' tasks finished'}>{tasks.map((t,i)=><i key={i} className={finished(t)?'done':t&&isActive(t)?'live':''}/>)}</div>}
    {board.error&&live&&<p className="build-issue">{board.error}</p>}
-   {items.map((item,i)=>{
+   {!!items.length&&<button className="team-toggle" aria-expanded={expanded} onClick={()=>setShowTasks(!expanded)}>
+     <span>{expanded?'Hide assignments':'Show assignments'}</span>
+     <span>{run.planOnly?items.length+' planned':done+' of '+items.length+' complete'}</span>
+   </button>}
+   {expanded&&items.map((item,i)=>{
      const t=tasks[i];
      const planned=builds.route(roleKey(item),run.agent?{agent:run.agent,model:run.model??null}:job.spec);
      const model=t?modelStatus(t):null;
@@ -140,7 +152,21 @@ export function DirectorPlan({job,builds,inChat=false}:{job:Job;builds:Builds;in
    </div>)}
    {run.entry&&<p className="build-note">Game found · <code>{run.entry}</code></p>}
    {(issue||err)&&<p className="build-issue" role="alert">{issue||err}</p>}
-   {complete&&last&&<div className="build-summary"><b>{last.spec.role==='review'?'Playtest report':'Team report'}</b><Markdown text={last.reply.length>620?last.reply.slice(0,610)+'…':last.reply}/></div>}
+   {complete&&last&&<div className="build-outcome">
+     <div className="build-summary">
+       <div className="report-tools"><b>{verdict?'Playtest':'Team report'} #{last.id}</b>
+         {report&&<CopyText value={report} label="Copy report"/>}
+       </div>
+       <Markdown text={report?(full?report:summary):'No report text received.'}/>
+     </div>
+     <div className="report-actions">
+       {summary!==report&&<button className="deck-btn" aria-expanded={full} onClick={()=>setFull(!full)}>{full?'Summary':'Full report'}</button>}
+       {verdict&&showFrames&&<button className="deck-btn" onClick={()=>showFrames(last.id,job.id)}>Screenshots</button>}
+       {verdict&&prepare&&<button className="deck-btn" disabled={!!builds.active||!!builds.pending}
+         onClick={()=>prepare(verdict==='Needs fixes'?fixRequest(last.id):'Playtest the latest build again. Check progression, failure and retry, and capture any regressions.')}>
+         {verdict==='Needs fixes'?'Draft fixes':'Draft retest'}</button>}
+     </div>
+   </div>}
    {!run.active&&!live&&!reviewing&&!complete&&!!items.length&&job.spec.agent!=='imported'&&!run.testOnly&&
      <button className="deck-btn resume-build" disabled={!!builds.active} onClick={()=>{try{setErr('');builds.begin(job)}catch(e){setErr(String(e))}}}>{done||run.issue||run.stopped?'Continue build':'Run plan'}</button>}
  </section>;

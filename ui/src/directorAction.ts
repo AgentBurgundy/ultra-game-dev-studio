@@ -1,0 +1,38 @@
+import {artDecision,intent} from './design.ts';
+import {shouldInterview} from './planning.ts';
+import {queueCommand} from './workflow.ts';
+import {iterationKind} from './iteration.ts';
+
+type State={project:boolean;active:boolean;pending:boolean;paused:boolean;started:boolean;planned:boolean};
+export const draftLimit=8000;
+
+export function appendDraft(draft:string,text:string){
+  const combined=draft.trim()?draft.trimEnd()+'\n\n'+text:text;
+  return combined.length<=draftLimit?combined:undefined;
+}
+
+// The composer and the dispatcher must agree, especially for a follow-up
+// like "continue" after a conversation or a paused plan.
+export function directorAction(text:string,state:State,discuss=false){
+  const input=text.trim();
+  const {project,active,pending,paused,started,planned}=state;
+  const follow=/^(?:continue|resume|proceed|go ahead|carry on|keep going|do it|let['’]?s go)[.!]*$/i.test(input);
+  const approve=!discuss&&project&&pending&&artDecision(input);
+  const control=!discuss&&project?queueCommand(input):undefined;
+  const mode=discuss||follow&&!paused&&!pending&&!active?'chat':intent(input);
+  const interview=!discuss&&!control&&!approve&&shouldInterview(mode,input,planned,started);
+  const label=approve?'Approve art':control?control.team?'Stop team':'Remove task':
+    interview?'Plan together':mode==='chat'?'Send':!project?'Choose project':
+    mode==='test'?'Playtest':mode==='plan'?'Plan only':mode==='resume'?'Direct team':
+    iterationKind(input)?'Update game':'Build';
+  return {mode,interview,label,control,approve};
+}
+
+export function loadDraft(id:number){
+  try{return (localStorage.getItem('director-draft-'+id)||'').slice(0,draftLimit)}
+  catch{return ''}
+}
+export function saveDraft(id:number,text:string){
+  if(text)localStorage.setItem('director-draft-'+id,text.slice(0,draftLimit));
+  else localStorage.removeItem('director-draft-'+id);
+}

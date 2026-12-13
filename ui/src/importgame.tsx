@@ -57,11 +57,12 @@ export function ImportGame({agents,projects,done,close}:{agents:AgentStatus[];pr
           {agents.filter(a=>a.installed&&a.id!=='imported').map(a=><option key={a.id} value={a.id}>{a.name}</option>)}<option value="imported">Bring a local ACP agent…</option>
         </select></label>
         {agent==='imported'&&<><p>Choose a trusted local executable after import. It runs with your local permissions when launched. Cancel to keep the local map.</p><label>Startup<select onChange={e=>setAcp(e.target.value==='acp')}><option value="">Direct stdio</option><option value="acp">Pass acp argument</option></select></label></>}
+        {!agent&&<p>Open in Director to polish gameplay, add a level or run a playtest. Agents start only when you send a request.</p>}
         {agent&&<p>Review the agent brief before launching. The brief requests a read-only audit.</p>}
       </>}
       {error&&<div className="deck-error">{error}</div>}
       <div className="deck-actions"><button className="deck-btn" disabled={busy} onClick={close}>Cancel</button>
-        <button className="launch" disabled={busy||!path.trim()||!!game&&!existing&&!name.trim()} onClick={()=>game?save():inspect(path)}>{busy?'Working…':!game?'Scan folder':agent?'Open & review brief':existing?'Open project':'Import project'}</button>
+        <button className="launch" disabled={busy||!path.trim()||!!game&&!existing&&!name.trim()} onClick={()=>game?save():inspect(path)}>{busy?'Working…':!game?'Scan folder':agent?'Open & review brief':'Open in Director'}</button>
       </div>
     </div>
   </dialog>

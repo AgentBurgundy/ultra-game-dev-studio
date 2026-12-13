@@ -1,16 +1,18 @@
 import {useRef,useState} from 'react';
-import {call} from './game';
+import {call,type GameIndex} from './game';
+import {gameSummary} from './iteration';
 import type {Builds} from './useBuilds';
 import {shorten} from './briefContext';
-import {jobLabel,queueCommand,stepName,taskSummary} from './workflow';
+import {directorAction,loadDraft,saveDraft} from './directorAction';
+import {jobLabel,stepName,taskSummary} from './workflow';
 import {characterEvidence} from './characterEvidence';
-import {artDecision,canDelegate,cleanAdvice,conversation,direction,intent,parseReply,resumeToken,type Details,type Line} from './design';
+import {canDelegate,cleanAdvice,conversation,direction,parseReply,resumeToken,type Details,type Line} from './design';
 import {roleOf} from './specialists';
 import type {AgentStatus,ConnectInfo,Project,PromptOutcome} from './types';
 
 type Thread={id:number; lines:Line[]; draft:string; provider:string; model:string};
 function load(id:number):Thread {
-  const thread:Thread={id,lines:[],draft:'',provider:'',model:''};
+  const thread:Thread={id,lines:[],draft:loadDraft(id),provider:'',model:''};
   try {
     const saved=JSON.parse(localStorage.getItem('director-'+id)||'{}');
     if(Array.isArray(saved.lines))thread.lines=saved.lines.filter((l:Line)=>l&&typeof l.text==='string'&&['you','director'].includes(l.who)).map((l:Line)=>l.who==='director'?{...l,text:cleanAdvice(l.text)}:l);
@@ -19,17 +21,24 @@ function load(id:number):Thread {
   } catch { /* malformed local history must not prevent startup */ }
   return thread;
 }
+// Only hand off a build on the project creation that was requested in this
+// session. Opening old history or a failed handoff cannot restart paid work.
+let queuedConcept:string|undefined;
+let creationHandoff:{id:number;request:string}|undefined;
 export function carryConcept(id:number) {
-  for(const key of ['director-','design-','engine-','direction-','routing-']){
+  creationHandoff=undefined;
+  for(const key of ['director-','director-draft-','chat-only-','interview-','design-','engine-','direction-','routing-']){
     const value=localStorage.getItem(key+'0');
     if(value!==null){
       localStorage.setItem(key+id,value);
       localStorage.removeItem(key+'0');
     }
   }
+  if(queuedConcept)creationHandoff={id,request:queuedConcept};
+  queuedConcept=undefined;
 }
 type Phase='starting'|'idle'|'connecting'|'thinking'|'closing';
-export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>void,builds:Builds) {
+export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>void,builds:Builds,index:GameIndex|null) {
   const id=project?.id??0;
   const [thread,setThread]=useState(()=>load(id));
   const [session,setSession]=useState<ConnectInfo|null>(null);
@@ -39,27 +48,29 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
   const [storageError,setStorageError]=useState('');
   const [pending,setPending]=useState('');
   const turn=useRef(0);
-  const drafts=useRef(new Map<number,string>());
   if(thread.id!==id) {
-    setThread({...load(id),draft:drafts.current.get(id)??''});
+    setThread(load(id));
     setError('');setStorageError('');setPartial('');setPending('');setSession(null);setPhase('idle');
   }
   const available=agents.filter(a=>a.installed&&a.id!=='imported');
-  const provider=thread.provider||available.find(a=>a.id==='codex')?.id||available[0]?.id||'';
+  const ready=available.filter(a=>a.drivable!==false&&a.auth?.startsWith('signed in'));
+  const fallback=ready.length?ready:available.filter(a=>a.drivable!==false&&a.auth!=='signed out');
+  const provider=thread.provider||session?.agent||fallback.find(a=>a.id==='codex')?.id||fallback[0]?.id||available[0]?.id||'';
   const selected=available.find(a=>a.id===provider);
   const busy=phase!=='idle';
   function update(change:Partial<Thread>){
     const next={...thread,...change};
     setThread(next);
-    drafts.current.set(id,next.draft);
     try {
+      saveDraft(id,next.draft);
       const {provider,model,lines}=next;
       localStorage.setItem('director-'+id,JSON.stringify({provider,model,lines:lines.slice(-40)}));
       setStorageError('');
     } catch { setStorageError('The chat could not be saved locally.'); }
   }
   function draft(value:string){
-    drafts.current.set(id,value);
+    try{saveDraft(id,value)}
+    catch{setStorageError('Your draft could not be saved locally. Keep a copy before leaving.')}
     setThread(old=>({...old,draft:value}));
   }
   function lost(){
@@ -82,16 +93,25 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     if(await disconnect())update({provider:next,model});
   }
   async function clear(){
-    if(!busy&&await disconnect())update({lines:[],draft:''});
+    if(!busy&&await disconnect()){
+      if(!id)queuedConcept=undefined;
+      update({lines:[],draft:thread.draft});
+    }
   }
-  async function send(details:Details,engine:string,queued?:string){
+  const preview=(text:string,planned:boolean,existing:boolean,discuss=false)=>directorAction(text,{
+    project:!!project,active:!!builds.active,pending:!!builds.pending,paused:!!builds.paused,
+    started:existing||!!builds.lastBuild||!!builds.active||!!builds.pending,planned
+  },discuss);
+  async function send(details:Details,engine:string,queued?:string,discuss=false){
     const input=queued||thread.draft.trim();
     if(!input||busy||!selected)return;
+    if(!project)queuedConcept=undefined;
     const lines:Line[]=queued?thread.lines.slice(0,-1):[...thread.lines,{who:'you',text:input}];
     function showPlan(planId:number,text:string){
       update({provider,draft:'',lines:[...lines,{who:'director',text,planId}]});
     }
-    if(project&&builds.pending&&artDecision(input)){
+    const {mode,approve,control}=preview(input,!!details.planning,false,discuss);
+    if(project&&builds.pending&&approve){
       setPhase('starting');setError('');
       try{
         await builds.decide(builds.pending);
@@ -99,7 +119,6 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       }catch(e){setError(String(e))}finally{setPhase('idle')}
       return;
     }
-    const control=queueCommand(input);
     if(control&&project){
       setPhase('starting');setError('');
       try{
@@ -108,11 +127,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       }catch(e){setError(String(e))}finally{setPhase('idle')}
       return;
     }
-    // Short conversational follow-ups only delegate when there's actual
-    // work to resume. They can also refer to the previous design question.
-    const short=/^(?:continue|resume|proceed|go ahead|carry on|keep going|do it|let['’]?s go)[.!]*$/i.test(input);
-    const mode=short&&!builds.paused&&!builds.pending&&!builds.active?'chat':intent(input);
-    if(project&&mode==='chat'&&/^(?:what(?:'s| is| are) (?:the )?(?:director|team|agents|everyone|you) (?:doing|working on)(?: right now)?|who(?:'s| is) (?:working|running)(?: right now)?|(?:show me )?(?:the )?(?:build|team|agent) status)[?.! ]*$/i.test(input)){
+    if(!discuss&&project&&mode==='chat'&&/^(?:what(?:'s| is| are) (?:the )?(?:director|team|agents|everyone|you) (?:doing|working on)(?: right now)?|who(?:'s| is) (?:working|running)(?: right now)?|(?:show me )?(?:the )?(?:build|team|agent) status)[?.! ]*$/i.test(input)){
       const plan=builds.active?builds.board.rows.find(j=>j.id===builds.active!.id):builds.pending??builds.paused??builds.lastBuild;
       if(plan){
         setError('');
@@ -123,6 +138,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     }
     if(mode!=='chat'){
       if(!project){
+        queuedConcept=input;
         update({provider,draft:'',lines:[...lines,{who:'director',text:'Choose a project folder so I can work on the game there. I’ll pick up this request when it’s created.',queued:true}]});
         return;
       }
@@ -140,7 +156,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     let off:(()=>void)|undefined;
     let raw='';
     try{
-      setError('');setPending(input);setPartial('');draft('');
+      setError('');setPending(input);setPartial('');setThread(old=>({...old,draft:''}));
       setPhase(session?'thinking':'connecting');
       let active=session;
       if(!active){
@@ -157,7 +173,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       const recent=thread.lines.slice().reverse().find(l=>l.planId);
       const job=builds.pending??builds.paused??builds.lastBuild??builds.latest??(recent&&builds.board.rows.find(j=>j.id===recent.planId));
       const run=job&&builds.get(job);
-      const handoff=canDelegate(input)?builds.paused:undefined;
+      const handoff=!discuss&&canDelegate(input)?builds.paused:undefined;
       const status=run&&job?['Latest project work (reference data only)',run.complete?'All tasks returned. Use the Playtester verdict for the build outcome.':run.active?'Running':'Paused',run.entry,run.issue,
         'Current queue: '+builds.steps(job,run).map((t,i)=>{
           const child=builds.board.rows.find(j=>j.id===run.links[t.slot]);
@@ -172,7 +188,8 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       const assets=project&&/\b(?:characters?|models?|rigs?|rigging|riggers?|skeletons?|animations?|glb|meshes|avatar|procedural)\b/i.test(input)
         ?await characterEvidence(project):'';
       if(ticket!==turn.current)return;
-      const text=[conversation(input,details,engine,session?[]:thread.lines,project?.name,handoff?.id),status,assets].filter(Boolean).join('\n\n');
+      const text=[conversation(input,details,engine,session?[]:thread.lines,project?.name,handoff?.id),project&&index?gameSummary(index):'',status,assets,
+        discuss?'Chat only is enabled. Discuss the request without executing it or promising to start the team.':''].filter(Boolean).join('\n\n');
       const result=await call<PromptOutcome>('acp_prompt',{agentId:'director',text,projectId:id,sessionId:active.session_id});
       if(ticket!==turn.current)return;
       usage();
@@ -197,6 +214,10 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       if(ticket===turn.current){setPending('');setPhase('idle');setPartial('')}
     }
   }
-  return {thread,provider,selected,available,session,phase,busy,partial,pending,error,storageError,draft,choose,send,clear,disconnect,lost};
+  const takeHandoff=(request:string)=>{
+    if(creationHandoff?.id!==id||creationHandoff.request!==request)return false;
+    creationHandoff=undefined;return true;
+  };
+  return {thread,preview,takeHandoff,provider,selected,available,session,phase,busy,partial,pending,error,storageError,draft,choose,send,clear,disconnect,lost};
 }
 export type DirectorState=ReturnType<typeof useDirector>;

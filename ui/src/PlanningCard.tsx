@@ -2,10 +2,11 @@ import {useEffect,useRef,useState} from 'react';
 import {chapters,cleanAnswers,visibleQuestions,type Answers} from './planning';
 import {Portrait} from './pixel';
 
-type Props={initial:Answers;action:string;cancel:()=>void;finish:(answers:Answers)=>void};
-export function PlanningCard({initial,action,cancel,finish}:Props){
-  const [page,setPage]=useState(0);
+type Props={initial:Answers;startPage?:number;remember?:(answers:Answers,page:number)=>void;action:string;cancel:()=>void;finish:(answers:Answers)=>void};
+export function PlanningCard({initial,startPage=0,remember,action,cancel,finish}:Props){
+  const [page,setPage]=useState(startPage);
   const [answers,setAnswers]=useState(initial);
+  useEffect(()=>{remember?.(answers,page)},[answers,page]);
   const heading=useRef<HTMLHeadingElement>(null);
   useEffect(()=>{heading.current?.focus({preventScroll:true});heading.current?.parentElement?.scrollTo(0,0)},[page]);
   const change=(key:string,value:string)=>{
@@ -17,10 +18,12 @@ export function PlanningCard({initial,action,cancel,finish}:Props){
   const last=page===chapters.length-1;
   return <section className="brief-interview" aria-label="Plan with the Director">
     <header><Portrait role="orchestrator" size={34}/><strong>Director</strong><span>{page+1} / {chapters.length}</span></header>
-    <div className="brief-progress">{chapters.map((chapter,i)=><i key={chapter.title} data-done={i<=page}/>)}</div>
+    <nav className="brief-progress" aria-label="Planning sections">{chapters.map((chapter,i)=>
+      <button key={chapter.title} onClick={()=>setPage(i)} title={chapter.title} aria-label={chapter.title} aria-current={page===i?'step':undefined} data-done={i<page}/>
+    )}</nav>
     <div className="brief-questions">
       <h2 ref={heading} tabIndex={-1}>{chapters[page].title}</h2>
-      <p>Answer what matters to you. I can choose the rest. Ads are off unless you opt in.</p>
+      <p>Skip any question. I’ll choose the rest. Ads stay off unless you opt in.</p>
       {visibleQuestions(page,answers).map(q=>{
         const value=answers[q.key]||'';
         const choices=q.key!=='engine'?q.choices:answers.release==='Roblox'?['Roblox']:answers.release?q.choices.filter(v=>v!=='Roblox'):q.choices;

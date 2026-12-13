@@ -44,6 +44,16 @@
   <br><sub>The Director workspace with a sample project and simulated provider data.</sub>
 </p>
 
+## Keep working on an existing game
+
+Choose **Import game** and select the source folder. **Local scan only** opens the Director without starting an agent. Studio works in that folder, so keep a backup or a clean commit.
+
+- Pick **Polish gameplay**, **Add a level** or **Playtest** for an editable request. In an ongoing chat, use **+** beside the provider. The send button shows what Studio will do. Turn on **Chat only** to talk through a change without dispatching the team.
+- Press **Ctrl+K** or **⌘ K** to find a page, project or indexed file. Use **Draft change** in a file preview to bring its path into the Director.
+- Expand **Full report** for test evidence. Use **Screenshots** to see frames from that run. Pin one and choose another to compare. **Draft fixes** references a failed report and leaves the request open for editing.
+
+For example, try *Polish the rooftop landing. Keep the jump arc and controls. Compare the landing before and after, then test the checkpoint and retry.* Or try *Add a second rooftop level with a moving train. Keep level one intact and test the transition in both directions.*
+
 ## Meet the crew
 
 <img src="docs/brand/crew.png" width="100%" alt="The 22 pixel portraits of the Director, artists, engineers, designers and playtester">
@@ -58,7 +68,7 @@ The Director picks specialists for your game. Independent tasks can run together
 | Extend a game | Use **Import game** on the source folder. Start with **Local scan only** or review the optional read-only audit. Ask the Director to fix a specific interaction or add a level. |
 | Set the look | Review reference sheets in chat. Approve the art or describe what to change before modeling or sprite work starts. |
 | See what’s being built | Open **Assets** for models, images and shaders. Use **Command deck** to inspect individual assignments. |
-| Try the latest build | Choose **Play latest** when Studio finds a game entry point. Check **Playtests** for captured frames and reports. |
+| Try the latest build | Choose **Play latest** when Studio finds a game entry point. Open the Director’s **Playtests** tab for captured frames and the build card for the report. |
 
 ### Unity projects
 
@@ -70,7 +80,7 @@ Select **Unity** in the interview or in **Game details**. Studio looks for the s
 
 ### Working locally
 
-Studio stores project records and chat history locally. Agent turns send relevant context to the selected providers and can incur usage charges. Automatic selection can use different providers for different roles. Pin the team to a provider to keep work with that provider. Capabilities vary by provider. Generated reference sheets need image generation access.
+Studio stores project records, Director messages, unsent drafts and unfinished planning answers locally. Cancel the planning questions to discard that planning draft. Agent turns send relevant context to the selected providers and can incur usage charges. Automatic selection can use different providers for different roles. Pin the team to a provider to keep work with that provider. Capabilities vary by provider. Generated reference sheets need image generation access.
 
 Agents can modify files and run commands. Use a dedicated folder or a version-controlled checkout and review permission requests before approving them. Removing a project from Studio clears its local records and leaves the game files on disk.
 

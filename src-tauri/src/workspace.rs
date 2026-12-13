@@ -15,6 +15,7 @@ pub fn kind(path:&Path)->Option<&'static str> {
         "anim"|"controller"|"avatar"=>"Animation",
         "glsl"|"vert"|"frag"|"shader"|"wgsl"|"hlsl"=>"Shader",
         "html"=>"Web",
+        "css"=>"Stylesheet",
         _ if sources::source(path)=>"Script",
         _=>return None
     })
@@ -75,7 +76,7 @@ pub fn index(root:&Path)->Result<Index,String>{
 }
 
 pub fn asset(root:&Path,rel:&str)->Result<Vec<u8>,String>{
-    if !matches!(kind(Path::new(rel)),Some("Image"|"GLB")){return Err("Select an image or embedded GLB.".into());}
+    if !matches!(kind(Path::new(rel)),Some("Image"|"GLB"|"Audio")){return Err("Select an image, audio file or embedded GLB.".into());}
     let path=sources::resolve(root,rel)?;
     let mut buf=vec![];
     let limit=32*1024*1024;
@@ -134,6 +135,9 @@ fn indexes_existing_projects_without_executing_code(){
     assert!(asset(&root,"../a.png").is_err());
     assert!(asset(&root,"src/game.ts").is_err());
     assert_eq!(asset(&root,"src/demo.png").unwrap(),b"fixture");
+    std::fs::write(dir.join("music.ogg"),b"fixture").unwrap();
+    assert_eq!(asset(&root,"src/music.ogg").unwrap(),b"fixture");
+    assert!(asset(&root,"../music.ogg").is_err());
     let store=Store::open(&root.join("db")).unwrap();
     let id=store.create_project("test",root.to_str().unwrap()).unwrap().id;
     assert!(override_for(&store,id,"imported").is_err());

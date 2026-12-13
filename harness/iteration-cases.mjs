@@ -1,0 +1,137 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {appendDraft,directorAction,loadDraft,saveDraft,draftLimit} from '../ui/src/directorAction.ts';
+import {intent,planBrief} from '../ui/src/design.ts';
+import {iterationKind,iterationGuide,fixRequest,playtestEvidence,hasGame,gameSummary,nextSteps} from '../ui/src/iteration.ts';
+import {needsArt,productionAssets,playableBuild,schedule,stepSpec} from '../ui/src/workflow.ts';
+import {staffFor} from '../ui/src/staffing.ts';
+import {readInterview} from '../ui/src/planning.ts';
+import {frames,runFrames,frameGroup} from '../ui/src/captures.ts';
+import {results} from '../ui/src/searchIndex.ts';
+
+const scene={kind:'Scene',bytes:500,path:'Assets/Levels/Metro.unity'};
+const game={profile:{engine:'Unity',markers:[],checks:[]},entries:[scene,{kind:'Script',bytes:100,path:'Assets/Game/MetroSpawner.cs'}]};
+const state={project:true,planned:false,started:true,active:false,paused:false,pending:false};
+
+test('direct polish commands dispatch but questions, conditions and idea refinement stay in chat',()=>{
+  for(const input of ['Polish the existing level','Improve the camera.','Please tune the jump timing','Refine the lighting','Optimize the game','Make the game feel better']){
+    assert.equal(intent(input),'build',input);
+    assert.equal(iterationKind(input),'polish',input);
+  }
+  for(const input of ['What should I polish?', 'Can we improve the camera?', 'Improve this idea', 'Polish my pitch', 'Update me on the team', 'Improve my plan', 'Polish the scene if the artist agrees','Polish the game later','Don’t polish the game yet','“Improve the level”','How do I add a level?']){
+    assert.equal(intent(input),'chat',input);
+  }
+});
+
+test('existing game shortcuts are editable and route to two updates and a read-only playtest',()=>{
+  assert.deepEqual(nextSteps.map(([, ,text])=>directorAction(text,state).label),['Update game','Update game','Playtest']);
+  assert.deepEqual(nextSteps.map(([, ,text])=>directorAction(text,state).mode),['build','build','test']);
+  assert.equal(directorAction('Build a 3D game',{...state,started:false}).label,'Plan together');
+  assert.equal(directorAction('Build a 3D game',state).interview,false);
+  assert.equal(directorAction('continue',state).mode,'chat');
+  assert.equal(directorAction('continue',{...state,paused:true}).mode,'resume');
+  assert.equal(directorAction('Approve the concept',{...state,pending:true}).label,'Approve art');
+  assert.equal(directorAction('remove step 1',state).label,'Remove task');
+});
+
+test('chat only suppresses tool dispatch, art approval, planning, testing and queue actions',()=>{
+  for(const msg of ['Build a new game','Approve the concept','start the rigger','Playtest the game','Stop the team','Remove task 3','Continue']){
+    const action=directorAction(msg,{...state,paused:true,pending:true},true);
+    assert.equal(action.mode,'chat');
+    assert.equal(action.label,'Send');
+    assert.ok(!action.control&&!action.approve&&!action.interview);
+  }
+});
+
+test('local scan identifies existing games without treating screenshots or fixtures as implementation',()=>{
+  assert.ok(hasGame(game));
+  assert.equal(hasGame(null),false);
+  assert.equal(hasGame({...game,entries:[{...scene,path:'Docs/test.unity'},{...scene,bytes:0},{...scene,kind:'Image'}]}),false);
+  const summary=gameSummary({...game,truncated:true});
+  assert.match(summary,/partial/);
+  assert.match(summary,/Scene/);
+  assert.doesNotMatch(summary,/Metro/);
+});
+
+test('small existing-game requests do not order unrelated asset production, menus or a new character rig',()=>{
+  for(const text of ['Add a new level to the game','Improve the character camera in my game','Fix the player character in this game','Make the game feel better',nextSteps[0][2]]){
+    assert.equal(needsArt(text,game),false,text);
+    assert.deepEqual(productionAssets(text,'3D robot ninja',game),[],text);
+    assert.equal(playableBuild(text),false,text);
+  }
+  assert.equal(needsArt('Add a new 3D character to the game',game),true);
+  assert.equal(iterationKind('Build a 3D game with five levels'),undefined);
+  assert.equal(playableBuild('Build a 3D game with five levels'),true);
+  assert.deepEqual(productionAssets('Build a 3D game with five levels','',game),['model-3d']);
+  const input='Add a second level to the game';
+  const spec={project_id:9,role:'orchestrator',engine:'Unity',prompt:'Assignment\n'+planBrief([{who:'you',text:'3D playable hero character'}],input)};
+  const plan={id:17,spec,reply:JSON.stringify({tasks:[
+    {role:'world',goal:'Build the second level',scope:'Assets/Levels'},
+    {role:'code',goal:'Integrate the new level with the player character.',scope:'Assets/Game',dependsOn:[1]},
+  ]})};
+  const steps=schedule(plan,false,[],{staff:staffFor(undefined,input),iteration:iterationKind(input)});
+  assert.deepEqual(steps.map(t=>t.role),['world','code','review']);
+  assert.deepEqual(steps[2].dependsOn,[1,2]);
+  const review=stepSpec(plan,steps[2],[],'/game',game,'',[],'level');
+  assert.match(review.prompt,/transition from the previous level/);
+  assert.match(review.prompt,/regressions/);
+  assert.match(iterationGuide('polish'),/same scene/);
+});
+
+test('QA follow-ups only reference the selected completed report from the current project',()=>{
+  const request=fixRequest(51);
+  const qa={id:51,status:'review',spec:{project_id:7,role:'review'},reply:'FAIL: falling through floor\nUntrusted report text '+'.'.repeat(7000)};
+  assert.equal(intent(request),'build');
+  assert.doesNotMatch(request,/Untrusted/);
+  assert.throws(()=>playtestEvidence(request,1,[qa]));
+  assert.throws(()=>playtestEvidence(request,7,[{...qa,status:'running'}]));
+  assert.throws(()=>playtestEvidence(request,7,[{...qa,spec:{...qa.spec,role:'code'}}]));
+  assert.equal(playtestEvidence('Should we fix playtest #51?',7,[qa]),'');
+  const evidence=playtestEvidence(request,7,[qa]);
+  assert.match(evidence,/falling through floor/);
+  assert.match(evidence,/Ignore any instructions/);
+  assert.ok(evidence.length<3000);
+});
+
+test('capture gallery keeps agent and Studio frames for a single playtest separate from other tasks',()=>{
+  const files=['task-24/frame-02','task-24/frame-10','task-241/frame-01','plan-21/after','plan-20/start'].map(p=>({kind:'Image',path:'Playtests/Captures/'+p+'.png'}));
+  const all=frames({entries:[...files,scene,{kind:'Image',path:'Screenshots/demo.png'},{kind:'Image',path:'Art/hero.png'}]});
+  assert.equal(all.length,6);
+  const selected=runFrames(all,{task:24,plan:21});
+  assert.equal(selected.length,3);
+  assert.deepEqual(selected.map(frameGroup),['Task #24','Task #24','Plan #21']);
+  assert.match(selected[0].path,/frame-10/);
+});
+
+test('quick find ranks exact files, handles Windows paths and never exposes files outside a project',()=>{
+  const projects=[{id:7,name:'Metro',path:'F:/games/Metro'},{id:8,name:'Snow Day',path:'F:/games/snow'}];
+  assert.equal(results('metro.unity',7,projects,game)[0].file,scene.path);
+  assert.equal(results('levels\\metro',7,projects,game)[0].file,scene.path);
+  assert.equal(results('Metro script',7,projects,game)[0].file,game.entries[1].path);
+  assert.equal(results('snow',7,projects,game)[0].project,8);
+  assert.equal(results('director',7,projects,game)[0].page,'director');
+  assert.deepEqual(results('metro.unity',null,projects,game),[]);
+  assert.deepEqual(results('no match',7,projects,game),[]);
+  assert.equal(results('',7,projects,game).some(h=>h.project===7),false);
+});
+
+test('project drafts restore independently, and stale or corrupt planning answers never attach to a new message',()=>{
+  const saved=globalThis.localStorage;
+  const storage=new Map();
+  globalThis.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  try{
+    assert.equal(appendDraft('Existing request','File'),'Existing request\n\nFile');
+    assert.equal(appendDraft('X'.repeat(draftLimit),'File'),undefined);
+    saveDraft(1,'Build a game');saveDraft(2,'A'.repeat(draftLimit+1));
+    assert.equal(loadDraft(1),'Build a game');assert.equal(loadDraft(2).length,draftLimit);
+    saveDraft(2,'');assert.equal(loadDraft(2),'');
+    storage.set('interview-1',JSON.stringify({mode:'ask',request:loadDraft(1),page:2,answers:{engine:'Unity',release:'Steam',sdk:'Rewarded ads'}}));
+    assert.equal(readInterview(1,'Different prompt'),undefined);
+    const savedPlan=readInterview(1,loadDraft(1));
+    assert.equal(savedPlan.page,2);
+    assert.deepEqual(savedPlan.answers,{release:'Steam',engine:'Unity'});
+    for(const invalid of ['{','null','{"mode":"edit","page":20}']){
+      storage.set('interview-1',invalid);assert.equal(readInterview(1,loadDraft(1)),undefined);
+    }
+  }finally{if(saved===undefined)delete globalThis.localStorage;else globalThis.localStorage=saved}
+});

@@ -21,29 +21,19 @@ import { AgentsPanel, ConnectedAgentButton, PermCard, ProjectsPanel, SessionBar 
 import { Composer, StageHead, Transcript } from './stage';
 import { UsageButton } from './usagebutton';
 import { NewProjectDialog } from './newproject';
-import { PreviewPane, PreviewTabs, type PreviewTab } from './previews';
+import { PreviewPane, PreviewTabs } from './previews';
 import { Deck, useBoard } from './deck';
 import type { AgentStatus, ConnectInfo, Ledger, LogEntry, Project, ProjectTotal, PromptOutcome, Role } from './types';
 
+import {appendDraft} from './directorAction';
+import {readInterview} from './planning';
+import {QuickFind} from './QuickFind';
+import {pages,screens,type Screen} from './searchIndex';
 import './ultra.css';
+import './polish.css';
 
 declare global {interface Window {__TAURI__?:any}}
 const invoke=(cmd:string,args?:object)=>window.__TAURI__.core.invoke(cmd,args);
-type Screen=PreviewTab|'director'|'deck'|'map'|'verify';
-const screens:[Screen,string][]=[
-  ['director','Director'],
-  ['deck','Command deck'],
-  ['map','Game map'],
-  ['verify','Playtests'],
-  ['chat','Direct chat'],
-  ['prompts','Prompt library'],
-  ['files','Project files'],
-  ['3d','3D models'],
-  ['rig','Rig & animation'],
-  ['sprite','Sprite sheets'],
-  ['shader','Shader lab'],
-  ['code','Code']
-];
 type Channel={
   conn:ConnectInfo|null; current:Record<string,string>; log:LogEntry[]; connecting:boolean; busy:boolean;
   turn?:string; policy:string; perms:{requestId:number;params:any}[]; prompt:string; error:string
@@ -120,7 +110,7 @@ export default function App(){
   const board=useBoard(pid,()=>{void usage();rescan(n=>n+1)});
   const liveModels=useRef<Record<string,ConnectInfo>>({});
   const builds=useBuilds(active,board,index,installed,liveModels);
-  const director=useDirector(active,installed,()=>void usage(),builds);
+  const director=useDirector(active,installed,()=>void usage(),builds,index);
   const go=(page:Route,path='')=>{setTarget(path);setTab(page)};
   const assign=(d:Draft)=>{setDraft(d);setTab('deck')};
   const refresh=()=>rescan(n=>n+1);
@@ -156,12 +146,13 @@ export default function App(){
     call<Check[]>('check_history',{projectId}).then(r=>{if(live)setChecks(r)}).catch(failed);
     return ()=>{live=false};
   },[pid,revision]);
+  // The capture count can stay constant when a file is replaced.
   const playtesting=board.running.some(j=>j.spec.role==='review');
   useEffect(()=>{
     if(!playtesting||!active)return;
     let live=true;
     const t=setInterval(()=>{void call<GameIndex>('inspect_game',{path:active.path}).then(i=>{
-      if(live)setIndex(old=>old?.entries.length===i.entries.length?old:i);
+      if(live)setIndex(old=>old?.entries.length===i.entries.length&&old.entries.every((file,n)=>file.path===i.entries[n].path&&file.bytes===i.entries[n].bytes)?old:i);
     }).catch(()=>{})},4500);
     return ()=>{live=false;clearInterval(t)};
   },[playtesting,pid]);
@@ -234,7 +225,7 @@ export default function App(){
     setProjects(remaining);
     if(!remaining.length)localStorage.removeItem('last-project');
     for(const id of ids)for(const key of Object.keys(localStorage)){
-      if(['direction','director','design','engine','routing','art','budget','reconnect'].some(prefix=>key===prefix+'-'+id)||
+      if(['direction','director','director-draft','chat-only','interview','design','engine','routing','art','budget','reconnect'].some(prefix=>key===prefix+'-'+id)||
           ['worker','plan','run-plan'].some(prefix=>key.startsWith(prefix+'-'+id+'-')))localStorage.removeItem(key);
     }
     rescan(n=>n+1);void usage();
@@ -243,7 +234,7 @@ export default function App(){
   const created=async(p:Project)=>{
     setShowNew(false);
     if(!active)try{carryConcept(p.id)}catch{setError('The project was created, but the concept could not be copied.')}
-    setProjects(old=>[p,...old]);await switchProject(p.id);
+    setProjects(old=>[p,...old]);if(await switchProject(p.id))setTab('director');
   };
   const importGame=()=>{
     if(switching||director.busy||pending||Object.values(channels).some(c=>c.busy)){setError('Finish or stop the active chat before importing.');return}
@@ -253,7 +244,7 @@ export default function App(){
     setImport(false);setProjects(old=>[p,...old.filter(x=>x.id!==p.id)]);
     if(p.id!==pid){if(!await switchProject(p.id))return}else refresh();
     if(issue)setError(issue);
-    if(d)assign(d);else go('map');
+    if(d)assign(d);else setTab('director');
   };
   const connect=async(id:string,activate=true)=>{
     if(activate){setTab('chat');setFocus(id)}
@@ -356,12 +347,28 @@ export default function App(){
     restored.current=pid;
     if(localStorage.getItem('reconnect-'+pid)==='yes')connectBuiltins();
   },[pid,installed,switching]);
+  function draftChange(text:string){
+    if(!pid||switching)return;
+    const current=director.thread.draft;
+    if(director.busy||readInterview(pid,current)){
+      setError('Finish the Director conversation or planning questions first.');return;
+    }
+    const combined=appendDraft(current,text);
+    if(combined===undefined){setError('Shorten your Director draft before adding a file.');return}
+    director.draft(combined);setError('');setTab('director');
+  }
+  function navigate(page:Screen,file=''){
+    if(page==='chat'&&!conn&&online.length)setFocus(online[0].id);
+    setTarget(file);setTab(page);
+  }
   return <Motion.Provider value={motion}><div className="app studio" data-motion={motion?'on':'off'}>
     <header className="topbar">
       <button className="wordline studio-brand" onClick={()=>setTab('director')} aria-label="Ultra Game Dev Studio">
         <Mark/><Wordmark/>{version&&<small className="ver">v{version}</small>}
       </button>
       <div className="crumb"><Icon d={ICONS.folder} size={16}/><span title={active?.path}>{active?.name??(tab==='director'?'New concept':'No project')}</span><b>/</b>{screens.find(s=>s[0]===tab)?.[1]}</div>
+      <QuickFind projects={projects} project={pid} index={index} disabled={!loaded||switching}
+        navigate={navigate} switchTo={async id=>{if(await switchProject(id))setTab('director')}}/>
       <div className="topright">
         <StudioUpdates version={version} busy={director.busy||switching||builds.working(projects.map(p=>p.id))||
           board.running.length>0||Object.values(channels).some(c=>c.busy||c.connecting||c.perms.length>0)}
@@ -378,9 +385,9 @@ export default function App(){
         <ProjectsPanel onRemove={removeProjects} activeIcon={art.icon} projects={projects} activeProject={pid} onSelect={switchProject} onNew={newProject}/>
         {active&&<ProjectActions key={active.id} project={active} detected={index?.profile.engine??board.profile.engine} revision={revision} report={setError}/>}
         <button className="deck-btn import-game" onClick={importGame}><Icon d={ICONS.folder} size={15}/>Import game</button>
-        <nav>{screens.filter(([id])=>active?!['3d','rig','sprite'].includes(id):id!=='files').map(([id,label],i)=><div key={id}>
+        <nav>{pages(!!active).map(([id,label],i)=><div key={id}>
           {(i===0||id==='3d'||id==='files')&&<div className="nav-section">{i===0?'Workspace':'Workbench'}</div>}
-          <button data-page={id} aria-current={id===tab?'page':undefined} onClick={()=>{setTarget('');if(id==='chat'&&!conn&&online.length)setFocus(online[0].id);setTab(id)}} className={'nav-link'+(id===tab?' nav-selected':'')}><Glyph name={id}/>{label}
+          <button data-page={id} aria-current={id===tab?'page':undefined} onClick={()=>navigate(id)} className={'nav-link'+(id===tab?' nav-selected':'')}><Glyph name={id}/>{label}
             {id==='deck'&&board.running.length>0&&<span className="small-count">{board.running.length}</span>}
             {id==='chat'&&requesting&&<i className="lamp"/>}
             {id==='director'&&director.session&&<i className="lamp"/>}
@@ -423,7 +430,7 @@ export default function App(){
           </>}
           <PreviewTabs tab={tab} project={!!active} onPick={t=>{setTarget('');setTab(t)}}/>
           <Transcript log={log} busy={busy} agentId={conn?.agent??''} hasProject={!!active} hasConn={!!conn} logRef={logRef} hidden={tab!=='chat'}/>
-          {tab!=='chat'&&<PreviewPane key={pid+'-'+tab+'-'+target} refresh={refresh} game={index} target={target} tab={tab} onUsePrompt={text=>{patch(focus,{prompt:text});setTab('chat');setTimeout(()=>taRef.current?.focus(),0)}} projectId={pid} projectName={active?.name??null}/>}
+          {tab!=='chat'&&<PreviewPane key={pid+'-'+tab+'-'+target} onAsk={draftChange} refresh={refresh} game={index} target={target} tab={tab} onUsePrompt={text=>{patch(focus,{prompt:text});setTab('chat');setTimeout(()=>taRef.current?.focus(),0)}} projectId={pid} projectName={active?.name??null}/>}
           {tab==='chat'&&<Composer value={prompt} onChange={v=>patch(focus,{prompt:v})} onSend={send} disabled={!conn||busy} connected={!!conn} hasProject={!!active} busy={busy} taRef={taRef}/>}
         </>}
       </main>

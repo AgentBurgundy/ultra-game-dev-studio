@@ -107,12 +107,13 @@ export function PreviewPane({
   tab,
   onUsePrompt,
   projectId,
-  projectName,game,target,refresh,
+  projectName,game,target,refresh,onAsk,
 }: {
   refresh:()=>void;
   game:GameIndex|null;
   target:string;
   tab: PreviewSurface;
+  onAsk?:(text:string)=>void;
   onUsePrompt: (text: string) => void;
   projectId: number | null;
   projectName: string | null;
@@ -121,7 +122,7 @@ export function PreviewPane({
   const [editing,setEditing]=useState(false);
   if(projectId&&['files','3d','rig','sprite','shader'].includes(tab)&&!editing){
     return <ProjectFiles mode={tab as 'files'|'3d'|'rig'|'sprite'|'shader'} id={projectId} index={game} target={target}
-      refresh={refresh} editor={tab==='shader'?()=>setEditing(true):undefined}/>;
+      refresh={refresh} ask={onAsk} editor={tab==='shader'?()=>setEditing(true):undefined}/>;
   }
   return (
     <div className="previewpane" data-tab={tab}>
