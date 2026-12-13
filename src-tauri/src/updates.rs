@@ -1,22 +1,33 @@
-//! Portable Windows updater. The webview may request a version, never a URL,
+//! Desktop release discovery and portable Windows updater. The webview may request a version, never a URL,
 //! executable, path, hash, shell command or repository.
 use serde::{Deserialize,Serialize};
+#[cfg(any(test,windows))]
 use sha2::{Digest,Sha256};
-use std::{fs,io::Write,path::Path,process::Command};
+#[cfg(any(test,windows))]
+use std::{fs,io::Write};
+use std::{path::Path,process::Command};
 
 #[cfg(windows)]
 #[path="update_http.rs"]
 mod http;
-#[cfg(not(windows))]
-mod http{
-    pub fn get(_: &str,_:&str,_:usize)->Result<Option<Vec<u8>>,String>{
-        Err("Automatic updates are available for Windows x64.".into())
-    }
-}
 
 pub const RELEASES:&str="https://github.com/AgentBurgundy/ultra-game-dev-studio/releases";
 const API:&str="/repos/AgentBurgundy/ultra-game-dev-studio/releases/latest";
+#[cfg(windows)]
 const EXE:&str="Ultra-Studio-Latest.exe";
+
+fn package() -> &'static str {
+    #[cfg(windows)]
+    return EXE;
+    #[cfg(target_os="macos")]
+    return "Ultra-Studio-macOS-universal.dmg";
+    #[cfg(target_os="linux")]
+    if Path::new("/etc/debian_version").exists() {
+        "Ultra-Studio-Linux-x64.deb"
+    } else {
+        "Ultra-Studio-Linux-x64.tar.gz"
+    }
+}
 const CURRENT:&str=env!("CARGO_PKG_VERSION");
 const MAX_BYTES:usize=128*1024*1024;
 
@@ -36,9 +47,10 @@ struct Asset{
 struct Uploader{login:String}
 #[derive(Serialize,Debug)]
 pub struct Offer{
-    version:String, bytes:usize, notes:String,
+    version:String, bytes:usize, notes:String, package:&'static str,
     #[serde(skip)] hash:String,
 }
+#[cfg(any(test,windows))]
 pub struct Verified(Vec<u8>);
 
 fn version(s:&str)->Option<[u16;3]>{
@@ -52,6 +64,7 @@ fn version(s:&str)->Option<[u16;3]>{
     parts.next().is_none().then_some(out)
 }
 
+#[cfg(any(test,windows))]
 fn asset_redirect(url:&str)->Result<&str,String>{
     url.strip_prefix("https://release-assets.githubusercontent.com")
         .filter(|p|p.starts_with('/')&&!p.starts_with("//")&&!p.contains(['\\','#'])&&!p.chars().any(char::is_control))
@@ -64,28 +77,49 @@ fn parse_release(data:&[u8],installed:&str)->Result<Option<Offer>,String>{
     if version(tag).ok_or("Invalid release version.")?<=version(installed).ok_or("Invalid installed version.")?{
         return Ok(None);
     }
-    let asset=release.assets.into_iter().find(|a|a.name==EXE).ok_or("The release has no portable Windows update. Open GitHub to review it.")?;
+    let asset=release.assets.into_iter().find(|a|a.name==package()).ok_or("No compatible download in this release. Check GitHub for details.")?;
     if asset.state!="uploaded"||!(1..=MAX_BYTES).contains(&asset.size)
         ||asset.uploader.as_ref().map(|u|u.login.as_str())!=Some("github-actions[bot]")
-        ||asset.browser_download_url!=format!("{RELEASES}/download/v{tag}/{EXE}"){
-        return Err("Could not confirm the Windows release came from Studio’s GitHub Actions workflow.".into());
+        ||asset.browser_download_url!=format!("{RELEASES}/download/v{tag}/{}",package()){
+        return Err("Could not confirm the release came from Studio’s GitHub Actions workflow.".into());
     }
     let hash=asset.digest.as_deref().and_then(|d|d.strip_prefix("sha256:"))
         .filter(|h|h.len()==64&&h.bytes().all(|b|b.is_ascii_hexdigit()))
         .ok_or("GitHub has not supplied a valid SHA-256 digest. Try again later.")?.to_ascii_lowercase();
-    Ok(Some(Offer{version:tag.into(),bytes:asset.size,hash,notes:release.body.unwrap_or_default().chars().take(1800).collect()}))
+    Ok(Some(Offer{package:package(),version:tag.into(),bytes:asset.size,hash,notes:release.body.unwrap_or_default().chars().take(1800).collect()}))
 }
 
 pub fn check()->Result<Option<Offer>,String>{
-    if !cfg!(all(windows,target_arch="x86_64")){return Err("Updates require the Windows x64 app.".into())}
+    #[cfg(all(windows, not(target_arch="x86_64")))]
+    return Err("No Windows package for this architecture.".into());
+    #[cfg(windows)]
     let Some(data)=http::get("api.github.com",API,1024*1024)? else{return Ok(None)};
+    #[cfg(unix)]
+    let data = {
+        if cfg!(target_os="linux") && !cfg!(target_arch="x86_64") {
+            return Err("No Linux package for this architecture.".into());
+        }
+        // Use the system HTTPS client without loading user config or following
+        // redirects. Only release metadata is fetched here, never executable code.
+        let response = Command::new("/usr/bin/curl")
+            .args(["--disable","--proto","=https","--silent","--fail","--max-time","15",
+                "--max-filesize","1048576","--user-agent","Ultra-Studio"])
+            .arg(format!("https://api.github.com{API}"))
+            .output().map_err(|_| "Install curl to check for Studio updates.")?;
+        if !response.status.success() || response.stdout.len()>1048576 {
+            return Err("Could not reach GitHub. Try again later.".into());
+        }
+        response.stdout
+    };
     parse_release(&data,CURRENT)
 }
 
+#[cfg(any(test,windows))]
 fn sha256(data:&[u8])->String{
     Sha256::digest(data).iter().map(|b|format!("{b:02x}")).collect()
 }
 
+#[cfg(any(test,windows))]
 fn verify(offer:&Offer,data:Vec<u8>)->Result<Verified,String>{
     let pe=data.get(60..64).and_then(|b|b.try_into().ok()).map(u32::from_le_bytes).unwrap_or(0) as usize;
     if data.len()!=offer.bytes||!data.starts_with(b"MZ")||
@@ -96,6 +130,15 @@ fn verify(offer:&Offer,data:Vec<u8>)->Result<Verified,String>{
     Ok(Verified(data))
 }
 
+#[cfg(unix)]
+pub fn open_package(expected:&str) -> Result<(),String> {
+    let offer=check()?.filter(|offer|offer.version==expected)
+        .ok_or("The release changed. Check for updates again.")?;
+    let url=format!("{RELEASES}/download/v{}/{}",offer.version,offer.package);
+    crate::play::open(std::ffi::OsStr::new(&url))
+}
+
+#[cfg(windows)]
 pub fn download(expected:&str)->Result<Verified,String>{
     let offer=check()?.filter(|offer|offer.version==expected)
         .ok_or("The release changed. Check for updates again.")?;
@@ -106,6 +149,7 @@ pub fn download(expected:&str)->Result<Verified,String>{
 
 // A portable executable can be renamed on Windows while it is running.
 // Stage in the same directory, so both renames stay on the same volume.
+#[cfg(any(test,windows))]
 fn replace(current:&Path,verified:Verified,launch:impl FnOnce(&Path)->std::io::Result<()>)->Result<(),String>{
     let mut stage=current.as_os_str().to_owned();
     stage.push(format!(".{}.download",std::process::id()));
@@ -136,6 +180,7 @@ fn replace(current:&Path,verified:Verified,launch:impl FnOnce(&Path)->std::io::R
     Ok(())
 }
 
+#[cfg(windows)]
 pub fn install(verified:Verified)->Result<(),String>{
     let current=std::env::current_exe().map_err(|e|e.to_string())?;
     replace(&current,verified,|path|{
@@ -155,8 +200,8 @@ mod tests{
         bytes[60]=80;
         bytes[80..86].copy_from_slice(b"PE\0\0\x64\x86");
         (json!({"tag_name":"v1.10.1","draft":false,"prerelease":false,"assets":[{
-            "name":EXE,"state":"uploaded","uploader":{"login":"github-actions[bot]"},
-            "browser_download_url":format!("{RELEASES}/download/v1.10.1/{EXE}"),
+            "name":package(),"state":"uploaded","uploader":{"login":"github-actions[bot]"},
+            "browser_download_url":format!("{RELEASES}/download/v1.10.1/{}",package()),
             "size":bytes.len(),"digest":format!("sha256:{}",sha256(&bytes))
         }]}),bytes)
     }

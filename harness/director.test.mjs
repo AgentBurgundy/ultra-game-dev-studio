@@ -331,3 +331,22 @@ test('terminal reports do not masquerade as human review requests',()=>{
   assert.equal(jobLabel({...job,spec:{role:'concept'}},true),'Review art');
   assert.equal(jobLabel({...job,spec:{role:'review'},reply:'UNTESTED: no browser'}),'Untested');
 });
+
+test('project folders follow the native platform and preserve Unix path case',async()=>{
+  const previous=globalThis.window;
+  try {
+    for(const os of ['linux','macos','windows']){
+      globalThis.window={__STUDIO_OS__:os};
+      const {absoluteFolder,folderExample,folderKey}=await import('../ui/src/platform.ts?host='+os);
+      assert.equal(absoluteFolder(folderExample),true);
+      assert.equal(absoluteFolder('Projects/demo'),false);
+      assert.equal(absoluteFolder('/home/user/Projects'),os!=='windows');
+      assert.equal(absoluteFolder('C:/Projects'),os==='windows');
+      assert.equal(folderKey('/Game')===folderKey('/game'),os==='windows');
+      assert.equal(folderKey(folderExample+'/'),folderKey(folderExample));
+    }
+  } finally {
+    if(previous===undefined)delete globalThis.window;
+    else globalThis.window=previous;
+  }
+});

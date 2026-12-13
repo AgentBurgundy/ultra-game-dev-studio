@@ -81,7 +81,7 @@ export function GameMap({game,refresh,checks,jobs,go,draft,adapter,configure,loc
     </section>
    </div>
    <section className="glass"><header><strong>Imported agent</strong><small>Project only</small></header>
-     <p>{adapter?adapter.path+(adapter.acp?' acp':''):'Choose a trusted local ACP executable. It runs with your Windows permissions when you connect or launch a task.'}</p>
+     <p>{adapter?adapter.path+(adapter.acp?' acp':''):'Choose a trusted local ACP executable. It runs with your local permissions when you connect or launch a task.'}</p>
      <div className="game-actions"><select disabled={locked} value={acp?'acp':''} onChange={e=>setAcp(!!e.target.value)}><option value="">Direct stdio</option><option value="acp">Pass acp argument</option></select>
      <button className="deck-btn" disabled={locked} onClick={()=>configure(false,acp)}>{adapter?'Replace agent':'Import agent'}</button>
      {adapter&&<button className="deck-btn" disabled={locked} onClick={()=>configure(true,false)}>Remove</button>}</div>

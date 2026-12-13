@@ -5,14 +5,28 @@ on:
   workflow_call:
     outputs:
       version:
-        value: ${{ jobs.windows.outputs.version }}
+        value: ${{ jobs.desktop.outputs.version }}
 
 permissions:
   contents: read
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  desktop:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            runner: windows-latest
+          - platform: linux
+            runner: ubuntu-22.04
+          - platform: macos
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
     timeout-minutes: 60
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -25,14 +39,22 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: ui/package-lock.json
+      - name: Install WebKitGTK and headless display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf xvfb xauth dbus-x11 desktop-file-utils
       - uses: dtolnay/rust-toolchain@stable
+      - name: Add Intel target to Apple silicon runner
+        if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check versioning and release packaging
         run: node --test harness/release.test.mjs
-      - name: Stamp the Windows build
+      - name: Stamp the desktop build
         if: github.event_name != 'pull_request'
         id: version
         run: node scripts/release-version.mjs --ci
@@ -41,17 +63,24 @@ jobs:
       - run: node --experimental-strip-types --test harness/director.test.mjs
       - run: node --experimental-strip-types scripts/check-prompts.mjs
       - run: npm --prefix ui run build
-      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
-      - name: Build Windows x64
+      - name: Test the native host
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Build native application
         if: github.event_name != 'pull_request'
         run: cargo build --locked --release --manifest-path src-tauri/Cargo.toml
-      - name: Package and verify version
-        if: github.event_name != 'pull_request'
+      - name: Build Intel slice for the universal Mac app
+        if: github.event_name != 'pull_request' && runner.os == 'macOS'
+        run: cargo build --locked --release --target x86_64-apple-darwin --manifest-path src-tauri/Cargo.toml
+      - name: Package and launch the native app
+        if: github.event_name != 'pull_request' && runner.os != 'Windows'
+        run: bash scripts/package-unix.sh '${{ steps.version.outputs.version }}'
+      - name: Package and verify the Windows version
+        if: github.event_name != 'pull_request' && runner.os == 'Windows'
         run: ./scripts/package-windows.ps1 -Version '${{ steps.version.outputs.version }}'
       - uses: actions/upload-artifact@v7
         if: github.event_name != 'pull_request'
         with:
-          name: studio-windows
+          name: studio-${{ matrix.platform }}
           path: dist/publish/*
           if-no-files-found: error
           overwrite: true

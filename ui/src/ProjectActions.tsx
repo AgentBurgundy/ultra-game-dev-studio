@@ -21,8 +21,8 @@ export function ProjectActions({project,revision,report}:{project:Project;revisi
     try{
       const current=await call<Target|null>('latest_build',{projectId});
       setTarget(current);
-      if(!current)throw Error('No playable build yet. I’ll look for a browser game or Windows build when the team finishes.');
-      if(current.kind==='Windows'&&target?.path!==current.path)throw Error('New Windows build found at '+current.path+'. Click Play latest to launch it.');
+      if(!current)throw Error('No playable build yet. I’ll look for a browser game or native build when the team finishes.');
+      if(current.kind!=='Browser'&&target?.path!==current.path)throw Error('New '+current.kind+' build found at '+current.path+'. Click Play latest to launch it.');
       await call('launch_latest',{projectId,expected:current.path});
     }catch(e){report(String(e).replace(/^Error: /,''))}
     finally{setBusy(false)}

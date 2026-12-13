@@ -1,4 +1,4 @@
-name: Release Windows Studio
+name: Release Ultra Studio
 
 on:
   push:
@@ -29,13 +29,18 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: studio-windows
+          pattern: studio-*
+          merge-multiple: true
       - name: Verify artifacts
-        run: sha256sum --check SHA256SUMS.txt
-      - name: Attest Windows executable
+        run: |
+          set -euo pipefail
+          cat linux.sha256 macos.sha256 >> SHA256SUMS.txt
+          test "$(wc -l < SHA256SUMS.txt)" -eq 5
+          sha256sum --strict --check SHA256SUMS.txt
+      - name: Attest desktop downloads
         uses: actions/attest@v4
         with:
-          subject-path: Ultra-Studio-Latest.exe
+          subject-checksums: SHA256SUMS.txt
       - name: Publish the tested commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -46,7 +51,8 @@ jobs:
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="v$VERSION"
-          files=(Ultra-Studio-Latest.exe "ultra-game-dev-studio-$VERSION-windows-x64.zip" SHA256SUMS.txt)
+          files=(Ultra-Studio-Latest.exe "ultra-game-dev-studio-$VERSION-windows-x64.zip"
+            Ultra-Studio-Linux-x64.deb Ultra-Studio-Linux-x64.tar.gz Ultra-Studio-macOS-universal.dmg SHA256SUMS.txt)
           # A rerun of an older commit must never move Latest backwards.
           releases=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName')
           newest=$(printf '%s\n' "$tag" "$releases" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
@@ -64,5 +70,7 @@ jobs:
             gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" \
               --title "Ultra Game Dev Studio $tag" --generate-notes --latest="$latest"
           fi
-          gh api "repos/$GH_REPO/releases/tags/$tag" | jq -e \
-            '.assets | any(.name == "Ultra-Studio-Latest.exe" and .state == "uploaded" and .uploader.login == "github-actions[bot]" and (.digest | startswith("sha256:")))'
+          gh api "repos/$GH_REPO/releases/tags/$tag" > release.json
+          for file in "${files[@]}"; do
+            jq -e --arg file "$file" '.assets | any(.name == $file and .state == "uploaded" and .uploader.login == "github-actions[bot]" and (.digest | startswith("sha256:")))' release.json
+          done

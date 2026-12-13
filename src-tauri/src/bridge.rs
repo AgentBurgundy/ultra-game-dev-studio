@@ -1,8 +1,11 @@
 //! Narrow Studio MCP client. A fresh handshake and live tool check precede each
 //! action. The bridge never runs Luau, writes the place, syncs or publishes.
+#![cfg_attr(not(windows),allow(dead_code))]
 use serde_json::{Value,json};
 use tokio::{process::{Command,ChildStdout,ChildStdin},io::{AsyncBufReadExt,AsyncWriteExt,BufReader}};
-use std::{process::Stdio,time::Duration};
+use std::process::Stdio;
+#[cfg(windows)]
+use std::time::Duration;
 struct Pipe{input:ChildStdin,out:BufReader<ChildStdout>}
 impl Pipe{
     async fn send(&mut self,message:Value)->Result<(),String>{
@@ -48,8 +51,8 @@ fn validate(name:&str,args:&Value,tools:&Value)->Result<(),String>{
 }
 async fn exchange(mut cmd:Command,name:String,args:Value)->Result<Value,String>{
     crate::spawn::hide_window_async(&mut cmd);
-    let mut child=cmd.kill_on_drop(true).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e|e.to_string())?;
-    let _tree=crate::process_tree::ProcessTree::attach(&child)?;
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let (mut child,_tree)=crate::process_tree::spawn(&mut cmd)?;
     let mut pipe=Pipe{input:child.stdin.take().unwrap(),out:BufReader::new(child.stdout.take().unwrap())};
     pipe.request(1,"initialize",json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"UltraStudio","version":env!("CARGO_PKG_VERSION")}})).await?;
     pipe.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"})).await?;
@@ -59,6 +62,12 @@ async fn exchange(mut cmd:Command,name:String,args:Value)->Result<Value,String>{
     validate(&name,&args,&tools)?;
     pipe.request(3,"tools/call",json!({"name":name,"arguments":args})).await
 }
+#[cfg(not(windows))]
+pub async fn invoke(_:String,_:Value)->Result<Value,String>{
+    Err("The Roblox Studio MCP bridge is currently available on Windows only.".into())
+}
+
+#[cfg(windows)]
 pub async fn invoke(name:String,args:Value)->Result<Value,String>{
     let local=std::env::var_os("LOCALAPPDATA").ok_or("Missing Windows profile.")?;
     let bat=std::path::PathBuf::from(local).join("Roblox/mcp.bat");

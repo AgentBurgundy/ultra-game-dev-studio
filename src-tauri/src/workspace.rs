@@ -91,12 +91,20 @@ pub fn adapter(store:&Store,project:i64)->Result<Option<Adapter>,String>{
         .query_row("SELECT path,acp FROM studio_adapters WHERE project_id=?1",[project],|r|Ok(Adapter{path:r.get(0)?,acp:r.get(1)?}))
         .optional().map_err(|e|e.to_string())
 }
+pub(crate) fn valid_adapter(path: &str) -> bool {
+    if path.contains(['"', '\n', '\r']) { return false; }
+    #[cfg(windows)]
+    { Path::new(path).is_absolute() && Path::new(path).is_file() && path.to_ascii_lowercase().ends_with(".exe") }
+    #[cfg(unix)]
+    { crate::detect::executable(Path::new(path)) }
+}
+
 pub fn register(store:&Store,id:i64,path:Option<String>,acp:bool)->Result<(),String>{
     store.project(id)?;
     let db=store.conn.lock().map_err(|e|e.to_string())?;
     if let Some(path)=path {
-        if !Path::new(&path).is_absolute()||!Path::new(&path).is_file()||!path.to_ascii_lowercase().ends_with(".exe")||path.contains('"'){
-            return Err("Choose a local ACP .exe file.".into());
+        if !valid_adapter(&path){
+            return Err("Choose an executable ACP program on this computer.".into());
         }
         db.execute("INSERT OR REPLACE INTO studio_adapters(project_id,path,acp) VALUES(?1,?2,?3)",rusqlite::params![id,path,acp]).map_err(|e|e.to_string())?;
     } else {
@@ -107,7 +115,7 @@ pub fn register(store:&Store,id:i64,path:Option<String>,acp:bool)->Result<(),Str
 pub fn override_for(store:&Store,id:i64,agent:&str)->Result<Option<String>,String>{
     if agent!="imported"{return Ok(None);}
     let a=adapter(store,id)?.ok_or("Import a trusted ACP executable for this project first.")?;
-    if !Path::new(&a.path).is_file(){return Err("The imported agent has moved. Choose its executable again.".into());}
+    if !valid_adapter(&a.path){return Err("The imported agent has moved. Choose its executable again.".into());}
     Ok(Some(format!("\"{}\"{}",a.path,if a.acp {" acp"}else{""})))
 }
 
@@ -129,10 +137,16 @@ fn indexes_existing_projects_without_executing_code(){
     let store=Store::open(&root.join("db")).unwrap();
     let id=store.create_project("test",root.to_str().unwrap()).unwrap().id;
     assert!(override_for(&store,id,"imported").is_err());
-    let exe=root.join("Test Agent.exe");
+    let exe=root.join(if cfg!(windows) {"Test Agent.exe"} else {"Test Agent"});
     std::fs::write(&exe,"fake").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert!(!valid_adapter(exe.to_str().unwrap()));
+        std::fs::set_permissions(&exe,std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
     register(&store,id,Some(exe.display().to_string()),true).unwrap();
-    assert!(override_for(&store,id,"imported").unwrap().unwrap().ends_with("Agent.exe\" acp"));
+    assert_eq!(override_for(&store,id,"imported").unwrap().unwrap(),format!("\"{}\" acp",exe.display()));
     assert!(override_for(&store,id+1,"imported").is_err());
     register(&store,id,None,false).unwrap();
     assert!(adapter(&store,id).unwrap().is_none());

@@ -15,8 +15,18 @@ fn valid(s:&str)->bool {
     !matches!(s.to_ascii_lowercase().as_str(),"node_modules"|"vendor"|"library"|"obj"|"logs"|"temp"|"target"|"packagescache"|"tests"|"docs"|"coverage"|"fixtures"|"examples"|"__pycache__")
 }
 fn build_dir(s:&str)->bool {
-    matches!(s,"build"|"builds"|"dist"|"release"|"windows"|"win64"|"export"|"exports"|"webgl")
+    matches!(s,"build"|"builds"|"dist"|"release"|"windows"|"win64"|"mac"|"macos"|"linux"|"export"|"exports"|"webgl")
 }
+#[cfg(target_os="linux")]
+fn linux_game(path: &Path, name: &str, output: bool) -> bool {
+    use std::io::Read;
+    if !output || !(name.ends_with(".x86_64") || name.ends_with(".amd64") ||
+        path.with_file_name(format!("{}_Data",path.file_stem().unwrap().to_string_lossy())).is_dir())
+        || !crate::detect::executable(path) { return false; }
+    let mut header = [0; 4];
+    fs::File::open(path).and_then(|mut f| f.read_exact(&mut header)).is_ok() && header == *b"\x7fELF"
+}
+
 fn discover(root:&Path)->Result<Option<Target>,String>{
     if !root.is_dir()||!root.is_absolute()||root.parent().is_none(){return Err("Game folder is unavailable.".into())}
     let mut dirs=VecDeque::from([(root.to_owned(),0,false)]);
@@ -32,23 +42,36 @@ fn discover(root:&Path)->Result<Option<Target>,String>{
             let lower=name.to_ascii_lowercase();
             let Ok(meta)=path.symlink_metadata() else{continue};
             if !sources::regular(&meta){continue}
+            let relative=||path.strip_prefix(root).unwrap().to_string_lossy().replace('\\',"/");
+            if meta.is_dir() && lower.ends_with(".app") {
+                #[cfg(target_os="macos")]
+                if (output || depth==0) && path.join("Contents/Info.plist").is_file() && path.join("Contents/MacOS").is_dir() {
+                    found.push((output,true,meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),relative(),"macOS"));
+                }
+                continue;
+            }
             if meta.is_dir()&&depth<7&&!lower.ends_with("_data"){
                 if build_dir(&lower){dirs.push_front((path,depth+1,true))}
                 else if !matches!(lower.as_str(),"assets"|"packages"|"projectsettings"|"plugins"){dirs.push_back((path,depth+1,output))}
                 continue;
             }
             if !meta.is_file()||meta.len()==0{continue}
-            let windows=lower.ends_with(".exe") && (output||depth==0) &&
+            #[cfg(windows)]
+            let native=lower.ends_with(".exe") && (output||depth==0) &&
                 (folder.join(format!("{}_Data",&name[..name.len()-4])).is_dir() ||
                  (output && !["uninstall","setup","crash","helper","redist","installer","updater","server","launcher","handler"].iter().any(|s|lower.contains(s))));
+            #[cfg(target_os="linux")]
+            let native=linux_game(&path,&lower,output);
+            #[cfg(target_os="macos")]
+            let native=false;
             let browser=matches!(lower.as_str(),"index.html"|"game.html"|"play.html"|"main.html")||
                 (lower.ends_with(".html")&&(depth==0||output));
-            if !windows&&!browser{continue;}
-            let relative=path.strip_prefix(root).unwrap().to_string_lossy().replace('\\',"/");
-            found.push((output,windows||lower=="index.html",meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),relative,windows));
+            if !native&&!browser{continue;}
+            let kind=if browser {"Browser"} else if cfg!(windows) {"Windows"} else {"Linux"};
+            found.push((output,native||lower=="index.html",meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),relative(),kind));
         }
     }
-    Ok(found.into_iter().max().map(|(_,_,_,path,win)|Target{path,kind:if win{"Windows"}else{"Browser"}}))
+    Ok(found.into_iter().max().map(|(_,_,_,path,kind)|Target{path,kind}))
 }
 
 async fn latest(root:PathBuf)->Result<Option<Target>,String>{
@@ -80,7 +103,8 @@ pub async fn launch_latest(store:tauri::State<'_,Store>,preview:tauri::State<'_,
     let target=latest(root.clone()).await?.ok_or("No playable game found yet.")?;
     if target.path!=expected {return Err("The latest build changed. Click Play latest again.".into())}
     let file=root.join(&target.path);
-    if target.kind=="Windows"{
+    if target.kind=="macOS" { return open(file.as_os_str()); }
+    if matches!(target.kind,"Windows"|"Linux"){
         let mut cmd=Command::new(&file);
         return spawn::hide_window(&mut cmd).current_dir(file.parent().unwrap()).spawn().map(|_|()).map_err(|e|e.to_string());
     }
@@ -289,7 +313,26 @@ mod tests{
         fs::write(root.join("Builds/Windows/CrashHandler.exe"),"fake").unwrap();
         assert_eq!(discover(&root).unwrap().unwrap(),t);
         fs::write(root.join("Builds/Windows/Game.exe"),"fake").unwrap();
+        #[cfg(windows)]
         assert_eq!(discover(&root).unwrap().unwrap().kind,"Windows");
+        #[cfg(unix)]
+        assert_eq!(discover(&root).unwrap().unwrap(),t);
+        #[cfg(target_os="linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file=root.join("Builds/Game.x86_64");
+            fs::write(&file,b"\x7fELF").unwrap();
+            assert_eq!(discover(&root).unwrap().unwrap(),t);
+            fs::set_permissions(&file,fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(discover(&root).unwrap().unwrap().kind,"Linux");
+        }
+        #[cfg(target_os="macos")]
+        {
+            let app=root.join("Builds/Game.app/Contents");
+            fs::create_dir_all(app.join("MacOS")).unwrap();
+            fs::write(app.join("Info.plist"),"test").unwrap();
+            assert_eq!(discover(&root).unwrap().unwrap().kind,"macOS");
+        }
         fs::remove_dir_all(&root).unwrap();
     }
 }

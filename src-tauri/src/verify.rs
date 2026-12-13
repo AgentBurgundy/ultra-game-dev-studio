@@ -1,6 +1,6 @@
 //! Explicitly launched project checks. Only numeric observations and outcomes
 //! are retained. Never persist arbitrary process output, which can contain secrets.
-use crate::{sources,store::Store,spawn,detect,process_tree::ProcessTree};
+use crate::{sources,store::Store,spawn,detect,process_tree};
 use serde::{Serialize,Deserialize};
 use std::{collections::{BTreeMap,HashSet},path::{Path,PathBuf},time::{Instant,Duration,SystemTime,UNIX_EPOCH},process::Stdio,sync::Mutex};
 use tokio::{io::AsyncReadExt,process::Command};
@@ -38,7 +38,8 @@ fn unity(root:&Path)->Result<PathBuf,String>{
     if version.is_empty() || !version.chars().all(|c|c=='.'||c.is_ascii_alphanumeric())||!version.starts_with(|c:char|c.is_ascii_digit()){
         return Err("Invalid Unity version.".into());
     }
-    let exe=Path::new(r"C:\Program Files\Unity\Hub\Editor").join(version).join("Editor/Unity.exe");
+    let (editors, binary) = detect::unity_install();
+    let exe = editors.join(version).join(binary);
     if !exe.is_file(){return Err(format!("Install Unity {version} with Unity Hub to run this check."));}
     Ok(exe)
 }
@@ -99,8 +100,8 @@ pub async fn run(store:&Store,running:&Running,id:i64,check:String,seed:u32)->Re
     let revision=crate::changes::revision(&root);
     std::fs::create_dir(&output).map_err(|e|e.to_string())?;
     let start=Instant::now();
-    let mut child=cmd.env("UGDS_SEED",seed.to_string()).env("CI","true").spawn().map_err(|e|e.to_string())?;
-    let tree=ProcessTree::attach(&child)?;
+    cmd.env("UGDS_SEED",seed.to_string()).env("CI","true");
+    let (mut child,tree)=process_tree::spawn(&mut cmd)?;
     let mut pipe=child.stdout.take().ok_or("No process pipe.")?;
     let result=tokio::time::timeout(Duration::from_secs(if check.starts_with("Unity "){600}else{120}),async{
         let mut bytes=Vec::new();

@@ -1,6 +1,5 @@
 //! Run this executable twice. The child is a standalone stdio ACP adapter.
 //! Register and reopen a project, then launch the real scheduler, with no account.
-#[cfg(windows)]
 fn fake_adapter(){
     use serde_json::{json, Value};
     use std::io::{self,BufRead};
@@ -26,7 +25,6 @@ fn fake_adapter(){
     }
 }
 
-#[cfg(windows)]
 #[tokio::main(flavor="current_thread")]
 async fn main(){
     use ugds_lib::{workspace,store::Store,jobs::{Hub,Spec},pricing::Pricing};
@@ -57,6 +55,3 @@ async fn main(){
     assert!(hub.start(&reopened,spec).is_err());
     println!("Imported ACP agent ran with the saved project path and reported its model.");
 }
-
-#[cfg(not(windows))]
-fn main(){}

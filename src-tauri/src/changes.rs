@@ -10,7 +10,7 @@ fn git(root:&Path)->Result<Command,String>{
     let mut c=Command::new(exe);
     spawn::hide_window(&mut c);
     c.current_dir(root).env("GIT_TERMINAL_PROMPT","0").env("GIT_OPTIONAL_LOCKS","0")
-        .args(["-c","core.hooksPath=NUL","-c","core.fsmonitor=false","-c","color.ui=false"]);
+        .args(["-c",if cfg!(windows){"core.hooksPath=NUL"}else{"core.hooksPath=/dev/null"},"-c","core.fsmonitor=false","-c","color.ui=false"]);
     Ok(c)
 }
 fn output(c:&mut Command)->Result<String,String>{

@@ -8,12 +8,15 @@
 <h2 align="center">Describe your game. Direct the crew. Play the result.</h2>
 
 <p align="center">
-  Ultra Studio is a Windows app that coordinates AI game development in your own project folder.<br>
+  Ultra Studio coordinates AI game development in your own project folder on Windows, macOS and Linux.<br>
   Bring Codex, Claude Code or MiniMax Code. Start with a pitch or open an existing game.
 </p>
 
 <p align="center">
-  <a href="https://github.com/AgentBurgundy/ultra-game-dev-studio/releases/latest/download/Ultra-Studio-Latest.exe"><img src="docs/brand/download.svg" alt="Download Ultra Studio for Windows x64" width="314"></a>
+  <a href="https://github.com/AgentBurgundy/ultra-game-dev-studio/releases/latest/download/Ultra-Studio-Latest.exe"><img src="docs/brand/download.svg" alt="Download Ultra Studio for Windows x64" width="244"></a>
+  <a href="https://github.com/AgentBurgundy/ultra-game-dev-studio/releases/latest/download/Ultra-Studio-macOS-universal.dmg"><img src="docs/brand/mac.svg" alt="Download Ultra Studio for macOS, Apple silicon or Intel" width="244"></a>
+  <a href="https://github.com/AgentBurgundy/ultra-game-dev-studio/releases/latest/download/Ultra-Studio-Linux-x64.deb"><img src="docs/brand/linux.svg" alt="Download Ultra Studio for Linux x64, Debian package" width="244"></a>
+  <br><a href="https://github.com/AgentBurgundy/ultra-game-dev-studio/releases/latest/download/Ultra-Studio-Linux-x64.tar.gz">Linux x64 tar.gz</a> · <a href="docs/release.md">System requirements and signing</a>
 </p>
 
 <p align="center">
@@ -25,9 +28,14 @@
 
 ## Your first game
 
-1. [Download the portable EXE](https://github.com/AgentBurgundy/ultra-game-dev-studio/releases/latest/download/Ultra-Studio-Latest.exe) to a folder you can write to and open it. Studio needs [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/).
-2. Install and sign in to at least one supported coding agent. Check the indicators in the top bar.
-3. Choose **New** for an empty project folder or **Import game** for an existing one. Tell the **Director** what you want to play.
+| Platform | How to open Studio |
+| --- | --- |
+| Windows x64 | Open the portable EXE from a writable folder with [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) installed. The EXE is unsigned. |
+| macOS 13+ | Open the universal DMG and drag Ultra Studio to Applications. The Mac build is ad-hoc signed and has no Apple notarization. Gatekeeper may block it. |
+| Linux x64 | Install the DEB on Ubuntu 22.04+ or Debian 12+. On other compatible distributions, extract the tar.gz and run `./ultra-game-dev-studio` with GTK 3 and WebKitGTK 4.1 installed. |
+
+1. Install and sign in to a supported coding agent. Check the indicators in the top bar. Codex and Claude adapters use Node.js and npm.
+2. Choose **New** for an empty project folder or **Import game** for an existing one. Tell the **Director** what you want to play.
 
 > A robot courier has one night to deliver a package across a city of moving rooftops. Build a playable browser prototype with a double jump, a shortcut and a race against the first train.
 
@@ -57,12 +65,12 @@ Agents can modify files and run commands. Use a dedicated folder or a version-co
 
 ### Updates
 
-Studio checks GitHub on startup and every six hours. Finish active tasks, then choose **Updates → Update & restart**. The [release workflow](https://github.com/AgentBurgundy/ultra-game-dev-studio/actions/workflows/release.yml) tests each push to `main` before publishing. The portable EXE is unsigned. See the [release guide](docs/release.md) for verification and rollback.
+Studio checks GitHub on startup and every six hours. Finish active tasks and open **Updates**. Choose **Update & restart** on Windows or **Download update** on macOS and Linux. The [release workflow](https://github.com/AgentBurgundy/ultra-game-dev-studio/actions/workflows/release.yml) tests each push to `main` before publishing. See the [release guide](docs/release.md) for verification and rollback.
 
 <details>
 <summary><strong>Build from source</strong></summary>
 
-Use Windows x64 with Rust, the MSVC build tools, Node.js 22+, PowerShell 7 and WebView2. The interface uses React and TypeScript. The Rust and Tauri host embeds the compiled interface.
+For [Linux and Mac builds](docs/release.md#local-builds), use the native toolchain. Windows builds use Rust, the MSVC build tools, Node.js 22+, PowerShell 7 and WebView2. The interface uses React and TypeScript. The Rust and Tauri host embeds the compiled interface.
 
 ```powershell
 npm ci --prefix ui

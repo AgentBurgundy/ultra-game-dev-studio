@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="314" height="52" viewBox="0 0 314 52" role="img" aria-labelledby="title">
+  <title id="title">Download Ultra Studio for Linux x64</title>
+  <path fill="#b56064" d="M8 0h298v4h4v4h4v36h-4v4h-4v4H8v-4H4v-4H0V8h4V4h4z"/>
+  <path fill="#ffd398" d="M8 0h298v4h4v4h4v31h-4v4h-4v4H8v-4H4v-4H0V8h4V4h4z"/>
+  <path fill="#fff1c9" d="M8 0h298v3H8zM4 4h4v4H4z"/>
+  <g fill="#251743">
+    <path d="M26 12h6v12h6v3h-3v3h-3v3h-6v-3h-3v-3h-3v-3h6zM18 33h4v3h14v-3h4v6H18z"/>
+    <text x="53" y="30" font-family="Segoe UI,Arial,sans-serif" font-size="16" font-weight="700">Download for Linux x64</text>
+    <rect x="246" y="11" width="52" height="26" rx="5"/>
+  </g>
+  <text x="259" y="29" fill="#9bffe9" font-family="Consolas,monospace" font-weight="bold" font-size="14">DEB</text>
+</svg>

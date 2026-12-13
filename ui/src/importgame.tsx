@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import type {AgentStatus,Project} from './types';
 import {call,onboard,type GameIndex,type Draft} from './game';
+import {folderKey,folderExample} from './platform';
 import {Portrait} from './pixel';
 
 export function ImportGame({agents,projects,done,close}:{agents:AgentStatus[];projects:Project[];done:(p:Project,draft?:Draft,issue?:string)=>void;close:()=>void}){
@@ -12,8 +13,7 @@ export function ImportGame({agents,projects,done,close}:{agents:AgentStatus[];pr
   const [acp,setAcp]=useState(false);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
-  const norm=(p:string)=>p.replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase();
-  const existing=projects.find(p=>norm(p.path)===norm(path.trim()));
+  const existing=projects.find(p=>folderKey(p.path)===folderKey(path.trim()));
   useEffect(()=>{ref.current?.showModal()},[]);
   async function inspect(folder:string){
     if(!folder.trim())return;
@@ -47,7 +47,7 @@ export function ImportGame({agents,projects,done,close}:{agents:AgentStatus[];pr
       <button className="deck-x" disabled={busy} onClick={close} aria-label="Close import">×</button>
       <div className="sheet-head"><Portrait role="import" size={46}/><div><small>Existing game</small><h2>Import project</h2></div></div>
       <p>Open a local folder in place. The scan runs locally and leaves the original files untouched.</p>
-      <label>Project root<div className="pick-row"><input disabled={busy} value={path} placeholder="D:\Games\MyGame" onChange={e=>{setGame(undefined);setPath(e.target.value)}} onKeyDown={e=>{if(e.key==='Enter')void inspect(path)}}/>
+      <label>Project root<div className="pick-row"><input disabled={busy} value={path} placeholder={folderExample} onChange={e=>{setGame(undefined);setPath(e.target.value)}} onKeyDown={e=>{if(e.key==='Enter')void inspect(path)}}/>
         <button className="deck-btn" disabled={busy} onClick={browse}>Browse</button></div></label>
       {game&&<>
         <div className="import-stats"><strong>{game.profile.engine==='Auto'?'Unknown engine':game.profile.engine}</strong><span>{game.entries.length}{game.truncated?'+':''} files</span><span>{game.profile.checks.length} checks</span><span>{game.git?'Git root':'No Git root'}</span></div>
@@ -56,7 +56,7 @@ export function ImportGame({agents,projects,done,close}:{agents:AgentStatus[];pr
         <label>Import agent<select value={agent} onChange={e=>setAgent(e.target.value)}><option value="">Local scan only</option>
           {agents.filter(a=>a.installed&&a.id!=='imported').map(a=><option key={a.id} value={a.id}>{a.name}</option>)}<option value="imported">Bring a local ACP agent…</option>
         </select></label>
-        {agent==='imported'&&<><p>Choose a trusted Windows executable after import. It runs with your local permissions when launched. Cancel to keep the local map.</p><label>Startup<select onChange={e=>setAcp(e.target.value==='acp')}><option value="">Direct stdio</option><option value="acp">Pass acp argument</option></select></label></>}
+        {agent==='imported'&&<><p>Choose a trusted local executable after import. It runs with your local permissions when launched. Cancel to keep the local map.</p><label>Startup<select onChange={e=>setAcp(e.target.value==='acp')}><option value="">Direct stdio</option><option value="acp">Pass acp argument</option></select></label></>}
         {agent&&<p>Review the agent brief before launching. The brief requests a read-only audit.</p>}
       </>}
       {error&&<div className="deck-error">{error}</div>}

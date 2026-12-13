@@ -48,3 +48,12 @@ test('release, updater and packaging agree on the stable public download name',(
   assert.match(workflow,/--target "\$GITHUB_SHA"/);
   assert.match(workflow,/needs: checks/);
 });
+
+test('every desktop package has a stable download, updater target and release asset',()=>{
+  const files=['README.md','scripts/package-unix.sh','src-tauri/src/updates.rs','.github/workflows/release.yml'];
+  for(const name of ['Ultra-Studio-Linux-x64.deb','Ultra-Studio-Linux-x64.tar.gz','Ultra-Studio-macOS-universal.dmg']){
+    for(const file of files)assert.ok(readFileSync(join(root,file),'utf8').includes(name),file+' must reference '+name);
+  }
+  const workflow=readFileSync(join(root,'.github/workflows/ci.yml'),'utf8');
+  for(const platform of ['windows','linux','macos'])assert.ok(workflow.includes('platform: '+platform));
+});

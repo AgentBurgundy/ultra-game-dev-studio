@@ -33,10 +33,14 @@ async fn remove_projects(store:tauri::State<'_,Store>,hub:tauri::State<'_,jobs::
     hub.remove_projects(&store,&ids)
 }
 
-/// Windows paths are case-insensitive and may or may not end in a separator.
 fn same_folder(a: &str, b: &str) -> bool {
-    let norm = |s: &str| s.trim().trim_end_matches(['\\', '/']).to_lowercase();
-    norm(a) == norm(b)
+    #[cfg(windows)]
+    {
+        let norm = |s: &str| s.trim().trim_end_matches(['\\', '/']).to_lowercase();
+        norm(a) == norm(b)
+    }
+    #[cfg(unix)]
+    { std::path::Path::new(a) == std::path::Path::new(b) }
 }
 
 #[tauri::command]
@@ -60,7 +64,7 @@ async fn create_project(
     }
     let dir = std::path::Path::new(path);
     if !dir.is_absolute() {
-        return Err("Use a full path, for example C:\\Projects\\MyGame.".into());
+        return Err("Choose a folder or enter its full path.".into());
     }
     if dir.is_file() {
         return Err("That path is a file, not a folder.".into());
@@ -471,8 +475,12 @@ async fn choose_adapter(app:tauri::AppHandle,store:tauri::State<'_,Store>,projec
     }
     if remove {workspace::register(&store,project_id,None,false)?;}
     else {
-        let picked=tauri::async_runtime::spawn_blocking(move || app.dialog().file().set_title("Choose a trusted local ACP executable")
-            .add_filter("ACP executable",&["exe"]).blocking_pick_file()).await.map_err(|e|e.to_string())?;
+        let picked=tauri::async_runtime::spawn_blocking(move || {
+            let picker=app.dialog().file().set_title("Choose a trusted local ACP executable");
+            #[cfg(windows)]
+            let picker=picker.add_filter("ACP executable",&["exe"]);
+            picker.blocking_pick_file()
+        }).await.map_err(|e|e.to_string())?;
         if let Some(path)=picked.and_then(|p|p.as_path().map(|v|v.display().to_string())){
             workspace::register(&store,project_id,Some(path),acp)?;
         } else {return Ok(None);}
@@ -516,14 +524,21 @@ async fn install_studio_update(app:tauri::AppHandle, version:String) -> Result<(
         Err("Wait for all agents, chats and playtests to finish before updating.".to_string())
     }else{Ok(())};
     idle()?;
-    let verified=tokio::task::spawn_blocking(move||updates::download(&version)).await.map_err(|e|e.to_string())??;
-    idle()?;
-    updates::install(verified)?;
-    app.exit(0);
-    Ok(())
+    #[cfg(windows)]
+    {
+        let verified=tokio::task::spawn_blocking(move||updates::download(&version)).await.map_err(|e|e.to_string())??;
+        idle()?;
+        updates::install(verified)?;
+        app.exit(0);
+        Ok(())
+    }
+    #[cfg(unix)]
+    tokio::task::spawn_blocking(move||updates::open_package(&version)).await.map_err(|e|e.to_string())?
 }
 
 pub fn run() {
+    #[cfg(unix)]
+    if let Some(path) = detect::desktop_path() { std::env::set_var("PATH", path); }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -552,6 +567,7 @@ pub fn run() {
                 tauri::WebviewUrl::App("index.html".into()),
             )
             .title(concat!("Ultra Game Dev Studio v",env!("CARGO_PKG_VERSION")))
+            .initialization_script(format!("window.__STUDIO_OS__ = '{}';", std::env::consts::OS))
             .inner_size(1400.0, 900.0)
             .min_inner_size(960.0, 600.0);
 
@@ -559,6 +575,25 @@ pub fn run() {
                 if !dir.trim().is_empty() {
                     window = window.data_directory(std::path::PathBuf::from(dir));
                 }
+            }
+            // Exercise the packaged WebKit UI and native IPC in an isolated CI profile.
+            #[cfg(unix)]
+            if probing_disabled() && std::env::var_os("UGDS_DATA_DIR").is_some()
+                && std::env::args().any(|arg| arg == "--studio-smoke-test") {
+                window = window.initialization_script(r#"
+                    window.addEventListener('load', () => {
+                        const timer = setInterval(async () => {
+                            if (!document.querySelector('.director-room textarea')) return;
+                            clearInterval(timer);
+                            const projects = await window.__TAURI__.core.invoke('list_projects');
+                            if (Array.isArray(projects)) document.title = 'UGDS_SMOKE_READY';
+                        }, 100);
+                    });"#).on_document_title_changed(|window, title| {
+                        if title == "UGDS_SMOKE_READY" {
+                            println!("Studio Director and IPC ready");
+                            window.app_handle().exit(0);
+                        }
+                    });
             }
             window.build()?;
             Ok(())

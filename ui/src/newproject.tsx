@@ -6,7 +6,7 @@ import type { Project } from './types';
 const invoke = (cmd: string, args?: Record<string, unknown>) =>
   window.__TAURI__.core.invoke(cmd, args);
 
-const isAbsolute = (p: string) => /^[a-zA-Z]:[\\/]/.test(p) || p.startsWith('\\\\');
+import {absoluteFolder,folderExample} from './platform';
 
 /** Starting a project is the first thing anyone does, so it gets a real dialog:
  *  a name, a folder you can pick instead of typing, and problems explained
@@ -50,8 +50,8 @@ export function NewProjectDialog({
 
   const folderProblem = !trimmedFolder
     ? 'Choose the folder the agent will work in.'
-    : !isAbsolute(trimmedFolder)
-    ? 'Use a full path, for example C:\\Projects\\MyGame.'
+    : !absoluteFolder(trimmedFolder)
+    ? `Use a full path like ${folderExample}.`
     : null;
 
   const valid = !nameProblem && !folderProblem;
@@ -143,7 +143,7 @@ export function NewProjectDialog({
               data-field="folder"
               className={'input' + (touched.folder && folderProblem ? ' bad' : '')}
               value={folder}
-              placeholder="C:\Projects\MyGame"
+              placeholder={folderExample}
               onChange={(e) => setFolder(e.target.value)}
               onBlur={() => setTouched((t) => ({ ...t, folder: true }))}
               onKeyDown={onEnter}

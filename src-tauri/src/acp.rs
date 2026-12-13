@@ -119,13 +119,19 @@ fn adapter(name: &str) -> (String, Vec<String>) {
     let package = format!("@agentclientprotocol/{name}");
     let mut roots = Vec::new();
     if let Some(node)=crate::detect::find_on_path("node") {
-        if let Some(parent)=node.parent(){roots.push(parent.join("node_modules"));}
+        if let Some(parent)=node.parent(){
+            roots.push(parent.join("node_modules"));
+            #[cfg(unix)]
+            if let Some(prefix)=parent.parent(){roots.push(prefix.join("lib/node_modules"));}
+        }
     }
     if let Some(prefix) = std::env::var_os("APPDATA") {
         roots.push(std::path::PathBuf::from(prefix).join("npm/node_modules"));
     }
     let cache = std::env::var_os("npm_config_cache").map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("USERPROFILE").map(|p| std::path::PathBuf::from(p).join("AppData/Local/npm-cache")));
+    #[cfg(unix)]
+    let cache = cache.or_else(|| std::env::var_os("HOME").map(|p| std::path::PathBuf::from(p).join(".npm")));
     if let Some(cache) = cache {
         if let Ok(entries) = std::fs::read_dir(cache.join("_npx")) {
             let mut dirs: Vec<_> = entries.flatten().map(|e| e.path().join("node_modules")).collect();
@@ -167,6 +173,14 @@ fn resolve_command(opts: &ConnectOptions) -> Result<(String, Vec<String>), Strin
 }
 
 /// Launch Node directly to preserve literal paths. Use cmd for Windows shims.
+#[cfg(unix)]
+fn agent_command(program: &str, args: &[String]) -> Command {
+    let mut command = Command::new(program);
+    command.args(args);
+    command
+}
+
+#[cfg(windows)]
 fn agent_command(program: &str, args: &[String]) -> Command {
     #[cfg(windows)]
     if matches!(program,"mcode"|"npx") {
@@ -391,13 +405,13 @@ impl AcpManager {
         if let Some(err) = resp.get("error") {
             let detail = err.to_string().to_lowercase();
             let hint = if detail.contains("migration.lock") {
-                "MiniMax cannot open its migration.lock. Check write access to the signed-in Windows profile and retry."
+                "MiniMax cannot open its migration.lock. Check write access to the signed-in user profile and retry."
             } else if detail.contains("hard link") {
                 "MiniMax needs a writable profile that supports hard links."
             } else if detail.contains("sqlite") || detail.contains("database") {
                 "The CLI cannot access its state database. Check profile write access and retry."
             } else if detail.contains("access is denied") || detail.contains("eperm") {
-                "The CLI was denied access to local state. Check Windows profile permissions."
+                "The CLI was denied access to local state. Check your profile permissions."
             } else if detail.contains("authentication") || detail.contains("login") {
                 "Sign in through the provider CLI and reconnect."
             } else if detail.contains("network") || detail.contains("econn") || detail.contains("enotfound") {
@@ -418,7 +432,7 @@ impl AcpManager {
         let (cmd, args) = resolve_command(&opts)?;
 
         let mut command = if opts.agent_id=="imported" {
-            if !std::path::Path::new(&cmd).is_absolute() || !cmd.to_ascii_lowercase().ends_with(".exe") {
+            if !crate::workspace::valid_adapter(&cmd) {
                 return Err("Select an ACP executable first.".into());
             }
             let mut direct=Command::new(&cmd);
@@ -430,10 +444,7 @@ impl AcpManager {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        command.kill_on_drop(true);
-        let mut child = command.spawn().map_err(|e| e.to_string())?;
-
-        let tree = crate::process_tree::ProcessTree::attach(&child)?;
+        let (mut child, tree) = crate::process_tree::spawn(&mut command)?;
         // Adapters can log enough to fill a pipe. Drain without storing diagnostics.
         if let Some(mut stderr) = child.stderr.take() {
             tokio::spawn(async move { let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await; });

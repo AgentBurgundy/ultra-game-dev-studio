@@ -39,6 +39,48 @@ fn home() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from("."))
 }
 
+#[cfg(unix)]
+pub(crate) fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.is_absolute() && path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(unix)]
+pub(crate) fn find_on_path(name: &str) -> Option<PathBuf> {
+    env::split_paths(&env::var_os("PATH")?).map(|dir| dir.join(name)).find(|p| executable(p))
+}
+
+// Desktop launchers do not normally inherit a terminal's shell setup. Augment
+// PATH once, before Tauri starts threads, including for Node's env shebangs.
+#[cfg(unix)]
+pub(crate) fn desktop_path() -> Option<std::ffi::OsString> {
+    let mut dirs: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
+        .filter(|dir| dir.is_absolute()).collect();
+    let mut add = |p: PathBuf| {
+        if p.is_absolute() && p.is_dir() && !dirs.contains(&p) { dirs.push(p); }
+    };
+    let home = home();
+    for path in [".local/bin",".volta/bin",".npm-global/bin",".bun/bin",".cargo/bin","bin",".local/share/pnpm","Library/pnpm"] {
+        add(home.join(path));
+    }
+    for path in ["/opt/homebrew/bin","/usr/local/bin","/usr/bin","/bin","/snap/bin"] {
+        add(PathBuf::from(path));
+    }
+    let nvm = env::var_os("NVM_DIR").map(PathBuf::from).unwrap_or_else(|| home.join(".nvm"));
+    if let Ok(versions) = nvm.join("versions/node").read_dir() {
+        let mut installed: Vec<_> = versions.flatten().filter_map(|dir| {
+            let v = dir.file_name();
+            let parts = v.to_str()?.strip_prefix('v')?.split('.')
+                .map(str::parse::<u32>).collect::<Result<Vec<_>,_>>().ok()?;
+            Some((parts,dir.path().join("bin")))
+        }).collect();
+        installed.sort_unstable();
+        for (_,dir) in installed.into_iter().rev() { add(dir); }
+    }
+    env::join_paths(dirs).ok()
+}
+
+#[cfg(windows)]
 fn pathext() -> Vec<String> {
     env::var("PATHEXT")
         .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
@@ -48,6 +90,7 @@ fn pathext() -> Vec<String> {
         .collect()
 }
 
+#[cfg(windows)]
 pub(crate) fn find_on_path(name: &str) -> Option<PathBuf> {
     let path = env::var("PATH").ok()?;
     let exts = pathext();
@@ -74,7 +117,7 @@ fn needs_shell(p: &Path) -> bool {
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    matches!(ext.as_str(), "cmd" | "bat")
+    cfg!(windows) && matches!(ext.as_str(), "cmd" | "bat")
 }
 
 /// One argument as it should appear on a `cmd /c` line.
@@ -294,8 +337,7 @@ async fn account_check(id:&str)->Option<bool>{
     use std::process::Stdio;
     cmd.kill_on_drop(true).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if id=="mcode"{cmd.stdin(Stdio::piped()).stderr(Stdio::null());}
-    let mut child=cmd.spawn().ok()?;
-    let _tree=crate::process_tree::ProcessTree::attach(&child).ok()?;
+    let (mut child,_tree)=crate::process_tree::spawn(&mut cmd).ok()?;
     if id=="mcode"{
         let mut input=child.stdin.take()?;
         let mut lines=BufReader::new(child.stdout.take()?).lines();
@@ -322,22 +364,32 @@ pub async fn account_status(id:&str)->&'static str{
     }
 }
 
+pub fn unity_install() -> (PathBuf, &'static str) {
+    #[cfg(windows)]
+    return (PathBuf::from(r"C:\Program Files\Unity\Hub\Editor"), "Editor/Unity.exe");
+    #[cfg(target_os="macos")]
+    return (PathBuf::from("/Applications/Unity/Hub/Editor"), "Unity.app/Contents/MacOS/Unity");
+    #[cfg(target_os="linux")]
+    return (home().join("Unity/Hub/Editor"), "Editor/Unity");
+}
+
 pub fn environment() -> Vec<EnvironmentStatus> {
-    let local = env::var("LOCALAPPDATA").unwrap_or_default();
-    let roblox = PathBuf::from(&local).join("Roblox").join("mcp.bat");
-    let unity_hub = PathBuf::from("C:\\Program Files\\Unity Hub");
-    let unity = PathBuf::from("C:\\Program Files\\Unity");
+    let (unity, _) = unity_install();
+    #[cfg(windows)]
+    let roblox = env::var_os("LOCALAPPDATA").map(|p|PathBuf::from(p).join("Roblox/mcp.bat"));
+    #[cfg(unix)]
+    let roblox: Option<PathBuf> = None;
     vec![
         EnvironmentStatus {
             id: "roblox-studio-mcp".into(),
             name: "Roblox Studio MCP".into(),
-            present: roblox.is_file(),
-            path: Some(roblox.display().to_string()),
+            present: roblox.as_ref().is_some_and(|p|p.is_file()),
+            path: roblox.map(|p|p.display().to_string()),
         },
         EnvironmentStatus {
             id: "unity".into(),
             name: "Unity".into(),
-            present: unity.exists() || unity_hub.exists(),
+            present: unity.is_dir() || (cfg!(windows) && Path::new(r"C:\Program Files\Unity Hub").exists()),
             path: Some(unity.display().to_string()),
         },
     ]
