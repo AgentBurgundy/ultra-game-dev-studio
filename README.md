@@ -48,7 +48,7 @@
 
 <img src="docs/brand/crew.png" width="100%" alt="The 22 pixel portraits of the Director, artists, engineers, designers and playtester">
 
-The Director picks specialists for your game. Independent tasks can run together. Work that needs another artist’s output waits for it.
+The Director picks specialists for your game. Independent tasks can run together. Work that needs another artist’s output waits for it. [See how the team shares decisions and checks the playable build.](docs/agent-quality.md)
 
 | You want to… | In Studio |
 | --- | --- |

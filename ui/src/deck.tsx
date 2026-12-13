@@ -98,10 +98,10 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
  const label=(j:Job)=>builds.missingOutput(j.id)?'Missing output':jobLabel(j,j.spec.role==='concept'&&artReview?.includes(j.id));
  function pill(j:Job){
    const text=label(j);
-   const tone=/Approval|Review|Untested/.test(text)?'waiting':/Blocked|Invalid|Missing/.test(text)?'failed':j.status;
+   const tone=/Approval|Review|Untested/.test(text)?'waiting':/Blocked|Invalid|Missing|Needs fixes/.test(text)?'failed':j.status;
    return <span className={'run-state '+tone}>{text}</span>;
  }
- const visible=rows.filter(j=>filter==='All'||(filter==='Active'?isActive(j):['Complete','Report ready','Plan ready'].includes(label(j))));
+ const visible=rows.filter(j=>filter==='All'||(filter==='Active'?isActive(j):['Complete','Report ready','Plan ready','QA passed','Needs fixes','Untested'].includes(label(j))));
  const selected=sheet?.kind==='result'?rows.find(j=>j.id===sheet.id):null;
  const planning=selected?.spec.role==='orchestrator';
  const [starting,setStarting]=useState(false);

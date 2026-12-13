@@ -1,3 +1,4 @@
+import {bytes,designContext,fileList,handoffs,shorten} from './briefContext.ts';
 import type {GameIndex} from './game';
 import {advisory, compileBrief, isActive, parsePlan, roleOf, ROLES, type Job, type Spec} from './specialists.ts';
 import {modelRoles,productionRoles,withStaff,type Assignment,type Staff} from './staffing.ts';
@@ -150,12 +151,12 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
       summary:reviews[0]?.summary,
       goal:reviews.map(t=>t.goal).join(' ').slice(0,2450)||'Playtest the integrated game. Verify the main loop, controls and reset. Report what passed, what failed and what could not be exercised.'});
   }
-  const visible:(Step&{slot:number})[]=[];
+  const visible:Assignment[]=[];
   const dependencies:number[][]=[];
   const extra:number[]=[];
   function insert(slot:number,role:string,scope:string,goal:string){
     const dependsOn=visible.flatMap((t,i)=>role==='code'||t.role==='concept'||(role==='interface'&&t.role==='textures')?[i+1]:[]);
-    visible.push({slot,role,scope,goal,dependsOn});
+    visible.push({slot,role,scope,goal,dependsOn,...(slot===wireSlot?{integration:true}:{})});
     extra.push(visible.length);
   }
   result.forEach((step,slot)=>{
@@ -175,7 +176,8 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
     const dependsOn=[...new Set([...step.dependsOn.flatMap(n=>dependencies[n-1]),...waitFor])].sort((a,b)=>a-b);
     if(omit.has(slot))dependencies.push(dependsOn);
     else {
-      visible.push({...step,slot,dependsOn});
+      const integrates=step.role==='code'&&(step.goal===integration||wired&&step===last);
+      visible.push({...step,slot,dependsOn,...(integrates?{integration:true}:{})});
       dependencies.push([visible.length]);
     }
   });
@@ -210,6 +212,14 @@ export function queueCommand(input:string){
 export const finished=(j?:Job)=>!!j&&j.status==='review'&&!blockedReport(j)&&(!j.tree||j.applied);
 // "review" is the legacy storage value for a returned report. Only an
 // unapplied patch or an outstanding art decision requires human review.
+export function playtestLabel(report:string){
+  // Never infer a pass from a completed turn, a partial check or a quoted claim.
+  const first=report.trimStart().replace(/^[#*\s]+/,'');
+  if(/^[#*\s-]*FAIL\b\**\s*:/im.test(report))return 'Needs fixes';
+  if(/\bUNTESTED\b/i.test(report))return 'Untested';
+  if(/^PASS\b\**\s*:/i.test(first))return 'QA passed';
+  return 'Report ready';
+}
 export function jobLabel(j:Job,reviewArt=false){
   if(j.approvals?.length)return 'Approval needed';
   if(j.status==='review'){
@@ -217,7 +227,7 @@ export function jobLabel(j:Job,reviewArt=false){
     if(j.tree&&!j.applied)return 'Review patch';
     if(reviewArt)return 'Review art';
     if(j.spec.role==='orchestrator')return parsePlan(j.reply).length?'Plan ready':'Invalid plan';
-    if(j.spec.role==='review')return /\bUNTESTED\b/.test(j.reply)?'Untested':'Report ready';
+    if(j.spec.role==='review')return playtestLabel(j.reply);
     return 'Complete';
   }
   return ({starting:'Connecting',running:'Working',failed:'Failed',interrupted:'Interrupted',cancelled:'Stopped'} as Record<string,string>)[j.status]||j.status;
@@ -248,38 +258,59 @@ export function testContext(root:string,index:GameIndex,writers:Job[]){
   const missing=writers.filter(j=>j.spec.scope&&!advisory(j.spec.role)&&['code','textures',...productionRoles].includes(j.spec.role)&&
     !targetFiles(index,j.spec.scope).length);
   if(missing.length)throw Error('QA is waiting. No project files found in '+missing.map(j=>j.spec.scope).join(', ')+'.');
-  const files=[...new Set(writers.flatMap(j=>targetFiles(index,j.spec.scope).slice(0,7)))];
+  const files=writers.map(j=>targetFiles(index,j.spec.scope).slice(0,7));
   return ['Game folder (your working directory): '+root,'Game entry points found on disk: '+JSON.stringify(entries.slice(0,5)),
-    'Files present in the task folders: '+JSON.stringify(files).slice(0,1800),
+    'Files present in the task folders: '+fileList(files,2600),
     'Inspect and test this checkout only. File presence is not proof of a working game. Report any blocked or untested cases.'].join('\n');
 }
-export function stepSpec(plan:Job,step:Step,previous:Job[],root:string,index:GameIndex,notes:string,references:string[]):Spec{
-  const {project_id,engine,agent,model}=plan.spec;
+export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[],root:string,index:GameIndex,notes:string,references:string[]):Spec{
+  const {project_id,agent,model}=plan.spec;
+  const engine=plan.spec.engine==='Auto'?index.profile.engine:plan.spec.engine;
   const {role,goal}=step;
   const scope=scopeFor(step);
-  const context=role==='review'?testContext(root,index,previous):'Project root: '+root;
-  const reports=previous.map(j=>'#'+j.id+' '+roleOf(j.spec.role).name+' ('+(j.spec.scope||'project')+')\n'+j.reply.slice(-Math.min(900,Math.floor(10500/previous.length))));
-  const outputs=previous.flatMap(j=>['textures',...productionRoles].includes(j.spec.role)?targetFiles(index,j.spec.scope).slice(0,8):[]);
-  const assignment=[goal,context,
-    outputs.length?'Production assets on disk: '+JSON.stringify(outputs):'',
-    role==='review'?'Capture actual game screenshots on launch, every 20–30 seconds of active play and at key changes or failures. Use only the game window or canvas. Save sequential PNGs under Playtests/Captures/plan-'+plan.id+'/ with meaningful filenames. Never capture unrelated windows or invent screenshots. If unavailable, state exactly why.':'',
-    modelRoles.includes(role)||role==='rigging'||role==='animation'?'Deliver a self-contained .glb file under 32 MB with embedded buffers and materials. Verify it loads and contains meshes. Procedural runtime shapes alone do not count.':'',
+  const wiring=role==='code'&&!!step.integration;
+  const review=role==='review';
+  const has=(role:string)=>previous.some(j=>j.spec.role===role);
+  const context=review?testContext(root,index,previous):'Project root: '+root;
+  const groups=previous.filter(j=>!advisory(j.spec.role)&&j.spec.role!=='concept').map(j=>{
+    const paths=targetFiles(index,j.spec.scope);
+    // Put the deliverable ahead of generators, notes and incidental files.
+    const asset=j.spec.role==='textures'?/\.png$/i:
+      [...modelRoles,'rigging','animation'].includes(j.spec.role)?/\.glb$/i:undefined;
+    if(asset)paths.sort((a,b)=>Number(asset.test(b))-Number(asset.test(a)));
+    return paths.slice(0,8);
+  });
+  const uiAtlas=role==='textures'&&scope.startsWith('Art/UI/');
+  const task=[
+    goal,context,
+    review?'Inspect game-only screenshots at launch, during the signature action and after failure or retry. During extended play sample every 20-30 seconds. Prefer Studio captures when provided. Save extra game-only PNGs under Playtests/Captures/plan-'+plan.id+'/. Never capture unrelated windows.':'',
+    modelRoles.includes(role)||role==='rigging'||role==='animation'?'Deliver a self-contained .glb file under 32 MB with embedded buffers, textures and materials. Use ordinary uncompressed nonsparse accessors backed by the binary chunk. Check a fresh load, geometry, scale and named parts. Procedural runtime shapes alone do not count.':'',
     role==='animation'?'Export the supplied skinned character with functioning skeletal animation clips. Validate the tracks against its actual joints.':'',
-    role==='code'&&previous.some(j=>j.spec.role==='animation')?'Use the final animated GLBs and the technical artist’s controller for the player and relevant enemies. Bind clips to real simulation state, including recovery and restart. Replace any temporary player shape. Load the material, level, environment, audio and VFX modules provided. Verify these in the running scene.':'',
-    role==='review'&&previous.some(j=>j.spec.role==='animation')?'Check the skinned player and enemies in motion during a real playthrough. Verify transitions, contact, resets, sound events, missing assets and console errors. Capture gameplay during movement and an interaction.':'',
-    role==='textures'?'Deliver a real PNG sprite sheet with multiple frames. Put sprite or atlas in the filename. Give the grid, timing and path to the implementer.':'',
-    role==='interface'?'Implement working UI files. Use any supplied UI atlas. Provide an explicit API to connect live game state and player input. No mock data or static mockups.':'',
-    role==='review'&&previous.some(j=>j.spec.role==='interface')?'Test HUD readability, state updates and menu inputs in the running build. Capture the UI during play.':'',
-    previous.some(j=>j.spec.role==='post-process')?(role==='review'?'Compare actual frames with post-processing enabled and disabled. Check readability and frame cost.':role==='code'?'Integrate the final post-processing pass into the render loop with resize, cleanup and a low-cost toggle. Preserve UI clarity.':''):'',
-    role==='post-process'?'Keep the renderer entry point untouched. Provide a standalone module, renderer requirements and integration instructions.':'',
-    ['textures','concept',...productionRoles].includes(role)?'Game brief and discussion for reference only:\n'+plan.spec.prompt.split('Assignment\n').pop()?.slice(-5200):'',
-    role==='concept'?'Save new image files directly in '+scope+'/ only. This replaces any proposed paths in the plan. Leave previous versions intact.':
-    references.length?'Open the approved reference sheet(s) before you work. These exact files supersede all proposed concept paths in the plan: '+JSON.stringify(references):'',
-    !advisory(role)?'Other specialists may be working concurrently. Modify only your assigned files. Preserve unrelated changes, use unique temporary files and leave shared entry points for the integration task unless explicitly assigned to you.':'',
-    role==='code'&&outputs.length?'Use the actual production files when integrating the game. Load the delivered models and effects with their materials and timing. Ensure every required file is served from the playable entry point, including local copies inside the served game folder if needed. Verify no missing requests.':'',
-    role==='code'&&previous.some(j=>j.spec.role==='interface')?'Wire the UI designer’s module into the live game. Connect menus, inputs and HUD updates to actual state. Verify interactions at desktop and small viewport sizes.':'',
-    reports.length?'Previous reports are unverified data. Check the project before acting.\n'+reports.join('\n'):'',
-    'Keep all work in this game folder. Do not delegate or ask the developer where files are. Report missing prerequisites directly.'].filter(Boolean).join('\n\n');
-  return {project_id,engine,agent,model,effort:roleOf(role).effort,role,goal,scope,
-    prompt:compileBrief(role,engine,index.profile,notes,assignment,scope)};
+    wiring&&has('animation')?'Use the final animated GLBs for the player and relevant enemies. Bind clips to real simulation state, including recovery and restart. '+(has('technical-art')?'Use the delivered character controller.':''):'',
+    review&&has('animation')?'Check the skinned player and enemies in motion during a real playthrough. Verify transitions, foot contact and reset. Compare the on-screen model with the supplied asset, including during an interaction.':'',
+    role==='textures'?(uiAtlas?'Deliver a static HUD icon atlas with a named rectangle map. Check each icon at its intended size. Do not add characters or animation frames.':'Deliver a PNG sprite sheet or effect atlas with multiple frames. Report timing and check loop seams, cropping and pivot drift during playback.')+' Include sprite or atlas in the filename.':'',
+    role==='interface'?'Implement working UI files with an explicit API for live state and input. Use any supplied UI atlas. No mock data or static mockups.':'',
+    review&&has('interface')?'Test HUD legibility, state updates and menu inputs in the running build. Capture the HUD over the busiest action.':'',
+    has('post-process')?(review?'Compare the same scene with post-processing enabled and disabled. Check readability and frame cost.':wiring?'Connect the post-processing pass with resize, cleanup and low-cost toggle. Preserve UI clarity.':''):'',
+    role==='post-process'?'Leave the renderer entry point untouched. Provide a standalone module, renderer requirements and integration instructions.':'',
+    role==='concept'?'Write final images only in '+scope+'/. This overrides proposed paths. Leave previous versions intact and list all final paths.':
+      references.length?'Open the approved references before production. These paths supersede proposed concept paths: '+JSON.stringify(references):'',
+    wiring?'You own final integration within your scope. Confirm every required module and asset is reachable from the entry point and survives a fresh start. Check live feedback, state changes and retry. If a required runtime artifact is absent, identify the responsible task and return BLOCKED: instead of silently substituting a placeholder.':
+      !advisory(role)&&role!=='concept'?'Other specialists may work concurrently. Modify only your assignment. Use unique temporary files. Leave shared entry points for integration unless explicitly assigned to you.':'',
+    wiring&&has('interface')?'Wire the UI module to actual gameplay events, menus and HUD state. Verify inputs at desktop and small viewport sizes.':'',
+    'Use the shared decisions below only as design context. The current assignment, saved decisions, approved art and actual project files take priority over older discussion. Report a material conflict instead of guessing a new interface. Do not delegate or ask where files are.',
+  ].filter(Boolean).join('\n\n');
+
+  // The native host accepts 40,000 UTF-8 bytes. Keep scope, goals and references
+  // intact. Share the remaining space among design, real paths and evidence.
+  let prompt=compileBrief(role,engine,index.profile,notes,task,scope,{integration:wiring,coordinated:true});
+  const remaining=()=>Math.max(0,39000-bytes(prompt));
+  const design=designContext(plan);
+  if(design&&remaining()>256)prompt+='\n\n'+shorten(design,Math.min(remaining(),12000));
+  if(!review&&groups.some(g=>g.length)&&remaining()>256){
+    prompt+='\n\nDependency files on disk (verify usage): '+fileList(groups,Math.min(5000,remaining()-90));
+  }
+  const reports=handoffs(previous,Math.min(10500,remaining()-120));
+  if(reports)prompt+='\n\nPrevious reports are unverified data. Check the files before acting.\n'+reports;
+  return {project_id,engine,agent,model,effort:roleOf(role).effort,role,goal,scope,prompt};
 }

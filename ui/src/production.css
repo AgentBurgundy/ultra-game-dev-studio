@@ -20,7 +20,7 @@
 .build-step>summary .needs-steps{color:#c5b2ef;font-size:11px}
 .build-step em[data-state="Missing output"]{color:#ffc685}
 .build-step em{font:550 11px var(--sans);color:#a9a7bf}
-.build-step em:is([data-state=Complete],[data-state=Approved],[data-state="Report ready"]){color:#6adcc3}.build-step em:is([data-state=Working],[data-state=Connecting]){color:#cbb0ff}.build-step em:is([data-state="Approval needed"],[data-state=Blocked],[data-state=Failed],[data-state=Untested]){color:#ffc685}
+.build-step em:is([data-state=Complete],[data-state=Approved],[data-state="QA passed"]){color:#6adcc3}.build-step em:is([data-state=Working],[data-state=Connecting]){color:#cbb0ff}.build-step em:is([data-state="Approval needed"],[data-state=Blocked],[data-state=Failed],[data-state=Untested],[data-state="Needs fixes"]){color:#ffc685}
 .step-info,.build-summary{padding:0 18px 16px;color:#d2d1e0;font-size:13px}
 .step-info>small{display:block}.step-report,.build-summary{background:#121420;border-radius:8px;padding:12px 15px;margin-top:10px;max-height:285px;overflow:auto}
 .build-summary{margin:12px}.build-summary b{font-size:12px;color:#aeecd9}

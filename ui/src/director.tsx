@@ -90,11 +90,12 @@ export function DirectorPlan({job,builds,inChat=false}:{job:Job;builds:Builds;in
  const issue=run.issue||(!planning&&!items.length?(job.status==='review'?'The Director returned an incomplete plan. No tasks were started.':job.activity):'');
  const [err,setErr]=useState('');
  const stop=()=>run.active?builds.stop(run).catch(e=>setErr(String(e))):live&&board.command('cancel_job',live.id);
- const state=reviewing?'Review concept art':pending?'Needs approval':run.stopped?'Stopped':planning?'Planning':issue?'Paused':complete?'Team finished':run.active?(running.length>1?running.length+' specialists active':live?stepName(items[tasks.indexOf(live)])+' working':'Checking files'):run.planOnly?'Plan ready':'Ready to continue';
  const last=tasks[tasks.length-1];
+ const verdict=complete&&last?.spec.role==='review'?jobLabel(last):undefined;
+ const state=reviewing?'Review concept art':pending?'Needs approval':run.stopped?'Stopped':planning?'Planning':issue?'Paused':complete?(verdict??'Team finished'):run.active?(running.length>1?running.length+' specialists active':live?stepName(items[tasks.indexOf(live)])+' working':'Checking files'):run.planOnly?'Plan ready':'Ready to continue';
  return <section className="build-card" data-plan={job.id} aria-label="Director progress">
    <div className="build-head">
-     <div><small className={pending||issue?'attention':run.active||planning?'pulse':''} role="status">{state}</small>
+     <div><small className={pending||issue||verdict==='Needs fixes'||verdict==='Untested'?'attention':run.active||planning?'pulse':''} role="status">{state}</small>
        <strong>{taskTitle(job)}</strong></div>
      {(run.active||live)&&<button className="deck-btn stop-build" onClick={stop} disabled={run.stopped}>Stop</button>}
    </div>

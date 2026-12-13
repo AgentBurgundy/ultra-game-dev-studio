@@ -1,3 +1,4 @@
+import {planningBoundary} from './briefContext';
 import {useEffect,useReducer,useRef} from 'react';
 import type {Project} from './types';
 import {call,type GameIndex} from './game';
@@ -110,7 +111,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null)
     const sheet=steps(latest,run).find(t=>t.role==='concept');
     if(!sheet)return;
     const artist=board.rows.find(j=>j.id>latest.id&&j.spec.role==='concept'&&j.spec.scope===sheet.scope);
-    if(!artist||artist.tree&&!artist.applied)return;
+    if(!artist||isActive(artist)||artist.tree&&!artist.applied)return;
     let live=true;
     void checkSheets(project.id,index,sheet.scope).then(files=>{
       if(!live||!files.references.length||get(latest)!==run||run.active||run.review)return;
@@ -214,22 +215,23 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null)
         const sheet=items.findIndex(t=>t.role==='concept');
         const artist=children[sheet];
         if(artist&&(!artist.tree||artist.applied)){
+          // Wait for the artist to finish checking and revising the full sheet set.
+          if(isActive(artist)){await delay();continue}
           if(run.review!=='approved'){
             const files=await checkSheets(p.id,await inspect(p),items[sheet].scope);
             if(run.stopped)return;
             if(files.references.length){present(run,parent,files);return}
-            if(isActive(artist)){await delay();continue}
             delete run.links[items[sheet].slot];
+            if(blockedReport(artist))throw Error('Concept artist paused. '+artist.reply.trim().slice(0,360));
             throw Error('No readable reference sheet was found in '+items[sheet].scope+'. Check image generation and continue to retry.');
           }
-          if(isActive(artist)){await delay();continue}
           // The developer approved a verified artifact even if Studio closed
           // before the artist could send its final message.
           children[sheet]={...artist,status:'review',reply:'Approved reference sheets: '+run.references.join(', ')};
         }
         const failed=children.find(j=>j&&!isActive(j)&&!finished(j));
         const i=readyStep(items,children,rows,staff?.parallel);
-        if(failed&&i<0&&!children.some(j=>j&&isActive(j)))throw Error(roleOf(failed.spec.role).name+' paused the build. '+(failed.tree&&!failed.applied?'Apply the reviewed changes first.':blockedReport(failed)?failed.reply.slice(-360):failed.activity));
+        if(failed&&i<0&&!children.some(j=>j&&isActive(j)))throw Error(roleOf(failed.spec.role).name+' paused the build. '+(failed.tree&&!failed.applied?'Apply the reviewed changes first.':blockedReport(failed)?failed.reply.slice(0,360):failed.activity));
         if(i<0&&!children.every(finished)){await delay();continue}
         const index=await inspect(p);
         if(run.stopped)return;
@@ -326,7 +328,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null)
         // Keep existing non-visual gameplay. Rebuild art and its consumers
         // after the replacement sheet has been approved.
         for(const t of items){
-          if([...productionRoles,'review'].includes(t.role)||
+          if([...productionRoles,'textures','branding','review'].includes(t.role)||
              t.dependsOn.some(n=>items[n-1].role!=='concept'&&!links[items[n-1].slot]))delete links[t.slot];
         }
         Object.assign(options,{review:undefined,feedback:comment.trim(),revision:(run.revision||0)+1,
@@ -401,12 +403,16 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null)
     const ui=mode!=='test'&&playableBuild(briefRequest);
     const artwork=mode!=='test'&&(needsArt(input,index)||!!assets.length);
     const post=ui&&style.format==='3d'&&!/\b(?:skip|without|no) post[- ]?processing\b/i.test(input);
-    const brief=planBrief(lines,briefRequest)+(mode==='test'?'\nReturn only a single read-only review task. No implementation or production work.':'')+'\n'+(artwork?'Start with a 2D concept sheet for the project.':'Reuse existing art and preserve working files.')+
-      (mode!=='test'?'\nFor parallel work give independent tasks separate, non-overlapping folders or files. Depend only on actual prerequisites. Reserve changes to shared entry points for integration.':'')+
-      (post?'\nPost-processing is handled by a dedicated specialist. Leave an integration point in the render loop.':'')+
-      (ui?'\nInclude a dedicated interface task before gameplay integration. The UI designer implements the HUD, start and pause menus, player feedback and retry flow. The final gameplay task connects the UI to live game state.':'')+
-      (style.format==='3d'&&!style.sprites?'\nThis is a 3D game. For a playable character use character-3d for a standalone neutral-pose GLB even if a temporary player is drawn in code. Use model-3d for enemies and props, environment-3d for scenery. The studio staffs rigging, animation, technical-art and separately requested HUD art. Do not assign textures. The 2D sheet is for reference only.':'')+
-      '\nWorking directory: '+project.path+'\nExisting entries: '+JSON.stringify(entryPoints(index).slice(0,5));
+    const constraints=mode==='test'?['Return only a single read-only review task. No implementation or production work.']:[
+      artwork?'Start with a 2D concept sheet for the project.':'Reuse existing art and preserve working files. Skip new art production unless requested.',
+      'For parallel work give independent tasks separate, non-overlapping folders or files. Depend only on actual prerequisites. Reserve changes to shared entry points for integration.',
+      post&&'Post-processing is handled by a dedicated specialist. Leave an integration point in the render loop.',
+      ui&&'Include a dedicated interface task before gameplay integration. The UI designer implements the HUD, start and pause menus, player feedback and retry flow. The final gameplay task connects the UI to live game state.',
+      artwork&&style.format==='3d'&&!style.sprites&&'This is a 3D game. For a playable character use character-3d for a standalone neutral-pose GLB even if a temporary player is drawn in code. Use model-3d for enemies and props, environment-3d for scenery. The studio staffs rigging, animation, technical-art and separately requested HUD art. Do not assign textures. The 2D sheet is for reference only.',
+    ];
+    const brief=planBrief(lines,briefRequest)+planningBoundary+[
+      ...constraints,'Working directory: '+project.path,'Existing entries: '+JSON.stringify(entryPoints(index).slice(0,5)),
+    ].filter(Boolean).join('\n');
     const job=await board.launch({role:'orchestrator',scope:'',project_id:project.id,agent,model,engine,effort:roleOf('orchestrator').effort,goal,
       prompt:compileBrief('orchestrator',engine,index.profile,notes,brief,'')});
     begin(job,{artFirst:artwork,assets,ui,post,staff:staffFor(undefined,input),pixelHud:style.pixelHud,allowSprites:style.sprites,testOnly:mode==='test',planOnly:mode==='plan'});

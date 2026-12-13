@@ -39,24 +39,52 @@ export function staffFor(previous:Staff|undefined,input:string):Staff{
 }
 export const modelRoles=['model-3d','character-3d','environment-3d'];
 export const motionRoles=['rigging','animation','technical-art'];
-// A model with procedural posing in a sidecar script is not a skin or clip.
+// A handoff must contain the geometry it advertises. Check ordinary embedded
+// accessors without creating a WebGL context or requesting external resources.
+// This is a production preflight, not a full glTF conformance or visual test.
 export function validModel(bytes:ArrayBuffer,role:string){
   try{
     const v=new DataView(bytes);
-    if(v.getUint32(0,true)!==0x46546c67||v.getUint32(4,true)!==2||v.getUint32(8,true)!==v.byteLength||v.getUint32(16,true)!==0x4e4f534a)return false;
-    const doc=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,20,v.getUint32(12,true))));
-    if(!doc.meshes?.some((m:any)=>m.primitives?.length)||doc.buffers?.some((b:any)=>b.uri))return false;
-    if(!['rigging','animation'].includes(role))return true;
-    const data=(index:number)=>Number.isInteger(index)&&doc.accessors?.[index]?.count>0;
+    const u32=(i:number)=>v.getUint32(i,true);
+    if(u32(0)!==0x46546c67||u32(4)!==2||u32(8)!==v.byteLength||u32(16)!==0x4e4f534a)return false;
+    const bin=20+u32(12);
+    if(bin%4||u32(bin+4)!==0x004e4942||bin+8+u32(bin)>v.byteLength)return false;
+    const doc=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,20,u32(12))));
+    const length=doc.buffers?.[0]?.byteLength;
+    if(doc.asset?.version!=='2.0'||!Number.isInteger(length)||length<=0||length>u32(bin)||u32(bin)-length>3||
+       doc.buffers.some((b:any)=>b.uri)||doc.images?.some((i:any)=>i.uri&&!i.uri.startsWith('data:')))return false;
+    const uint=(n:number)=>Number.isSafeInteger(n)&&n>=0;
+    const data=(index:number,type:'SCALAR'|'VEC3'|'VEC4')=>{
+      const a=doc.accessors?.[index];
+      const view=doc.bufferViews?.[a?.bufferView];
+      if(!uint(index)||a?.type!==type||!uint(a.count)||!a.count||!uint(a.bufferView)||view?.buffer!==0)return false;
+      const size=({5120:1,5121:1,5122:2,5123:2,5125:4,5126:4} as Record<number,number>)[a.componentType];
+      const width=size*({SCALAR:1,VEC3:3,VEC4:4})[type];
+      const stride=view.byteStride??width,offset=a.byteOffset??0,start=view.byteOffset??0;
+      return !!size&&uint(start)&&uint(view.byteLength)&&start+view.byteLength<=length&&
+        uint(offset)&&uint(stride)&&stride>=width&&offset+(a.count-1)*stride+width<=view.byteLength;
+    };
     return !!doc.nodes?.some((node:any)=>{
+      if(!uint(node.mesh))return false;
+      const skin=['rigging','animation'].includes(role);
+      const bound=doc.meshes?.[node.mesh]?.primitives?.some((p:any)=>{
+        const attr=p.attributes;
+        if(!data(attr?.POSITION,'VEC3'))return false;
+        const count=doc.accessors[attr.POSITION].count;
+        return count>=3&&(!skin||data(attr.JOINTS_0,'VEC4')&&data(attr.WEIGHTS_0,'VEC4')&&
+          doc.accessors[attr.JOINTS_0].count===count&&doc.accessors[attr.WEIGHTS_0].count===count);
+      });
+      if(!bound||!skin)return !!bound;
       const bones=doc.skins?.[node.skin]?.joints;
-      if(!bones?.length||!bones.every((id:number)=>doc.nodes[id]))return false;
-      const bound=doc.meshes?.[node.mesh]?.primitives?.some((p:any)=>data(p.attributes?.JOINTS_0)&&data(p.attributes?.WEIGHTS_0));
-      if(!bound||role==='rigging')return !!bound;
+      if(!uint(node.skin)||!bones?.length||!bones.every((id:number)=>uint(id)&&doc.nodes[id]))return false;
+      if(role==='rigging')return true;
       return doc.animations?.some((clip:any)=>clip.channels?.some((track:any)=>{
         const sampler=clip.samplers?.[track.sampler];
-        return bones.includes(track.target?.node)&&['translation','rotation','scale'].includes(track.target.path)&&
-          data(sampler?.input)&&data(sampler?.output)&&doc.accessors[sampler.input].count>1;
+        const path=track.target?.path;
+        if(!bones.includes(track.target?.node)||!['translation','rotation','scale'].includes(path)||
+           !data(sampler?.input,'SCALAR')||!data(sampler?.output,path==='rotation'?'VEC4':'VEC3'))return false;
+        const frames=doc.accessors[sampler.input].count;
+        return frames>1&&doc.accessors[sampler.output].count===frames*(sampler.interpolation==='CUBICSPLINE'?3:1);
       }));
     });
   }catch{return false}
@@ -71,9 +99,9 @@ const tasks:Record<string,[number,string,string,string]>={
   materials:[112,'Materials','Give characters and scenery distinct surfaces under game lighting.',
     'Build a reusable material library and a mapping for the named surfaces on the approved sheets. Supply real material files or an engine module, including a low-cost path. Leave the meshes intact.'],
   rigging:[113,'Rigs','Rig the player and articulated enemies for movement and combat.',
-    'Rig the hero and all relevant articulated enemies from the supplied models, including any boss. Deliver skinned GLBs in your own directory. Include root and limb joints, tested shoulder, hip and foot movement, attachment sockets, and reusable IK targets where appropriate. Describe bind axes and the exported skeleton for the animator.'],
+    'Rig the supplied playable character and any required articulated cast. Deliver skinned GLBs in your directory. Test the joints through the poses the game needs. Describe bind axes, attachment sockets and any IK targets for the animator.'],
   animation:[114,'Animations','Animate movement, traversal, attacks and reactions on the finished rigs.',
-    'Use the supplied rigged characters. Export animated GLBs with the same skin and named clips. Cover actual actions in the brief, including idle, locomotion, jumps and landings, traversal on either side, dash, attack, deflect, damage, defeat and recovery where applicable. Include readable enemy and boss windups. Test clip playback and report clip names, durations and transition rules.'],
+    'Use the supplied rigged characters. Export animated GLBs with the same skin and named clips. Prioritize the signature action, locomotion, transitions and recovery used in the playable slice. Include readable windups and left/right variants where the mechanics require them. Test clip playback and report clip names, durations and transition rules.'],
   'technical-art':[115,'CharacterRuntime','Connect the animated characters to gameplay with smooth transitions.',
     'Deliver a tested runtime module that loads the final animated models, applies the material mapping and drives their clips from gameplay events. Check attachments, root offsets, blending and teardown. Document the exact API, file paths and sample states. Leave shared game files for integration.'],
   world:[116,'Levels','Lay out the playable route, encounters and checkpoints.',
@@ -126,7 +154,7 @@ export function withStaff(base:Assignment[],plan:Job,staff:Staff|undefined,is3d:
   }))if(re.test(prompt))wanted.delete(role);
   const review=base.find(t=>t.role==='review');
   const last=base.filter(t=>t.role!=='review').pop();
-  const wire=last?.role==='code'&&/\b(wire|integrate|connect|assemble|hook up)\b/i.test(last.goal)?last:undefined;
+  const wire=last?.role==='code'&&(last.integration||/\b(wire|integrate|connect|assemble|hook up)\b/i.test(last.goal))?last:undefined;
   const jobs=base.filter(t=>t!==review&&t!==wire);
   const deps=new Map(jobs.map(t=>[t.slot,new Set(t.dependsOn.map(n=>base[n-1].slot))]));
   const byRole=(role:string)=>jobs.filter(t=>t.role===role);
@@ -156,7 +184,7 @@ export function withStaff(base:Assignment[],plan:Job,staff:Staff|undefined,is3d:
   const all=()=>ordered.map((_,i)=>i+1);
   if(wire||playable&&!skipped.includes(102)){
     ordered.push({...wire??{role:'code',slot:102,scope:'',goal:wireGoal},integration:true,
-      summary:'Connect the finished models, animation, effects and gameplay in one playable build.',dependsOn:all()});
+      summary:wire?.summary||'Connect the finished modules and assets to gameplay and verify a full run.',dependsOn:all()});
   }
   if(review)ordered.push({...review,dependsOn:all()});
   return ordered;
