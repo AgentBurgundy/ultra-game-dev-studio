@@ -286,7 +286,11 @@ function dispatch(msg) {
       if (initError) return fail(id, -32000, 'fake agent refuses to initialize');
       return respond(id, {
         protocolVersion: 1,
-        agentCapabilities: { loadSession: false, promptCapabilities: { embeddedContext: true, image: true, audio: true } },
+        agentCapabilities: {
+          loadSession: false,
+          promptCapabilities: { embeddedContext: true, image: true, audio: true },
+          ...(fileCfg.httpMcp ? {mcpCapabilities: {http:true}} : {}),
+        },
         agentInfo: { name, version },
         authMethods: [],
       });

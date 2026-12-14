@@ -29,14 +29,30 @@ The walking check inflates bounds by player radius and floods a half-unit grid. 
 
 Every export contains a README with the integration steps. Render effects, rig imports and collisions still require engine-specific review. The export files do not constitute a packaged game.
 
+## Native playtests
+
+Choose **Automatic**, **Headless only** or **Manual** in the engine section of **Playtests**. Only use trusted projects. Automatic checks execute local project code in the original checkout and skip isolated worktrees. Manual skips automatic checks. Headless only disables graphics, live connections and interactive editors. Stopping the assignment also stops a pending automatic check. The mode governs Studio's launches and instructions to agents. It does not sandbox a provider's operating system access.
+
+| Engine | Automatic checks | What counts as evidence |
+| --- | --- | --- |
+| Unreal | Run the Project suite without graphics. For a visual QA request, also render the default map offscreen. | A complete nonempty passing automation report and a separately validated startup image. [Unreal setup and limitations](#unreal-editor-connection) |
+| Unity and Unity Web | Use the matching Hub editor in batch mode. Run EditMode without graphics, then PlayMode with graphics. Skip a locked project. | Each run must exit successfully with a complete passing NUnit report and at least one passed test. Headless only runs EditMode. |
+| Roblox | Build a local place from `default.project.json` with Rojo, or copy the sole local `.rbxl` or `.rbxlx`. When installed, Studio opens the temporary place in Edit mode, runs a fixed inspection and quits. A window may appear. | Rojo checks packaging. The inspection verifies a local place and Workspace. It does not publish, sync or play the game. Headless only uses Rojo. Live Studio MCP actions still require a selected Studio ID. |
+
+An engine check, a startup frame and an interactive gameplay run answer different questions. See the task report for skipped checks or failures. A screenshot alone cannot establish input response or a successful retry.
+
 ## Unreal Editor connection
 
 Studio recognizes one root .uproject with a numeric FileVersion. Select **Unreal** in planning for a new project. When automatic discovery misses a custom engine installation, set the environment variable `ULTRA_UNREAL_EDITOR` to the absolute path of UnrealEditor and restart Studio.
 
-1. Open the same project in Unreal Editor. Enable Unreal MCP and the desired toolset plugins. All Toolsets enables the standard set. Restart the editor when prompted.
-2. In Studio, open **Director → Details → Editor tools** or the project's Playtests panel. Choose **Check tools**. The default endpoint is the loopback address `http://127.0.0.1:8000/mcp`. For a second editor enter its configured port. Studio does not scan the LAN.
-3. Check the project, current level and play state. For **UE 5.9**, Tool Search can expose a small discovery surface representing many toolsets. Studio reads the catalog and uses the reported project directory to reject a different editor. A project browser cannot be enabled. **UE 5.8** may need Auto Start Server enabled in editor preferences. If the server omits project metadata, manually verify the selected port before enabling it.
-4. **Enable for this project** applies to new write-capable sessions in the main checkout. A compatible ACP agent must advertise HTTP MCP support. Studio supplies the server to that session without rewriting global agent settings. The agent must verify its available tools. Isolated worktrees, custom adapters and advisory roles do not receive the endpoint. A verified snapshot is available to the planner. Disabling the connection affects future sessions. Stop an active assignment separately if needed.
+Expand **Unreal** in **Director → Details** or **Playtests**. Automatic mode starts no editor when opening the project or assigning ordinary file work. Studio considers the specialist's role, request and file scope before connecting. Use *files only* to keep a task in source files.
+
+- A specialist that needs live tools must advertise HTTP MCP support over ACP. Studio checks for an idle editor at the preferred loopback port or the default `127.0.0.1:8000/mcp`. If the default has no matching editor, it can launch the project with MCP and All Toolsets on a dedicated port. Nonvisual work uses NullRHI. Rendering work uses offscreen graphics. Studio leaves the project descriptor and global agent settings alone.
+- Studio checks the project directory and available tools before granting access. It withholds the endpoint for missing or mismatched identity, active or unknown play state, incompatible adapters, advisory roles, custom adapters and isolated checkouts. Writers take turns in one editor per project. File tasks can run in parallel.
+- To use your own editor on a different port, choose **Connect an open editor → Check tools** and then **Enable for this project**. A preferred connection lasts for this Studio session. A failed preferred connection falls back to files. Switch to **Manual** to prevent automatic startup, or **Headless only** to disable live access. Active assignments keep their session until they finish or you stop them.
+- After 90 idle seconds, a rendering-mode upgrade, a standalone check or normal Studio shutdown, Studio requests a graceful exit from its own editor. **Close background editor** requests it sooner. Studio rechecks the process, instance, project and play state. It leaves an editor running if the checks fail or Unreal declines to close because work is unsaved. Editors you opened, including through **Play latest**, stay open.
+
+**Draft visual QA** prepares a Playtester task. When you start the task, Studio uses an unattended offscreen game process to capture the default map in `Playtests/Captures/task-<id>/unreal-start.png`. The screenshot shows a startup viewport. Assess the HUD, input, gameplay and packaged player separately. A busy project can prevent a standalone run. Windows also checks for an active writer on the project log when MCP is disabled.
 
 For an existing Unreal game, request a named change and explicitly preserve current assets. For example, ask the Director to improve locomotion transitions on the existing skeleton, verify the feet in the intro room, and build the native player. Use **Unreal Automation** for a non-visual Project suite. It runs the editor in unattended NullRHI mode and requires a non-empty passing report. Close the project first if the editor holds a lock. BuildCookRun packages should be archived under Builds with cooked content. An editor launch, test report and packaged-game playtest are separate outcomes.
 

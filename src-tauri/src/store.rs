@@ -105,6 +105,7 @@ impl Store {
                 created_at INTEGER NOT NULL
              );
              CREATE TABLE IF NOT EXISTS studio_ollama (id INTEGER PRIMARY KEY, settings TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS engine_mode (project_id INTEGER PRIMARY KEY, mode TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS studio_adapters (
                 project_id INTEGER PRIMARY KEY, path TEXT NOT NULL, acp INTEGER NOT NULL
              );

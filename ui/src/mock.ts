@@ -123,12 +123,15 @@ const REPLY =
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 import type {Job, Spec} from './specialists';
+import {allowsCheck,policies,type Policy} from './enginePolicy.ts';
 const jobs:Job[]=[];
 const sessions = new Map<string, {model:string;effort:string;aborted:boolean}>();
 let nextJob=0;
 const decisions = new Map<string,(allowed:boolean)=>void>();
 
 const adapters=new Map<number,{path:string;acp:boolean}>();
+const engineModes=new Map<number,Policy>();
+const modeFor=(id:number)=>engineModes.get(id)??'auto';
 const handlers: Record<string, (args: any) => any> = {
   check_studio_update: async () => null,
   open_studio_releases: async () => undefined,
@@ -146,7 +149,19 @@ const handlers: Record<string, (args: any) => any> = {
     return adapters.get(projectId)??null;
   },
   check_history:()=>[],
-  run_check:({check,seed})=>({check,seed,at:Math.floor(Date.now()/1000),ms:323,revision:'Preview',status:'Passed',detail:'Simulated check',metrics:{jumps:5}}),
+  engine_control:({projectId,action})=>{
+    if(Object.keys(policies).includes(action))engineModes.set(projectId,action);
+    else if(action!=='status'&&action!=='release')throw Error('Unknown engine policy');
+    return {mode:modeFor(projectId),editor:null};
+  },
+  unreal_status:({action})=>{
+    if(action!=='status')throw Error('Live editor connections require the desktop app.');
+    return {project:'Preview project',version:'',editor:null,active:null};
+  },
+  run_check:({projectId,check,seed})=>{
+    if(!allowsCheck(check,modeFor(projectId)))throw Error('This check is disabled in Headless only mode.');
+    return {check,seed,at:Math.floor(Date.now()/1000),ms:323,revision:'Preview',status:'Passed',detail:'Simulated check',metrics:{jumps:5}};
+  },
   project_totals:()=>projects.map(p=>({project_id:p.id,name:p.name,turns:0,cost_usd:0})),
   project_profile:()=>({engine:'Auto',markers:[],checks:[]}),
   list_sources:()=>['src/game/Jump.ts','src/ui/HUD.tsx'],

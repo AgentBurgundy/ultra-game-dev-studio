@@ -2,7 +2,8 @@ import {useEffect,useRef,useState} from 'react';
 import {call,type GameIndex,type Draft,type Check} from './game';
 import {platform} from './platform';
 import {StudioBridge} from './studioBridge';
-import {UnrealTools} from './UnrealTools';
+import {EngineControls} from './EngineControls';
+import {allowsCheck,type Policy} from './enginePolicy';
 
 function Replay(){
  const [clips,setClips]=useState(['','']);
@@ -30,7 +31,10 @@ function Replay(){
 
 export function Playtests({game,checks,projectId,draft,refresh,storeRun}:{game:GameIndex;checks:Check[];projectId:number;draft:(d:Draft)=>void;refresh:()=>void;storeRun:(r:Check)=>void}){
  const available=game.profile.checks;
- const [check,setCheck]=useState(available[0]??'');
+ const [mode,setMode]=useState<Policy>();
+ const [preferred,setCheck]=useState('');
+ const check=available.includes(preferred)?preferred:available[0]??'';
+ const allowed=allowsCheck(check,mode);
  const [seed,setSeed]=useState('42');
  const [selected,setSelected]=useState(0);
  const [busy,setBusy]=useState(false);
@@ -47,20 +51,21 @@ export function Playtests({game,checks,projectId,draft,refresh,storeRun}:{game:G
  const evidence=last?JSON.stringify({run:last,baseline:baseline??null}):'';
  return <div className="game-page"><div className="game-width">
    <div className="game-heading"><div><small>{game.profile.engine} / Verification</small><h1>Playtests</h1></div><button className="deck-btn" disabled={busy} onClick={refresh}>Rescan</button></div>
+   <EngineControls projectId={projectId} engine={game.profile.engine} draft={draft} onMode={setMode}/>
    <section className="glass"><header><strong>Project checks</strong><small>Original project folder</small></header>
     <div className="game-actions">
      <label>Runner<select value={check} onChange={e=>setCheck(e.target.value)} disabled={busy||!available.length}>
-      {!available.length&&<option value="">No runner found</option>}{available.map(c=><option key={c}>{c}</option>)}
+      {!available.length&&<option value="">No runner found</option>}{available.map(c=><option key={c} disabled={!allowsCheck(c,mode)}>{c}</option>)}
      </select></label>
      <label>Seed<input type="number" min="0" max="4294967295" value={seed} onChange={e=>setSeed(e.target.value)} disabled={busy}/></label>
-     <button className="launch" disabled={busy||!available.includes(check)||!/^\d+$/.test(seed)||Number(seed)>4294967295} onClick={run}>{busy?'Running…':'Run check'}</button>
+     <button className="launch" disabled={busy||!allowed||!available.includes(check)||!/^\d+$/.test(seed)||Number(seed)>4294967295} onClick={run}>{busy?'Running…':'Run check'}</button>
      <button className="deck-btn" onClick={()=>draft({role:'code',goal:'Create a deterministic game smoke test in ugds.smoke.mjs. Use a real game subsystem. Read UGDS_SEED, check success and reset paths, exit nonzero on assertion failure and print a final line UGDS_METRICS followed by a space and a flat JSON object of numeric measurements. Avoid external services. Document what is simulated.',scope:'ugds.smoke.mjs'})}>Assign smoke test</button>
     </div>
+    {mode==='headless'&&available.some(c=>!allowsCheck(c,mode))&&<p>Headless only disables {available.filter(c=>!allowsCheck(c,mode)).join(' and ')}. Choose Automatic or Manual in Engine control to run these checks.</p>}
     <p>Only run trusted projects. Checks can execute project code and produce build files. The runner passes UGDS_SEED. The game must consume it for repeatability.</p>
     {problem&&<p className="deck-error">{problem}</p>}
    </section>
-   {game.profile.engine==='Unreal'&&<UnrealTools key={projectId} projectId={projectId}/>}
-   {game.profile.engine==='Roblox'&&platform==='windows'&&<StudioBridge/>}
+   {game.profile.engine==='Roblox'&&platform==='windows'&&(mode==='auto'||mode==='manual')&&<StudioBridge projectId={projectId}/>}
    <div className="game-grid">
     <section className="glass"><header><strong>Evidence</strong><small>{last?.revision??'No runs'}</small></header>
     {last?<div className="asset-detail">

@@ -16,6 +16,17 @@ function readNotes(key:string):string[]{
     return prompts.map((_,i)=>typeof saved?.[i]==='string'?saved[i].slice(0,600):'');
   }catch{return prompts.map(()=>'')}
 }
+
+export function NativeChecks({job}:{job:Job}){
+  if(!job.native_checks?.length)return null;
+  return <div className="native-checks" role="group" aria-label="Engine checks">
+    {job.native_checks.map(({check,status,detail},i)=><div key={i} data-result={status}>
+      <strong>{check}</strong><span>{status}</span>
+      {detail&&<small>{detail}</small>}
+    </div>)}
+  </div>;
+}
+
 export function QualityReview({job,previous,prepare}:{job:Job;previous?:Job;prepare?:(text:string)=>void}){
   const key=keyFor(job);
   const [notes,setNotes]=useState(()=>readNotes(key));
@@ -33,6 +44,8 @@ export function QualityReview({job,previous,prepare}:{job:Job;previous?:Job;prep
     }catch{setError(true)}
   }
   return <div className="quality-review">
+    <NativeChecks job={job}/>
+    {facts.startup&&<p>Unreal captured the startup view without the HUD. Only gameplay captures count below.</p>}
     <div className="quality-badges">
       <span data-ok={frames.length>=minimum}>{frames.length} verified {frames.length===1?'frame':'frames'}</span>
       <span data-ok={!!values.Retry}>{values.Retry?'Retry reported':'Retry unknown'}</span>

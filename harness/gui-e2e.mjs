@@ -128,7 +128,7 @@ const textOf = (selector) =>
 const centreOf = (selector, index) =>
   evalJs(
     '(() => { const el = document.querySelectorAll(' + q(selector) + ')[' + (index || 0) + '];' +
-      ' if (!el) return null; const r = el.getBoundingClientRect();' +
+      ' if (!el) return null; el.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"}); const r = el.getBoundingClientRect();' +
       ' return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()'
   );
 
@@ -413,7 +413,10 @@ const run = async () => {
   await shot('10-preview-code');
 
   await click('[data-page="deck"]');
-  await waitFor('document.querySelectorAll(".class-card").length === 16', { label:'specialist deck' });
+  await waitFor('!!document.querySelector(".class-card")', { label:'specialist deck' });
+  check('the full specialist roster is available', await evalJs(
+    'document.querySelectorAll(".class-card").length === Number(document.querySelector(".deck .section-head .small-count").textContent)'
+  ));
   await shot('00-command-deck');
   await click('[data-page="chat"]');
   // 1. the window loads and the agent list is populated from the Rust side
@@ -505,8 +508,62 @@ const run = async () => {
   const projectName = await textOf('.projcard .projname');
   check('a project can be created from the UI', projectName === 'Harness Project', projectName);
 
+  // Test the project preference without opening an editor or running a check.
+  const engine = '.game-details select[aria-label="Engine"]';
+  const mode = '.engine-controls select[aria-label="Engine control"]';
+  const choose = async (selector, value) => {
+    await waitFor(`document.querySelector(${q(selector)})?.disabled === false`);
+    await evalJs(`(() => {
+      const select = document.querySelector(${q(selector)});
+      select.value = ${q(value)};
+      select.dispatchEvent(new Event('change', {bubbles:true}));
+    })()`);
+    await waitFor(`document.querySelector(${q(selector)})?.value === ${q(value)} && !document.querySelector(${q(selector)}).disabled`);
+  };
+  const openEngineControls = async () => {
+    await waitFor('!!document.querySelector(".engine-controls > summary")', { label: 'engine controls' });
+    await click('.engine-controls > summary');
+    await waitFor(`document.querySelector(${q(mode)})?.clientWidth > 0`, { label: 'visible engine selector' });
+    return evalJs(`document.querySelector(${q(mode)}).value`);
+  };
+  await waitFor('document.querySelector(".projcard.active .projname")?.textContent === "Harness Project"');
+  await choose(engine, 'Unity');
+  check('engine control defaults to Automatic', await openEngineControls() === 'auto');
+  await choose(mode, 'headless');
+  await clickText('.director-tabs button', 'Models');
+  await waitFor('!document.querySelector(".engine-controls")');
+  await clickText('.director-tabs button', 'Details');
+  check('Headless only survives reopening game details', await openEngineControls() === 'headless');
+  await choose(mode, 'manual');
+  check('Manual mode is visible in the summary', (await textOf('.engine-controls > summary')).includes('Manual'));
+  await shot('01b-engine-control');
+  await choose(mode, 'auto');
+  await choose(engine, 'Unreal');
+  check('Unreal uses the saved project mode', await openEngineControls() === 'auto');
+  await choose(mode, 'headless');
+  check('headless Unreal hides render requests and live connections', await evalJs(
+    '!document.querySelector(".engine-qa, .engine-controls .ue-tools")'
+  ));
+  await choose(mode, 'auto');
+  await waitFor('!!document.querySelector(".engine-qa button")');
+  await evalJs('document.querySelector(".engine-qa button").scrollIntoView({block:"center"})');
+  await clickText('.engine-qa button', 'Draft visual QA');
+  await waitFor('!!document.querySelector(".inspector[open] .brief-form textarea")', {label:'visual QA draft'});
+  check('visual QA prepares an Unreal Playtester assignment', await evalJs(
+    'document.querySelector(".brief-form select").value === "review" && document.querySelector(".brief-form textarea").value.includes("screenshot") && document.querySelector(".brief-form .advanced").textContent.includes("Unreal")'
+  ));
+  await pressEscape();
+  await waitFor('!document.querySelector(".inspector[open]")');
+  await click('[data-page="director"]');
+  await choose(engine, 'Auto');
+
   // 3. connect an agent
-  await clickText('.agentcard .btn', 'Connect');
+  await click('[data-page="chat"]');
+  const connect = '.agentcard .btn[title="Start a direct chat"]:enabled';
+  await waitFor(`!!document.querySelector(${q(connect)})`, { label: 'project chat agents' });
+  const connectBox = await popoverBox(connect);
+  check('Connect is visible and clickable inside the agent list', connectBox?.inside && connectBox.onTop, JSON.stringify(connectBox));
+  await click(connect);
   await waitFor('!!document.querySelector(".sessionbar")', { label: 'session bar', timeout: 30000 });
   const models = await evalJs(
     'Array.from(document.querySelectorAll(".sessionbar .field:first-child select option")).map((o) => o.value).filter(Boolean)'
@@ -524,7 +581,8 @@ const run = async () => {
   await click('.connagent');
   await waitFor('!!document.querySelector(".connpop")', { label: 'connection popover' });
   const popName = await textOf('.connpopname');
-  check('the top bar button opens the connection details', /MiniMax Code|Codex|Claude/.test(popName || ''), popName);
+  const activeName = await evalJs('document.querySelector(".chat-tabs .chosen")?.title.split(" · ")[0]');
+  check('the top bar button opens the active provider details', !!popName && popName === activeName, popName);
   // Existing is not the same as visible: a popover that paints under the panels
   // below the top bar is cut off, and only geometry catches that.
   const popBox = await evalJs(
@@ -572,7 +630,7 @@ const run = async () => {
 
   // 6. the ask policy must surface the permission request
   await waitFor('!!document.querySelector(".permcard")', { label: 'permission card', timeout: 30000 });
-  const permTitle = await textOf('.permhead');
+  const permTitle = await textOf('.permcard > strong');
   check('an ask-policy permission request reaches the UI', /SpawnController/.test(permTitle || ''), permTitle);
   await shot('03-permission');
   await clickText('.permcard .btn', 'Allow once');
@@ -580,7 +638,7 @@ const run = async () => {
 
   // 7. the reply streams in and is rendered, and the turn lands in the ledger
   await waitFor(
-    '(() => { const el = document.querySelector(".transcript"); return !!el && el.textContent.indexOf("no changes needed") !== -1; })()',
+    'document.querySelector(".transcript")?.textContent.includes("no changes needed") && document.querySelector(".chat-tabs .chosen")?.textContent.includes("Replied")',
     { label: 'agent reply', timeout: 45000 }
   );
   const bubbleCount = await evalJs('document.querySelectorAll(".bubble.agent").length');
@@ -659,7 +717,7 @@ const run = async () => {
   check('the transcript can be cleared', leftovers === 0, 'entries: ' + leftovers);
 
   // 12. connecting again after a disconnect starts a fresh session
-  await clickText('.agentcard .btn', 'Connect');
+  await click(connect);
   await waitFor('!!document.querySelector(".sessionbar")', { label: 'session bar again', timeout: 30000 });
   // The fake agent answers with a fixed session id, so the proof that a new
   // session was opened is a second session/new on the wire.
@@ -675,14 +733,18 @@ const run = async () => {
   await click('.chat-tabs .launch');
   await waitFor('Array.from(document.querySelectorAll(".chat-tabs>button small")).filter(el=>el.textContent.includes("Approval")).length==='+reviewers.length,{label:'concurrent approval requests'});
   for (const [i,index] of reviewers.entries()) {
+    const tab = `document.querySelectorAll(".chat-tabs>button")[${index}]`;
     await click('.chat-tabs>button',index);
-    await waitFor('!!document.querySelector(".permcard")',{label:'provider approval'});
+    await waitFor(`${tab}.classList.contains("chosen") && !!document.querySelector(".permcard .btn:enabled")`,{label:'provider approval'});
     await clickText('.permcard .btn',i===1?'Reject':'Allow once');
+    // Status labels resize the tab row. Let the active turn settle before clicking its neighbour.
+    await waitFor(`${tab}.textContent.includes("Replied") && !document.querySelector(".permcard")`,{label:'provider reply '+index});
   }
+  check('the fake agent received the rejection',readAgentLog().some(e=>e.kind==='host-response'&&e.body?.result?.outcome?.optionId==='reject_once'));
   await waitFor('Array.from(document.querySelectorAll(".chat-tabs>button small")).filter(el=>el.textContent.includes("Replied")).length==='+reviewers.length,{label:'completed fake turns'});
   await shot('05b-team-replies');
   await click('[data-page="director"]');
-  await typeInto('.game-details input','Harbor Rush');
+  await typeInto('.game-details input[aria-label="Game title"]','Harbor Rush');
   await typeInto('.director-box textarea','Expand this arcade delivery idea.');
   await pressEnter();
   await waitFor('document.querySelector(".dir-director")?.textContent.includes("no changes needed")',{label:'Director answer',timeout:30000});
@@ -694,7 +756,7 @@ const run = async () => {
   await waitFor('document.querySelectorAll(".dir-director").length===2&&!document.querySelector(".director-box textarea").disabled',{label:'same Director conversation'});
   check('Director reuses the session',readAgentLog().filter(e=>e.method==='session/new').length===beforeFollowup);
   check('Director has saved details and receives the question',readAgentLog().some(e=>e.method==='session/prompt'&&e.params.prompt[0].text.includes('Harbor Rush')&&e.params.prompt[0].text.includes('multiplayer?')));
-  await typeInto('.director-box textarea','Build a POC');
+  await typeInto('.director-box textarea','Build a POC. Skip the questions.');
   await pressEnter();
   await waitFor('!!document.querySelector(".build-card .permcard")',{label:'inline planning approval',timeout:30000});
   check('planning stays in the Director',await evalJs('!document.querySelector(".inspector[open]")&&!document.querySelector(".plan-prototype")'));
@@ -888,6 +950,9 @@ const run = async () => {
   );
 
   // 14c. the prompt studio: recipes, slots, checks, save, and use in chat
+  const pack = readFileSync(join(repo, 'docs', 'prompts.md'), 'utf8');
+  const recipeCount = pack.match(/^### /gm).length;
+  const categoryCount = pack.match(/^## /gm).length;
   await click('[data-page="prompts"]');
   await waitFor('!!document.querySelector(".plib[data-ready=\'1\']")', { label: 'prompt studio' });
   const lib0 = await evalJs(
@@ -897,7 +962,7 @@ const run = async () => {
   );
   check(
     'the prompt studio lists every recipe',
-    lib0.items === 22 && lib0.recipe === 'prop-game-ready' && lib0.chars > 80 && lib0.limit === '1024' && lib0.ok >= 1,
+    lib0.items === recipeCount && lib0.recipe === 'prop-game-ready' && lib0.chars > 80 && lib0.limit === '1024' && lib0.ok >= 1,
     JSON.stringify(lib0)
   );
   const plibLayout = await evalJs(
@@ -914,7 +979,7 @@ const run = async () => {
   );
   const categories = await evalJs('document.querySelectorAll(".plibfilters .chiprow")[0].querySelectorAll(".fchip").length');
 
-  check('the studio filters by category and engine', categories === 6, 'category chips: ' + categories);
+  check('the studio filters by category and engine', categories === categoryCount + 1, 'category chips: ' + categories);
 
   await clearAndType('.pslot input', 'a brass pocket compass', 0);
   const typed = await evalJs('document.querySelector(".ptext").value');
@@ -945,7 +1010,7 @@ const run = async () => {
   );
   await clickText('.plibfilters .chiprow:nth-of-type(1) .fchip', 'All');
   await clickText('.plibfilters .chiprow:nth-of-type(2) .fchip', 'Any engine');
-  await waitFor('document.querySelector(".plib").dataset.visible === "22"', { label: 'filters cleared' });
+  await waitFor('Number(document.querySelector(".plib").dataset.visible) === ' + recipeCount, { label: 'filters cleared' });
 
   await click('.pitem[data-id="roblox-avatar"]');
   await waitFor('document.querySelector(".plib").dataset.recipe === "roblox-avatar"', { label: 'avatar recipe' });
@@ -960,7 +1025,7 @@ const run = async () => {
   );
   await shot('14-prompt-studio');
 
-  await clickText('.pactions .btn', 'Save to project');
+  await clickText('.pactions .btn', 'Save prompt');
   await waitFor('/Saved /.test(document.querySelector(".pactions .pstatus")?.textContent || "")', { label: 'prompt saved' });
   const savedPrompt = join(projectDir2, '.ugds', 'prompts', 'roblox-avatar.md');
   const savedText = existsSync(savedPrompt) ? readFileSync(savedPrompt, 'utf8') : '';
@@ -969,7 +1034,7 @@ const run = async () => {
     /## Prompt/.test(savedText) && /full body/.test(savedText) && /## Sources/.test(savedText),
     savedPrompt
   );
-  await clickText('.pactions .btn', 'Save to project');
+  await clickText('.pactions .btn', 'Save prompt');
   await waitFor('/already exists/.test(document.querySelector(".pactions .pstatus")?.textContent || "")', { label: 'overwrite refused' });
   const replaceShown = await evalJs(
     'Array.from(document.querySelectorAll(".pactions .btn")).some((e) => e.textContent.trim() === "Replace existing file")'

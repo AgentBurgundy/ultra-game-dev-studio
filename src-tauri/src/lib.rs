@@ -35,10 +35,14 @@ async fn list_projects(store: tauri::State<'_, Store>) -> Result<Vec<store::Proj
 #[tauri::command]
 async fn remove_projects(store:tauri::State<'_,Store>,hub:tauri::State<'_,jobs::Hub>,
     checks:tauri::State<'_,verify::Running>,ids:Vec<i64>)->Result<(),String>{
+    let mut roots=Vec::new();
     for project in store.list_projects()?.iter().filter(|p|ids.contains(&p.id)){
         if checks.includes(std::path::Path::new(&project.path)){return Err("Wait for the current playtest to finish.".into())}
+        if let Ok(root)=std::fs::canonicalize(&project.path){roots.push(root);}
     }
-    hub.remove_projects(&store,&ids)
+    hub.remove_projects(&store,&ids)?;
+    for root in roots{unreal::background::forget(&root).await;}
+    Ok(())
 }
 
 fn same_folder(a: &str, b: &str) -> bool {
@@ -440,7 +444,7 @@ async fn start_job(app:tauri::AppHandle,store:tauri::State<'_,Store>,hub:tauri::
     tauri::async_runtime::spawn(async move {
         let store=app.state::<Store>();
         let pricing=app.state::<Pricing>();
-        live.execute_in(&store,&pricing,isolate.unwrap_or(false),auto_review.unwrap_or(false)).await;
+        live.execute_managed(&store,&pricing,isolate.unwrap_or(false),auto_review.unwrap_or(false),&app.state::<verify::Running>()).await;
         if let Err(e) = app.state::<jobs::Hub>().finish(&store,&live){ eprintln!("Could not save task: {e}"); }
     });
     Ok(snapshot)
@@ -526,7 +530,9 @@ async fn review_changes(app:tauri::AppHandle,project_id:i64,id:i64,expected:Opti
 }
 
 #[tauri::command]
-async fn studio_tool(name:String,args:serde_json::Value)->Result<serde_json::Value,String>{
+async fn studio_tool(store:tauri::State<'_,Store>,project_id:i64,name:String,args:serde_json::Value)->Result<serde_json::Value,String>{
+    store.project(project_id)?;
+    unreal::background::Mode::load(&store,project_id).allow_interactive()?;
     bridge::invoke(name,args).await
 }
 
@@ -637,6 +643,8 @@ pub fn run() {
         .on_window_event(|window,event|{
             if window.label()=="main"&&matches!(event,tauri::WindowEvent::Destroyed){
                 tauri::async_runtime::block_on(window.state::<mobile::Remote>().shutdown());
+                window.state::<jobs::Hub>().stop_all();
+                tauri::async_runtime::block_on(unreal::background::shutdown());
             }
         })
         .manage(verify::Running::default())
@@ -662,6 +670,7 @@ pub fn run() {
             read_asset,
             export_world,
             unreal::unreal_status,
+            unreal::background::engine_control,
             save_inputs,
             project_adapter,
             choose_adapter,

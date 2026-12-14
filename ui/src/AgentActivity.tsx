@@ -8,6 +8,7 @@ import {Icon,ICONS} from './kit';
 import {CopyText} from './CopyText';
 import {FileContent} from './DirectorAssets';
 import {modelStatus} from './modelRouting';
+import {NativeChecks} from './QualityReview';
 import './activity.css';
 
 const name=(job:Job)=>roleOf(job.spec.role).name;
@@ -72,6 +73,7 @@ export function ActivityDetails({job}:{job:Job}){
       <div className="activity-times"><span title={'Started '+clock(job.started)}>{a.elapsed} elapsed</span>
         <time title={clock(active?a.last:job.ended||a.last)}>{active?'Last update · '+a.recency:clock(job.ended||a.last)}</time></div>
     </div>
+    <NativeChecks job={job}/>
     {active&&title&&<details className="activity-goal"><summary>Assignment</summary><p>{job.spec.goal}</p></details>}
     {a.note&&<div>
       <h4>Agent update {p?.note_at?<time>{clock(p.note_at)}</time>:null}</h4>

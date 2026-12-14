@@ -1,0 +1,125 @@
+use super::*;
+use std::fs;
+
+fn temp_root()->PathBuf {
+    let root=std::env::temp_dir().join(format!("studio-engine-{:016x}",getrandom::u64().unwrap()));
+    fs::create_dir(&root).unwrap();
+    root.canonicalize().unwrap()
+}
+
+#[test]
+fn file_work_is_the_default_and_rendering_is_explicit() {
+    assert_eq!(need("code","Fix a C++ constructor","Source/Game"),Need::Files);
+    assert_eq!(need("performance","Check an allocation","Source/Game"),Need::Files);
+    assert_eq!(need("code","Implement a blueprint","Content"),Need::Edit);
+    assert_eq!(need("code","Fix the opening map",r"Content\Maps\Entry.umap"),Need::Edit);
+    assert_eq!(need("materials","Preview new lights","Content/Materials"),Need::Render);
+    assert_eq!(need("world","Files only, prepare a blueprint script","Content"),Need::Files);
+    for role in ["import","review","orchestrator","concept","branding","storyboard"]{
+        assert_eq!(need(role,"Inspect Unreal MCP and viewport","Content/Levels"),Need::Files);
+    }
+    for request in ["Visual QA for this scene","Capture a screenshot of gameplay","Run visual QA"]{
+        assert!(visual_qa(request));
+    }
+    for request in ["QA","Test the logic","No screenshots","Do not take screenshots","Skip visual QA","Screenshot, headless only"]{
+        assert!(!visual_qa(request));
+    }
+}
+
+#[test]
+fn editor_launch_uses_one_render_mode_and_an_explicit_local_port(){
+    for render in [true,false]{
+        let cmd=command(Path::new("UnrealEditor"),Path::new("Path with spaces/Sky.uproject"),46112,render);
+        let args=cmd.get_args().map(|s|s.to_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(args[0],"Path with spaces/Sky.uproject");
+        assert!(args.contains(&"-ModelContextProtocolPort=46112")&&args.contains(&"-Unattended"));
+        assert_eq!(args.contains(&"-RenderOffScreen"),render);
+        assert_eq!(args.contains(&"-NullRHI"),!render);
+    }
+    for bad in [
+        json!({"verified":true,"browser":false,"playing":true}),
+        json!({"verified":true,"browser":false,"playing":null}),
+        json!({"verified":false,"browser":false,"playing":false}),
+        json!({"verified":true,"browser":true,"playing":false}),
+    ]{assert!(check_report(&bad).is_err());}
+}
+
+#[tokio::test]
+async fn saved_modes_are_project_scoped_and_invalidate_queued_writers() {
+    let root=temp_root();
+    let other=temp_root();
+    let db=root.join("modes.db");
+    let store=Store::open(&db).unwrap();
+    let id=store.create_project("First",root.to_str().unwrap()).unwrap().id;
+    let second=store.create_project("Second",other.to_str().unwrap()).unwrap().id;
+    assert_eq!(control(&store,id,"status").await.unwrap()["mode"],"auto");
+    assert!(control(&store,id,"invalid").await.is_err());
+    let gate=slot(&root).gate.clone().lock_owned().await;
+    let request=Request::new(root.clone(),Need::Edit,Mode::Auto);
+    let waiting=tokio::spawn(acquire(request));
+    tokio::task::yield_now().await;
+    assert!(!waiting.is_finished());
+    assert!(release_idle(&root).await.is_err());
+    assert!(offline(&root).await.is_err());
+    assert!(control(&store,id,"headless").await.is_ok());
+    drop(gate);
+    assert!(waiting.await.unwrap().err().unwrap().contains("settings changed"));
+    drop(store);
+    let store=Store::open(&db).unwrap();
+    assert_eq!(Mode::load(&store,id),Mode::Headless);
+    assert!(Mode::load(&store,id).allow_interactive().is_err());
+    assert_eq!(Mode::load(&store,second),Mode::Auto);
+    assert_eq!(control(&store,id,"manual").await.unwrap()["mode"],"manual");
+    for (mode,need) in [(Mode::Manual,Need::Edit),(Mode::Headless,Need::Render),(Mode::Auto,Need::Files)]{
+        assert!(acquire(Request::new(root.clone(),need,mode)).await.is_err());
+    }
+    drop(store);
+    fs::remove_file(db).unwrap();
+    fs::remove_dir(root).unwrap();
+    fs::remove_dir(other).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn project_log_detects_an_open_editor_without_mcp(){
+    let root=temp_root();
+    let logs=root.join("Saved/Logs");
+    fs::create_dir_all(&logs).unwrap();
+    let file=fs::File::create(logs.join("Sky.log")).unwrap();
+    assert!(project_in_use(&root));
+    drop(file);
+    assert!(!project_in_use(&root));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "Launches installed UE 5.9 in a disposable, content-only project"]
+async fn live_editor_lifecycle() {
+    let root = std::env::temp_dir().join(format!("Ultra MCP {}-{}",std::process::id(),getrandom::u64().unwrap()));
+    fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    fs::create_dir(root.join("Content")).unwrap();
+    fs::write(root.join("UltraSmoke.uproject"),r#"{"FileVersion":3,"EngineAssociation":"5.9"}"#).unwrap();
+    println!("Disposable Unreal project at {}",root.display());
+    let request = || Request::new(root.clone(), Need::Edit, Mode::Auto);
+    let first = acquire(request()).await.expect("launch a verified editor");
+    let pid = first.report["pid"].clone();
+    println!("Verified project and idle editor on port {}, process {}",first.port,pid);
+    assert!(first.owned);
+    assert!(release_idle(&root).await.is_err());
+    assert!(offline(&root).await.is_err());
+    let next = tokio::spawn(acquire(request()));
+    sleep(Duration::from_millis(200)).await;
+    assert!(!next.is_finished());
+    drop(first);
+    let second = next.await.unwrap().expect("acquire the same editor");
+    assert_eq!(pid,second.report["pid"]);
+    drop(second);
+    // Exercise the real idle timer without relying on a manual release.
+    println!("Waiting for the editor to close after 90 idle seconds");
+    sleep(IDLE+Duration::from_secs(1)).await;
+    assert!(slot(&root).gate.lock().await.child.is_none());
+    // Remove only the directory uniquely created by this test.
+    assert_eq!(root.parent().unwrap(),std::env::temp_dir().canonicalize().unwrap());
+    fs::remove_dir_all(&root).unwrap();
+}

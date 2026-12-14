@@ -77,9 +77,10 @@ export function craftCheck(role:string,engine:string,goal:string,design:string){
 }
 
 const fields=['Build','Inputs','Loop','Retry','Feel','Next','Motion','Art','Captures'] as const;
+const startupFrame=/\/unreal-start\.png$/i;
 type Field=typeof fields[number];
 const insufficient=/^(?:[-—–.?]+|none|no|unknown|n\/?a|not (?:tested|available|run|checked)|missing|tbd|ok|pass|unverified|untested)[.! ]*$/i;
-export function reviewFacts(report:string,job?:Pick<Job,'spec'|'evidence'|'id'>){
+export function reviewFacts(report:string,job?:Pick<Job,'spec'|'evidence'|'id'|'native_checks'>){
   const values:Partial<Record<Field,string>>={};
   const clean=report.replace(/[*\x60]/g,'').trim();
   const lines=clean.split(/\r?\n/).map(line=>line.replace(/^[#>\s•-]+/,'').trim());
@@ -98,7 +99,13 @@ export function reviewFacts(report:string,job?:Pick<Job,'spec'|'evidence'|'id'>)
   if(motion&&values.Motion&&!/\d/.test(values.Motion))missing.push('Motion timings or frame numbers');
   const minimum=motion?3:2;
   const cited=(values.Captures||'').replace(/\\/g,'/').split(/[\s,;|]+/);
-  const frames=[...new Set(job?.evidence||[])].filter(path=>path.startsWith('Playtests/Captures/task-'+job?.id+'/')&&
+  // The offscreen startup view shows the map without HUD or player input.
+  // Keep it in the gallery, separate from the play and recovery evidence.
+  const folder='Playtests/Captures/task-'+job?.id+'/';
+  const evidence=[...new Set(job?.evidence||[])].filter(path=>path.startsWith(folder));
+  const startup=evidence.some(path=>startupFrame.test(path))||
+    job?.native_checks?.some(c=>c.status==='Passed'&&startupFrame.test(c.detail));
+  const frames=evidence.filter(path=>!startupFrame.test(path)&&
     (cited.includes(path)||cited.includes(path.split('/').pop()!)));
   if(frames.length<minimum)missing.push(minimum+' distinct game frames ('+frames.length+' verified)');
   const target=prompt.match(/^Unity target selected by Studio: "(.+)"$/m)?.[1];
@@ -111,8 +118,18 @@ export function reviewFacts(report:string,job?:Pick<Job,'spec'|'evidence'|'id'>)
   if(prompt.includes('No exported Unity player detected.'))missing.push('Exported Unity player');
   if(prompt.includes('\nStudio found newer Unity source: '))missing.push('Unity player built from current source');
   if(/\b(?:could(?:n['’]t| not)|unable to|failed to|did(?:n['’]t| not)|cannot|can['’]t)\s+(?:actually |successfully )?(?:launch|open the (?:game|player)|run the (?:game|player|build)|playtest|test the (?:game|player|build)|verify (?:the )?(?:loop|retry))\b|\b(?:player|build) (?:was |is )?(?:stale|outdated|not launched)\b/i.test(clean))missing.push('Verified runtime');
-  const failed=lines.some(l=>/^FAIL\s*:/i.test(l));
+  const nativeFailure=job?.native_checks?.find(check=>check.status==='Failed');
+  const nativeSkip=job?.native_checks?.find(check=>check.status==='Skipped');
+  const failed=nativeFailure||lines.some(l=>/^FAIL\s*:/i.test(l));
   const pass=/^PASS\s*:\s*\S/i.test(lines[0]);
-  const verdict=failed?'Needs fixes':/\bUNTESTED\b/i.test(clean)||pass&&missing.length?'Untested':pass?'QA passed':'Report ready';
-  return {verdict,required,missing,values,frames,minimum,pass,motion,art};
+  const verdict=failed?'Needs fixes':nativeSkip||/\bUNTESTED\b/i.test(clean)||pass&&missing.length?'Untested':pass?'QA passed':'Report ready';
+  return {verdict,required,missing,values,frames,minimum,pass,motion,art,startup,nativeIssue:nativeFailure??nativeSkip};
+}
+
+// Include host results when a later Director turn needs to investigate an
+// issue, even when the agent's report says everything passed.
+export function checkHandoff(job:Pick<Job,'native_checks'|'reply'>){
+  const issues=job.native_checks?.filter(c=>c.status!=='Passed');
+  if(!issues?.length)return job.reply;
+  return 'Studio checks take precedence. '+JSON.stringify(issues)+'\nPlaytester report\n'+job.reply;
 }

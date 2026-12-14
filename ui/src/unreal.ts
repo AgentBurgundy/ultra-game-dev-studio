@@ -13,11 +13,11 @@ const native:Record<string,string>={
   interface:'Bind UMG or CommonUI to real game state. Check DPI scaling, focus navigation, input mode and controller fallback.',
   audio:'Use existing MetaSounds or Sound Cues with attenuation, concurrency and mix checks.',
   performance:'Capture representative CPU and GPU timings. Prefer available PerfToolset, stat commands or an authorized Insights trace. Tie bottlenecks to assets and compare the same route before and after.',
-  review:'Test the actual packaged game. Record map, build path, real inputs, captures, frame timing and retry. Report PIE and automation results separately. NullRHI and an open editor do not establish visual quality or playability.',
+  review:'Use Studio results first. Report Project automation, offscreen captures, PIE and packaged gameplay separately. The unreal-start.png frame shows startup without the HUD. Inspect it for scene composition only. Record the actual map, build path, real inputs, frame timing and retry only when verified. NullRHI cannot establish visual quality. A screenshot alone cannot prove gameplay.',
   'cinematic-director':'Use Sequencer, Level Sequences and CineCamera actors. Verify bindings, camera cuts, skip, cleanup and return to gameplay.'
 };
 export function unrealAdvice(role:string){
-  const live='Use only attached Unreal MCP tools. Check the project first. When Tool Search is present discover via list_toolsets, describe_toolsets and describe_tools before call_tool. Use scoped changes with undo. Never purchase, publish, pull Fab assets, upload content or change source control without a separate request.';
+  const live='Prefer files and batch work. For live edits use only the verified Unreal MCP session Studio attaches. Never launch or close an editor yourself. When Tool Search is present discover via list_toolsets, describe_toolsets and describe_tools before call_tool. Use scoped changes with undo. Never purchase, publish, pull Fab assets, upload content or change source control without a separate request.';
   const build='Package with the matching RunUAT BuildCookRun using -build -cook -stage -pak -archive and an archive directory under Builds. Verify cooked maps, executable and Project automation report. No browser substitute.';
   return ['Unreal Engine 5.',native[role]??'Respect Unreal content paths and existing assets. Work only in the assigned discipline.',
     ['orchestrator','code'].includes(role)&&build,

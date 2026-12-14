@@ -1,26 +1,46 @@
-//! Explicitly launched project checks. Only numeric observations and outcomes
+//! Project checks run on demand or at the start of a native playtest. Only numeric observations and outcomes
 //! are retained. Never persist arbitrary process output, which can contain secrets.
 use crate::{sources,store::Store,spawn,detect,process_tree};
 use serde::{Serialize,Deserialize};
 use std::{collections::{BTreeMap,HashSet},path::{Path,PathBuf},time::{Instant,Duration,SystemTime,UNIX_EPOCH},process::Stdio,sync::Mutex};
 use tokio::{io::AsyncReadExt,process::Command};
+use crate::unreal::background::{self,Mode};
+pub(crate) mod roblox;
+#[cfg(test)]
+mod unity_live;
 
 #[derive(Default)]
-pub struct Running(Mutex<HashSet<PathBuf>>);
+pub struct Running(std::sync::Arc<Mutex<HashSet<PathBuf>>>);
 impl Running {
     pub fn busy(&self)->bool{self.0.lock().map_or(true,|active|!active.is_empty())}
     pub fn includes(&self,root:&Path)->bool{
-        root.canonicalize().is_ok_and(|p|self.0.lock().unwrap().contains(&p))
+        root.canonicalize().is_ok_and(|p|self.0.lock().map_or(true,|active|active.contains(&p)))
+    }
+    pub(crate) fn reserve(&self,root:&Path)->Result<Guard,String>{
+        let path=root.canonicalize().map_err(|_|"Project unavailable.")?;
+        if !self.0.lock().map_err(|e|e.to_string())?.insert(path.clone()){
+            return Err("A check is already running for this project.".into());
+        }
+        Ok(Guard{running:self.0.clone(),path})
     }
 }
-struct Guard<'a>(&'a Running,PathBuf);
-impl Drop for Guard<'_>{
-    fn drop(&mut self){if let Ok(mut s)=self.0.0.lock(){s.remove(&self.1);}}
+pub(crate) struct Guard{running:std::sync::Arc<Mutex<HashSet<PathBuf>>>,path:PathBuf}
+impl Drop for Guard{
+    fn drop(&mut self){if let Ok(mut s)=self.running.lock(){s.remove(&self.path);}}
 }
 #[derive(Serialize,Deserialize,Debug)]
 pub struct Run {
     check:String, seed:u32, at:u64, ms:u64, status:String, detail:String,
     metrics:BTreeMap<String,f64>, revision:String,
+}
+#[derive(Clone,Serialize,Deserialize,Debug)]
+pub struct NativeCheck {
+    pub check:String, pub status:String, pub detail:String,
+}
+impl NativeCheck {
+    pub fn new(check:&str,status:&str,detail:impl Into<String>)->Self {
+        Self{check:check.into(),status:status.into(),detail:detail.into()}
+    }
 }
 pub fn history(store:&Store,project:i64)->Result<Vec<Run>,String>{
     let db=store.conn.lock().map_err(|e|e.to_string())?;
@@ -32,9 +52,14 @@ fn bin(name:&str)->Result<PathBuf,String>{
     detect::find_on_path(name).filter(|p|p.is_absolute()).ok_or_else(||format!("{name} was not found on PATH."))
 }
 pub(crate) fn unity(root:&Path)->Result<PathBuf,String>{
+    // Shared by Play latest and batch tests. Never remove a lock, even a stale one.
+    if root.join("Temp/UnityLockfile").try_exists().unwrap_or(true){
+        return Err("Unity has this project locked. Skipped opening another editor.".into())
+    }
     let p=sources::resolve(root,"ProjectSettings/ProjectVersion.txt")?;
+    if !p.metadata().is_ok_and(|m|m.len()<=16384){return Err("Invalid Unity version file.".into())}
     let s=std::fs::read_to_string(p).map_err(|e|e.to_string())?;
-    let version=s.lines().find_map(|l|l.strip_prefix("m_EditorVersion: ")).ok_or("Missing Unity version.")?.trim();
+    let version=s.trim_start_matches('\u{feff}').lines().find_map(|l|l.strip_prefix("m_EditorVersion: ")).ok_or("Missing Unity version.")?.trim();
     if version.is_empty() || !version.chars().all(|c|c=='.'||c.is_ascii_alphanumeric())||!version.starts_with(|c:char|c.is_ascii_digit()){
         return Err("Invalid Unity version.".into());
     }
@@ -43,21 +68,24 @@ pub(crate) fn unity(root:&Path)->Result<PathBuf,String>{
     if !exe.is_file(){return Err(format!("Install Unity {version} with Unity Hub to run this check."));}
     Ok(exe)
 }
+fn unity_command(exe:&Path,root:&Path,platform:&str,output:&Path)->Command{
+    let mut c=Command::new(exe);
+    if platform=="EditMode"{c.arg("-nographics");}
+    // Test Framework exits when the suite finishes. -quit can exit earlier.
+    c.args(["-batchmode","-projectPath"]).arg(root).args(["-runTests","-testPlatform",platform,"-testResults"])
+        .arg(output.join("results.xml")).arg("-logFile").arg("-");
+    c
+}
 fn command(root:&Path,check:&str,output:&Path)->Result<Command,String>{
     let mut cmd=match check {
         "Unreal Automation"=>crate::unreal::automation(root,output)?,
-        "Rojo build"=>{
+        "Rojo build"|"Roblox Studio smoke"=>{
             sources::resolve(root,"default.project.json")?;
             let mut c=Command::new(bin("rojo")?);
             c.args(["build","default.project.json","-o"]).arg(output.join("game.rbxl"));
             c
         }
-        "Unity EditMode"|"Unity PlayMode"=>{
-            let mut c=Command::new(unity(root)?);
-            c.args(["-batchmode","-projectPath"]).arg(root).args(["-runTests","-testPlatform",&check[6..],"-testResults"])
-                .arg(output.join("results.xml")).arg("-logFile").arg("-");
-            c
-        }
+        "Unity EditMode"|"Unity PlayMode"=>unity_command(&unity(root)?,root,&check[6..],output),
         "Seeded smoke"=>{
             sources::resolve(root,"ugds.smoke.mjs")?;
             let mut c=Command::new(bin("node")?);
@@ -85,26 +113,161 @@ fn metrics(out:&[u8])->BTreeMap<String,f64>{
         Some(m.into_iter().take(24).collect())
     }).unwrap_or_default()
 }
-fn unity_passed(xml:&str)->bool{
-    let Some(tag)=xml.split("<test-run ").nth(1).and_then(|s|s.split('>').next()) else{return false};
-    tag.contains("result=\"Passed\"") && tag.split(" passed=\"").nth(1)
-        .and_then(|s|s.split('"').next()?.parse::<u32>().ok()).is_some_and(|n|n>0)
+// Read only the NUnit summary. A log line, XML comment or partial report
+// containing a passing tag must not count as a completed test run.
+fn unity_passed(xml:&str)->Option<u32>{
+    use quick_xml::{events::Event,Reader};
+    let mut reader=Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+    let mut passed=None;
+    loop{
+        match reader.read_event().ok()?{
+            Event::Decl(_)|Event::Comment(_)=>{},
+            Event::Start(tag) if passed.is_none()&&tag.name().as_ref()=="test-run"=>{
+                if tag.try_get_attribute("result").ok()??.value!="Passed"||
+                    tag.try_get_attribute("failed").ok()?.is_some_and(|a|a.value!="0"){return None}
+                let total=tag.try_get_attribute("passed").ok()??.value.parse::<u32>().ok()?;
+                if total==0{return None}
+                reader.read_to_end(tag.name()).ok()?;
+                passed=Some(total);
+            }
+            Event::Eof=>return passed,
+            _=>return None
+        }
+    }
+}
+fn unity_result(output:&Path)->Option<u32>{
+    let report=output.join("results.xml");
+    let metadata=report.symlink_metadata().ok()?;
+    if !metadata.is_file()||!sources::regular(&metadata)||metadata.len()>64*1024*1024{return None}
+    unity_passed(&std::fs::read_to_string(report).ok()?)
+}
+struct Scratch(PathBuf);
+impl Drop for Scratch{
+    fn drop(&mut self){
+        for name in ["results.xml","game.rbxl","game.rbxlx","inspect.luau","studio.log"]{
+            let _=std::fs::remove_file(self.0.join(name));
+        }
+        // Keep Unreal's report if there is one. Never recursively remove a folder.
+        let _=std::fs::remove_dir(&self.0);
+    }
+}
+fn plan(engine:&str,mode:Mode,rojo:bool,studio:bool)->Vec<&'static str>{
+    if mode==Mode::Manual{return vec![]}
+    match engine{
+        "Unity"|"Unity Web" if mode==Mode::Auto=>vec!["Unity EditMode","Unity PlayMode"],
+        "Unity"|"Unity Web"=>vec!["Unity EditMode"],
+        "Unreal"=>vec!["Unreal Automation"],
+        "Roblox" if mode==Mode::Auto&&studio=>vec!["Roblox Studio smoke"],
+        "Roblox" if rojo=>vec!["Rojo build"],
+        _=>vec![],
+    }
+}
+pub async fn automatic(store:&Store,running:&Running,id:i64,engine:&str,mode:Mode,headless_request:bool,mut activity:impl FnMut(&str))->Vec<NativeCheck>{
+    if mode==Mode::Manual{return vec![]}
+    let Ok(project)=store.project(id) else{return vec![]};
+    let root=Path::new(&project.path);
+    let profile=crate::jobs::inspect(root);
+    let engine=if engine=="Unity Web"{"Unity"}else{engine};
+    if engine!="Auto" && engine!=profile.engine{
+        return vec![NativeCheck::new(engine,"Skipped","The project folder does not match the selected engine.")]
+    }
+    let studio=profile.checks.iter().any(|c|c=="Roblox Studio smoke");
+    let effective=if headless_request{Mode::Headless}else{mode};
+    let checks=plan(&profile.engine,effective,root.join("default.project.json").is_file(),studio);
+    if profile.engine=="Roblox"&&checks.is_empty(){
+        let reason=if effective==Mode::Headless{"Headless Roblox checks require a Rojo default.project.json."}
+            else if roblox::studio().is_none(){"Roblox Studio is unavailable and there is no Rojo default.project.json."}
+            else{"Provide a Rojo default.project.json or one local .rbxl or .rbxlx place."};
+        activity("Roblox check skipped");
+        return vec![NativeCheck::new("Roblox","Skipped",reason)]
+    }
+    let mut report=Vec::new();
+    for check in checks{
+        if Mode::load(store,id)!=mode{
+            report.push(NativeCheck::new(check,"Skipped","Engine settings changed."));
+            break
+        }
+        activity(&format!("Running {check}"));
+        let result=match run_inner(store,running,id,check.into(),42,Some(mode)).await{
+            Ok(run)=>NativeCheck::new(check,&run.status,run.detail),
+            Err(e)=>NativeCheck::new(check,"Skipped",e)
+        };
+        activity(&format!("{check} · {}",result.status));
+        report.push(result);
+    }
+    report
 }
 pub async fn run(store:&Store,running:&Running,id:i64,check:String,seed:u32)->Result<Run,String>{
+    run_inner(store,running,id,check,seed,None).await
+}
+fn permit(mode:Mode,automatic:Option<Mode>,check:&str)->Result<(),String>{
+    if automatic.is_some_and(|selected|selected!=mode||mode==Mode::Manual){
+        return Err("Engine settings changed. Skipped this automatic check.".into())
+    }
+    if mode==Mode::Headless&&matches!(check,"Unity PlayMode"|"Roblox Studio smoke"){
+        return Err(format!("{check} requires graphics. Choose Automatic or Manual to run it."))
+    }
+    Ok(())
+}
+async fn run_inner(store:&Store,running:&Running,id:i64,check:String,seed:u32,automatic:Option<Mode>)->Result<Run,String>{
     let root=PathBuf::from(store.project(id)?.path);
-    let path=root.canonicalize().map_err(|_|"Project unavailable.")?;
-    if !running.0.lock().map_err(|e|e.to_string())?.insert(path.clone()){return Err("A check is already running for this project.".into());}
-    let _guard=Guard(running,path);
+    let guard=running.reserve(&root)?;
+    let allowed=||permit(Mode::load(store,id),automatic,&check);
+    allowed()?;
+    let _offline=if check=="Unreal Automation"{
+        crate::unreal::descriptor(&root)?;
+        Some(background::offline(&guard.path).await?)
+    }else{None};
     let now=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     let output=std::env::temp_dir().join(format!("ugds-run-{}-{}",std::process::id(),now.as_nanos()));
-    let mut cmd=command(&root,&check,&output)?;
     let revision=crate::changes::revision(&root);
     std::fs::create_dir(&output).map_err(|e|e.to_string())?;
+    let _scratch=Scratch(output.clone());
     let start=Instant::now();
+    let smoke=check=="Roblox Studio smoke";
+    let mut place=output.join("game.rbxl");
+    let (mut passed,mut detail,values)=if smoke&&!root.join("default.project.json").is_file(){
+        let source=roblox::place(&root).ok_or("Choose a single local .rbxl or .rbxlx place.")?;
+        if source.extension().is_some_and(|ext|ext.eq_ignore_ascii_case("rbxlx")){place.set_extension("rbxlx");}
+        std::fs::copy(source,&place).map_err(|_|"Could not copy the place for verification.")?;
+        (true,String::new(),BTreeMap::new())
+    }else{
+        let cmd=command(&root,&check,&output)?;
+        allowed()?;
+        let limit=if check.starts_with("Unity ")||check=="Unreal Automation"{600}else{120};
+        execute(cmd,seed,Duration::from_secs(limit)).await?
+    };
+    if passed && check=="Seeded smoke" && values.is_empty(){passed=false;detail="No UGDS_METRICS observation received.".into();}
+    if passed && (check=="Rojo build"||smoke) && !place.metadata().is_ok_and(|m|m.len()>0){passed=false;detail="No place was produced.".into();}
+    if passed && smoke{
+        allowed()?;
+        match roblox::smoke(&output,&place).await{
+            Ok(())=>detail="Roblox Studio loaded the local place. Gameplay still needs verification.".into(),
+            Err(e)=>{passed=false;detail=e;}
+        }
+    }
+    if passed && check.starts_with("Unity "){
+        if let Some(count)=unity_result(&output){
+            detail=format!("Unity reported {count} passing test{}.",if count==1{""}else{"s"});
+        }else{
+            passed=false;detail="No complete passing Unity test run was reported.".into();
+        }
+    }
+    if check=="Unreal Automation"{
+        if passed&&!crate::unreal::passed(&output){passed=false;detail="No complete passing Project automation suite. Verify that tests are registered.".into();}
+        if output.join("index.json").is_file(){detail.push_str(&format!(" Report folder: {}",output.display()));}
+    }
+    let run=Run{check,seed,at:now.as_secs(),ms:start.elapsed().as_millis() as u64,status:if passed{"Passed"}else{"Failed"}.into(),detail,metrics:values,revision};
+    let payload=serde_json::to_string(&run).map_err(|e|e.to_string())?;
+    store.conn.lock().map_err(|e|e.to_string())?.execute("INSERT INTO studio_runs(project_id,payload) VALUES(?1,?2)",rusqlite::params![id,payload]).map_err(|e|e.to_string())?;
+    Ok(run)
+}
+async fn execute(mut cmd:Command,seed:u32,limit:Duration)->Result<(bool,String,BTreeMap<String,f64>),String>{
     cmd.env("UGDS_SEED",seed.to_string()).env("CI","true");
     let (mut child,tree)=process_tree::spawn(&mut cmd)?;
     let mut pipe=child.stdout.take().ok_or("No process pipe.")?;
-    let result=tokio::time::timeout(Duration::from_secs(if check.starts_with("Unity ")||check=="Unreal Automation"{600}else{120}),async{
+    let wait=async{
         let mut bytes=Vec::new();
         let mut chunk=[0;8192];
         loop {
@@ -115,28 +278,101 @@ pub async fn run(store:&Store,running:&Running,id:i64,check:String,seed:u32)->Re
         }
         let exit=child.wait().await.map_err(|e|e.to_string())?;
         Ok::<_,String>((exit,bytes))
-    }).await;
+    };
+    // A stalled check must not block the Playtester session from starting.
+    // The caller can also drop this future on Stop, which drops this process tree.
+    let result=tokio::time::timeout(limit,wait).await;
     drop(tree);
-    let (mut passed,mut detail,values)=match result {
+    Ok(match result {
         Ok(Ok((exit,bytes)))=>(exit.success(),format!("Process exited with code {}",exit.code().unwrap_or(-1)),metrics(&bytes)),
         Ok(Err(e))=>(false,e,BTreeMap::new()),
-        Err(_)=>{let _=child.kill().await;(false,"Timed out".into(),BTreeMap::new())}
-    };
-    if passed && check=="Seeded smoke" && values.is_empty(){passed=false;detail="No UGDS_METRICS observation received.".into();}
-    if passed && check=="Rojo build" && !output.join("game.rbxl").metadata().is_ok_and(|m|m.len()>0){passed=false;detail="No place was produced.".into();}
-    if passed && check.starts_with("Unity ") && !std::fs::read_to_string(output.join("results.xml")).is_ok_and(|s|unity_passed(&s)){
-        passed=false;detail="No passing Unity test run was reported.".into();
+        Err(_)=>{let _=child.kill().await;(false,format!("Timed out after {} seconds.",limit.as_secs()),BTreeMap::new())}
+    })
+}
+
+#[test]
+fn engine_policy_limits_automatic_work(){
+    for engine in ["Unity","Unity Web","Roblox","Unreal","Auto"]{assert!(plan(engine,Mode::Manual,true,true).is_empty());}
+    assert_eq!(plan("Unity",Mode::Headless,false,false),["Unity EditMode"]);
+    assert_eq!(plan("Unity",Mode::Auto,false,false),["Unity EditMode","Unity PlayMode"]);
+    assert_eq!(plan("Unity Web",Mode::Auto,false,false),["Unity EditMode","Unity PlayMode"]);
+    assert_eq!(plan("Unreal",Mode::Headless,false,false),["Unreal Automation"]);
+    assert_eq!(plan("Roblox",Mode::Headless,true,true),["Rojo build"]);
+    assert_eq!(plan("Roblox",Mode::Auto,true,false),["Rojo build"]);
+    assert_eq!(plan("Roblox",Mode::Auto,true,true),["Roblox Studio smoke"]);
+    assert!(plan("Roblox",Mode::Headless,false,true).is_empty());
+    assert!(plan("three.js",Mode::Auto,true,true).is_empty());
+    for check in ["Unity PlayMode","Roblox Studio smoke"]{
+        assert!(permit(Mode::Headless,None,check).is_err());
+        assert!(permit(Mode::Manual,None,check).is_ok());
+        assert!(permit(Mode::Manual,Some(Mode::Auto),check).is_err());
+        assert!(permit(Mode::Headless,Some(Mode::Auto),check).is_err());
     }
-    if check=="Unreal Automation"{
-        if passed&&!crate::unreal::passed(&output){passed=false;detail="No complete passing Project automation suite. Verify that tests are registered.".into();}
-        detail.push_str(&format!(" Report folder: {}",output.display()));
+}
+
+#[test]
+fn unity_evidence_needs_a_complete_nonempty_nunit_summary(){
+    assert_eq!(unity_passed(r#"<?xml version="1.0"?>
+        <test-run passed="3" result="Passed" failed="0">
+            <test-suite name="TestAssembly"/>
+        </test-run>"#),Some(3));
+    for xml in [
+        r#"<test-run result="Passed" passed="1">"#,
+        r#"<test-run result="Passed" passed="0"></test-run>"#,
+        r#"<test-run result="Failed" passed="4"></test-run>"#,
+        r#"<test-run result="Passed" failed="1" passed="4"></test-run>"#,
+        r#"<!-- <test-run result="Passed" passed="3"></test-run> -->"#,
+        r#"<log><test-run result="Passed" passed="1"></test-run></log>"#,
+    ]{assert_eq!(unity_passed(xml),None,"{xml}");}
+}
+
+#[test]
+fn unity_batch_modes_separate_graphics_and_wait_for_results(){
+    for platform in ["EditMode","PlayMode"]{
+        let cmd=unity_command(Path::new("Unity"),Path::new("Test Project"),platform,Path::new("Test Output"));
+        let args=cmd.as_std().get_args().map(|arg|arg.to_str().unwrap()).collect::<Vec<_>>();
+        assert!(args.contains(&"-batchmode")&&args.contains(&"-runTests")&&!args.contains(&"-quit"));
+        assert_eq!(args.contains(&"-nographics"),platform=="EditMode");
+        assert!(args.windows(2).any(|a|a==["-testPlatform",platform]));
+        assert!(args.windows(2).any(|a|a==["-projectPath","Test Project"]));
+        assert!(args.windows(2).any(|a|a[0]=="-testResults"&&Path::new(a[1])==Path::new("Test Output/results.xml")));
     }
-    for name in ["results.xml","game.rbxl"]{let _=std::fs::remove_file(output.join(name));}
-    let _=std::fs::remove_dir(output);
-    let run=Run{check,seed,at:now.as_secs(),ms:start.elapsed().as_millis() as u64,status:if passed{"Passed"}else{"Failed"}.into(),detail,metrics:values,revision};
-    let payload=serde_json::to_string(&run).map_err(|e|e.to_string())?;
-    store.conn.lock().map_err(|e|e.to_string())?.execute("INSERT INTO studio_runs(project_id,payload) VALUES(?1,?2)",rusqlite::params![id,payload]).map_err(|e|e.to_string())?;
-    Ok(run)
+}
+
+#[tokio::test]
+async fn locked_unity_project_is_left_intact_and_reservations_are_released(){
+    let root=std::env::temp_dir().join(format!("studio-lock-{}",getrandom::u64().unwrap()));
+    std::fs::create_dir_all(root.join("Temp")).unwrap();
+    let lock=root.join("Temp/UnityLockfile");
+    std::fs::write(&lock,"busy").unwrap();
+    let db=Store::open(Path::new(":memory:")).unwrap();
+    let id=db.create_project("Locked",root.to_str().unwrap()).unwrap().id;
+    let running=Running::default();
+    let reservation=running.reserve(&root).unwrap();
+    assert!(running.includes(&root)&&running.reserve(&root.join(".")).is_err());
+    drop(reservation);
+    let blocked=run(&db,&running,id,"Unity EditMode".into(),42).await.unwrap_err();
+    assert!(blocked.contains("locked"));
+    assert_eq!(std::fs::read_to_string(&lock).unwrap(),"busy");
+    assert!(!running.busy());
+    assert!(history(&db,id).unwrap().is_empty());
+    db.conn.lock().unwrap().execute("INSERT INTO engine_mode(project_id,mode) VALUES(?1,'headless')",[id]).unwrap();
+    for check in ["Unity PlayMode","Roblox Studio smoke"]{
+        assert!(run(&db,&running,id,check.into(),42).await.unwrap_err().contains("requires graphics"));
+        assert!(!running.busy());
+    }
+    std::fs::remove_file(lock).unwrap();
+    std::fs::remove_dir(root.join("Temp")).unwrap();
+    std::fs::remove_dir(root).unwrap();
+}
+
+#[tokio::test]
+async fn a_stalled_native_check_yields_a_failed_result(){
+    let mut cmd=Command::new(bin("node").unwrap());
+    spawn::hide_window_async(&mut cmd);
+    cmd.args(["-e","setInterval(()=>{},1000)"]).stdout(Stdio::piped());
+    let (ok,detail,values)=execute(cmd,42,Duration::from_secs(1)).await.unwrap();
+    assert!(!ok&&detail.contains("Timed out")&&values.is_empty());
 }
 
 #[tokio::test]
@@ -156,8 +392,6 @@ async fn seed_pass_failure_and_history(){
     assert!(run(&db,&running,id,"npm run test & echo".into(),1).await.is_err());
     assert_eq!(history(&db,id).unwrap().len(),2);
     assert!(history(&db,id+1).unwrap().is_empty());
-    assert!(unity_passed("<test-run result=\"Passed\" passed=\"1\">"));
-    assert!(!unity_passed("<test-run result=\"Passed\" passed=\"0\">"));
 }
 
 #[tokio::test]

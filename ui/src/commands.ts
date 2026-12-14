@@ -10,6 +10,8 @@ export function commandText(input:string){
   return fixBuildTypo(body);
 }
 
+export const visualCheckCommand=/^(?:(?:run|start|perform) (?:a )?visual qa\b|(?:capture|take) (?:a |an |the )?(?:(?:game|gameplay|in-game|offscreen) )?screenshots?\b)/i;
+
 // An order for new clips is different from a request to fix playback, tune
 // transitions or discuss an animation. This flag never authorizes a turn.
 export function wantsClips(input:string){

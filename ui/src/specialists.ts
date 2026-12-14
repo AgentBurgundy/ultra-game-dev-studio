@@ -1,6 +1,7 @@
 import {qualityBrief,qaReport,integrationCheck,craftCheck} from './quality.ts';
 import {unityEngine} from './planning.ts';
 import {unrealAdvice} from './unreal.ts';
+import {visualCheckCommand} from './commands.ts';
 import {pixelBrief} from './pixelArt.ts';
 import {cinematicRoles} from './cinematicRoles.ts';
 import {animatorRule,motionPlayback} from './motionDirection.ts';
@@ -9,6 +10,7 @@ import {conceptDirection,conceptLimit,subjectNames} from './conceptArt.ts';
 export type Profile = {engine:string;markers:string[];checks:string[]};
 export type Spec = {inputs?:string[]; project_id:number; role:string; agent:string; model:string|null; effort:string; goal:string; prompt:string; scope:string; engine:string};
 export type Job = {evidence?:string[];tree?:string;applied?:boolean;id:number;spec:Spec;started:number;ended:number|null;status:string;activity:string;reply:string;warnings:string[];models:string[];session_model?:string|null;model_hints?:Record<string,string>;auto_review?:boolean;
+  native_checks?:{check:string;status:'Passed'|'Failed'|'Skipped';detail:string}[];
   progress?:import('./activity').Progress;
   approvals:{requestId:number;params:any}[];outcome:{model:string;input_tokens:number;output_tokens:number;cost_usd:number|null}|null};
 
@@ -81,6 +83,7 @@ export function suggest(goal:string){
   const rules:[string,RegExp][]=[
     ['orchestrator',/\b(plan|design a game|roadmap|prototype a game|vertical slice|split into)\b/i],
     ['import',/\b(import project|onboard|map existing)\b/i],
+    ['review',visualCheckCommand],
     ['post-process',/\b(post[- ]?process(?:ing)?|colou?r grading|tone[- ]?mapping|bloom|screen[- ]space effects?|exposure)\b/i],
     ['performance',/\b(fps|profiling|draw calls|performance)\b/i],
     ['economy',/\b(economy|rewards|progression|balance)\b/i],
@@ -119,7 +122,7 @@ function engineAdvice(engine:string,role:string) {
       'The requested target is an uncompressed Unity Web export under Builds/Web with index.html, Build/*.loader.js, .wasm and .data.':
       'The primary target is a native desktop Unity player for this host in Builds, with all runtime files. A separate web export is allowed only when explicitly requested. Never substitute a web preview for the native player.';
     if(role==='orchestrator')return 'Unity is required. Plan a Unity project at the workspace root with Assets, Packages/manifest.json, ProjectSettings/ProjectVersion.txt, C# scripts and a playable Assets/Scenes/*.unity scene. '+output+' For playable work reserve all necessary scene, project, build script and output paths for one final integration task. Include the scene in build settings. Use the installed compatible editor and Unity build pipeline. Keep unrelated HTML as reference only. For isolated asset work or review, stay within the requested scope.';
-    if(role==='review')return output+' Test the supplied Unity player when available. Distinguish runtime, EditMode, PlayMode and static evidence. Never run an unrelated HTML build. Capture only the game. Report UNTESTED: if runtime verification is unavailable.';
+    if(role==='review')return output+' Use Studio test results first. Respect engine mode and project locks. Never start a second Unity instance. Test the supplied Unity player when permitted. Distinguish runtime, EditMode, PlayMode and static evidence. Never run an unrelated HTML build. Capture only the game. Report UNTESTED: if runtime verification is unavailable.';
     if(!['concept','textures','branding','import'].includes(role))return 'Use the root Unity project. Write runtime logic in C# under Assets. Preserve scene references, prefab links, GUIDs and input bindings. No replacement JS or HTML game. '+(role==='code'?output:'');
   }
   if(engine==='three.js'){
@@ -130,7 +133,7 @@ function engineAdvice(engine:string,role:string) {
     if(role==='review')return 'Use the supplied local preview when available. Inspect the rendered canvas, failed module and asset requests and console. Match the same camera and inputs for comparisons.';
   }
   if(engine==='Roblox'&&['code','netcode','review','economy'].includes(role))
-    return 'When authorized and available, compare server state and two client views in Studio. A Rojo build verifies packaging only.';
+    return 'Use Studio check results first. Compare server state and two client views only with an authorized connection to the correct place. A Rojo build verifies packaging. A temporary place load verifies startup. Neither proves gameplay.';
   return '';
 }
 

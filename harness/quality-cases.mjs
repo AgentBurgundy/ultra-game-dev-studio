@@ -78,6 +78,37 @@ test('A pass needs an observed loop, retry, exact player, relevant checks and fr
   assert.equal(reviewFacts(report,{...review,spec:{prompt:''},evidence:review.evidence.slice(0,2)}).verdict,'QA passed');
 });
 
+test('Native check results take precedence over an agent PASS and cannot replace gameplay evidence',()=>{
+  const passed={check:'Unity EditMode',status:'Passed',detail:'All tests passed.'};
+  const failed={check:'Unity PlayMode',status:'Failed',detail:'No passing Unity test run was reported.'};
+  const skipped={check:'Unity PlayMode',status:'Skipped',detail:'Project locked.'};
+  const job={...review,spec:{...review.spec,engine:'Unity'}};
+  assert.equal(jobLabel(job),'QA passed'); // Existing history predates native checks.
+  assert.equal(jobLabel({...job,native_checks:[passed]}),'QA passed');
+  assert.equal(jobLabel({...job,native_checks:[passed],evidence:undefined}),'Untested');
+  assert.equal(jobLabel({...job,native_checks:[passed,failed]}),'Needs fixes');
+  assert.equal(jobLabel({...job,native_checks:[skipped,passed]}),'Untested');
+  assert.equal(jobLabel({...job,native_checks:[skipped,failed]}),'Needs fixes');
+});
+
+test('An Unreal startup screenshot never supplies a gameplay or motion frame',()=>{
+  const startup='Playtests/Captures/task-11/unreal-start.png';
+  const native_checks=[{check:'Unreal startup frame',status:'Passed',detail:startup},
+    {check:'Unreal Automation',status:'Passed',detail:'Project tests passed.'}];
+  for(const engine of ['Unreal','Auto']){
+    const job={...review,spec:{role:'review',engine,prompt:motionCheck},native_checks};
+    const reply=report.replace('c.png','unreal-start.png');
+    const evidence=[...review.evidence.slice(0,2),startup];
+    assert.equal(jobLabel({...job,reply,evidence}),'Untested',engine);
+    assert.deepEqual(reviewFacts(reply,{...job,evidence}).frames,review.evidence.slice(0,2));
+    const ordinary={...job,spec:{...job.spec,prompt:''},evidence:[startup,review.evidence[0]]};
+    assert.equal(reviewFacts(reply.replace('unreal-start.png',startup),ordinary).verdict,'Untested');
+    const complete=reviewFacts(report.replace('c.png','c.png '+startup),{...job,evidence:[startup,...review.evidence]});
+    assert.equal(complete.verdict,'QA passed');
+    assert.deepEqual(complete.frames,review.evidence);
+  }
+});
+
 const profile={engine:'Unity',markers:['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json'],checks:[]};
 const index={profile,entries:['Assets/Town.unity','Assets/Jump.cs','Assets/Rigs/Zero.glb','Samples/Bad.glb'].map((path,i)=>({path,kind:['Scene','Script','GLB','GLB'][i],bytes:1024,links:[]}))};
 const plan={id:10,spec:{role:'orchestrator',engine:'Unity',project_id:14,prompt:'Assignment\nCurrent developer request\nImprove platformer jump animation'},

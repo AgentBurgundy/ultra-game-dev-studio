@@ -110,9 +110,17 @@ For example, try *Polish the rooftop landing. Keep the jump arc and controls. Co
 
 Open **Director → Worlds** to generate a district, preview a GLB, fit modular gear, inspect clips and check navigation. Export a fresh copy for Unity, Roblox, Unreal Engine or Three.js. **Start Director integration** assigns the team and schedules a playtest. [World Workshop and engine setup](docs/world-workshop.md) covers the native adapters and their limits.
 
-### Unreal Engine 5
+### Background engine control
 
-Open the folder containing a single Unreal project. Under **Director → Details → Editor tools**, check the local Unreal MCP server and enable it for new specialist sessions. Studio supports the tool search and project identity returned by UE 5.9 and can work from project files when MCP is unavailable.
+Open a trusted game folder and expand the engine name in **Director → Details** or **Playtests**. Studio saves the setting per project. Starting a specialist or a playtest can execute project code.
+
+| Setting | What Studio does |
+| --- | --- |
+| **Automatic** (default) | Keeps ordinary work in files. Compatible Unreal specialists share a verified editor. Playtester runs available native checks for Unreal, Unity and Roblox. |
+| **Headless only** | Uses nonvisual checks such as Unreal Project automation, Unity EditMode and Rojo build. Skips live editor connections, graphics and Roblox Studio launches. |
+| **Manual** | Leaves startup and checks to you. Use **Playtests** for individual checks and **Connect an open editor** to choose an Unreal MCP server. |
+
+For Unreal, import the folder containing one `.uproject`. Try *Run visual QA on the default map* or use **Draft visual QA** in Automatic mode. The Playtester requests a fresh offscreen frame. See [background editor behavior and limits](docs/world-workshop.md#unreal-editor-connection) and [native check evidence](docs/world-workshop.md#native-playtests).
 
 ## Add cinematics when you're ready
 

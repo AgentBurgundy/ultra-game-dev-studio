@@ -122,7 +122,8 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
  const report=last?.reply?.trim()||'';
  const brief=report.split('\n').find(line=>verdict==='Needs fixes'&&/^[#*\s-]*FAIL\b/i.test(line))||report.split('\n')[0];
  const facts=verdict&&last?reviewFacts(report,last):undefined;
- const summary=facts?.pass&&verdict==='Untested'?'The Playtester reported a pass. Studio could not verify the required evidence.':brief.length>300?brief.slice(0,300)+'…':brief;
+ const summary=facts?.pass&&facts.nativeIssue?facts.nativeIssue.check+(facts.nativeIssue.status==='Failed'?' failed.':' was skipped.')+' Studio could not confirm the Playtester’s pass.':
+   facts?.pass&&verdict==='Untested'?'The Playtester reported a pass. Studio could not verify the required evidence.':brief.length>300?brief.slice(0,300)+'…':brief;
  const state=reviewing?'Review concept art':pending?'Needs approval':run.stopped?'Stopped':planning?'Planning':issue?'Paused':complete?(verdict??'Team finished'):run.active?(running.length>1?running.length+' specialists active':live?stepName(items[tasks.indexOf(live)])+' working':'Checking files'):run.planOnly?'Plan ready':'Ready to continue';
  return <section className="build-card" data-verdict={verdict} data-plan={job.id} aria-label="Director progress">
    <div className="build-head">

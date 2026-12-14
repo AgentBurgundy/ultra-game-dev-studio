@@ -4,6 +4,10 @@ use std::{fs,path::{Path,PathBuf},ffi::OsStr};
 use serde_json::Value;
 use crate::{sources,store::Store};
 pub mod mcp;
+pub mod background;
+pub(crate) mod visual;
+// A standalone game or automation run must not claim the user's default MCP port.
+const NO_AUTO_MCP: &str = "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False";
 
 pub fn descriptor(root:&Path)->Result<PathBuf,String>{
     let mut found=vec![];
@@ -19,6 +23,16 @@ pub fn descriptor(root:&Path)->Result<PathBuf,String>{
 }
 fn json(path:&Path)->Value{
     fs::read_to_string(path).ok().and_then(|s|serde_json::from_str(s.trim_start_matches('\u{feff}')).ok()).unwrap_or_default()
+}
+// Windows canonical paths use a verbatim prefix that UE's project argument
+// parser does not understand. Keep canonical paths for identity comparisons.
+pub(super) fn engine_path(project:&Path)->PathBuf{
+    #[cfg(windows)]
+    if let Some(s)=project.to_str().and_then(|s|s.strip_prefix(r"\\?\")){
+        if let Some(share)=s.strip_prefix(r"UNC\"){return PathBuf::from(format!(r"\\{share}"))}
+        if s.as_bytes().get(1)==Some(&b':'){return PathBuf::from(s)}
+    }
+    project.to_path_buf()
 }
 fn version(project:&Path)->String{
     json(project)["EngineAssociation"].as_str().unwrap_or_default().to_owned()
@@ -63,14 +77,17 @@ pub fn editor(project:&Path,cmd:bool)->Result<PathBuf,String>{
 pub fn automation(root:&Path,output:&Path)->Result<tokio::process::Command,String>{
     let project=descriptor(root)?;
     let mut cmd=tokio::process::Command::new(editor(&project,true)?);
-    cmd.arg(project).args(["-unattended","-nosplash","-nosound","-nullrhi","-stdout","-FullStdOutLogOutput","-ExecCmds=Automation RunTest Project;Quit"])
+    cmd.arg(engine_path(&project)).args([NO_AUTO_MCP,"-unattended","-nosplash","-nosound","-nullrhi","-stdout","-FullStdOutLogOutput","-ExecCmds=Automation RunTest Project;Quit"])
         .arg(format!("-ReportExportPath={}",output.display()));
     Ok(cmd)
 }
 pub fn passed(output:&Path)->bool{
-    let report=json(&output.join("index.json"));
-    let n=|s:&str|report[s].as_u64().unwrap_or_default();
-    report["failed"].as_u64()==Some(0)&&n("succeeded")+n("succeededWithWarnings")>0&&n("inProcess")==0&&n("notRun")==0
+    let path=output.join("index.json");
+    if !path.symlink_metadata().is_ok_and(|m|m.is_file()&&sources::regular(&m)&&m.len()<=64*1024*1024){return false}
+    let report=json(&path);
+    let clear=|name:&str|report.get(name).is_none_or(|n|n.as_u64()==Some(0));
+    report["failed"].as_u64()==Some(0) && clear("inProcess") && clear("notRun")
+        && ["succeeded","succeededWithWarnings"].iter().any(|name|report[*name].as_u64().is_some_and(|n|n>0))
 }
 
 #[tauri::command]
@@ -82,12 +99,21 @@ pub async fn unreal_status(store:tauri::State<'_,Store>,project_id:i64,action:St
         "editor":editor,"active":mcp::active(&root)});
     match action.as_str(){
         "status"=>{},
-        "disconnect"=>{mcp::disable(&root);response["active"]=Value::Null;},
+        "disconnect"=>{
+            mcp::disable(&root);
+            background::preference_changed(&root);
+            response["active"]=Value::Null;
+        },
         "probe"|"connect"=>{
+            let allowed=||background::Mode::load(&store,project_id)!=background::Mode::Headless;
+            if !allowed(){return Err("Live editor access is disabled in Headless only.".into())}
             let result=mcp::probe(&root,port).await?;
             if action=="connect"{
-                if result["browser"]==true{return Err("Open this project in Unreal Editor before enabling access.".into())}
-                mcp::enable(root,port);
+                background::check_report(&result)?;
+                if !allowed(){return Err("Live editor access was disabled while connecting.".into())}
+                if background::owned_port(&root,port){return Err("Studio already manages this editor. Choose your own editor's port.".into())}
+                mcp::enable(root.clone(),port);
+                background::preference_changed(&root);
                 response["active"]=port.into();
             }
             response["connection"]=result;

@@ -248,18 +248,38 @@ pub fn open_game_folder(store:tauri::State<'_,Store>,project_id:i64)->Result<(),
 }
 
 #[tauri::command]
-pub async fn launch_latest(store:tauri::State<'_,Store>,preview:tauri::State<'_,Preview>,project_id:i64,expected:String,engine:Option<String>)->Result<(),String>{
+pub async fn launch_latest(store:tauri::State<'_,Store>,preview:tauri::State<'_,Preview>,checks:tauri::State<'_,crate::verify::Running>,project_id:i64,expected:String,engine:Option<String>)->Result<(),String>{
     let root=PathBuf::from(store.project(project_id)?.path);
     let target=latest(root.clone(),engine.unwrap_or_else(||"Auto".into())).await?.ok_or("No playable game found yet.")?;
     if target.path!=expected {return Err("The latest build changed. Click Play latest again.".into())}
+    let interactive=||crate::unreal::background::Mode::load(&store,project_id).allow_interactive();
     if target.kind=="Unreal project"{
+        interactive()?;
+        let _check=checks.reserve(&root)?;
+        let path=root.canonicalize().map_err(|_|"Project unavailable.")?;
+        let mut guard=crate::unreal::background::offline(&path).await?;
+        interactive()?;
         let project=crate::unreal::descriptor(&root)?;
         let mut cmd=Command::new(crate::unreal::editor(&project,false)?);
-        return spawn::hide_window(&mut cmd).arg(project).spawn().map(|_|()).map_err(|e|e.to_string());
+        let child=spawn::hide_window(&mut cmd).arg(crate::unreal::engine_path(&project)).spawn().map_err(|e|e.to_string())?;
+        guard.remember_user_editor(child);
+        return Ok(());
     }
     if target.kind=="Unity project"{
-        let mut cmd=Command::new(crate::verify::unity(&root)?);
-        return spawn::hide_window(&mut cmd).arg("-projectPath").arg(&root).spawn().map(|_|()).map_err(|e|e.to_string());
+        interactive()?;
+        let check=checks.reserve(&root)?;
+        let mut cmd=tokio::process::Command::new(crate::verify::unity(&root)?);
+        let mut child=spawn::hide_window_async(&mut cmd).arg("-projectPath").arg(&root).spawn().map_err(|e|e.to_string())?;
+        // Block a second launch until Unity takes over with its own project lock.
+        // This is a user-launched session. Dropping the handle never kills it.
+        tokio::spawn(async move{
+            while !root.join("Temp/UnityLockfile").exists() && matches!(child.try_wait(),Ok(None)){
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            drop(check);
+            let _=child.wait().await;
+        });
+        return Ok(());
     }
     let file=root.join(&target.path);
     if target.kind=="macOS" { return open(file.as_os_str()); }

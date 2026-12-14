@@ -4,7 +4,7 @@ use crate::sources;
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fs, io::BufReader, path::Path, time::UNIX_EPOCH};
 
-fn fingerprint(path: &Path, started: u64) -> Option<[u8; 32]> {
+pub(crate) fn fingerprint(path: &Path, started: u64) -> Option<[u8; 32]> {
     let file = fs::File::open(path).ok()?;
     let meta = file.metadata().ok()?;
     let at = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();

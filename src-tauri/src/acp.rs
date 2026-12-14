@@ -319,6 +319,9 @@ struct Conn {
     pinned_models: Option<Vec<String>>,
     child: tokio::process::Child,
     _tree: crate::process_tree::ProcessTree,
+    // On cancellation, drop the adapter and its subprocesses before handing
+    // the editor to another writer.
+    editor:Option<crate::unreal::background::Lease>,
     outbound: mpsc::UnboundedSender<String>,
     pending: Pending,
     /// Cleared by the reader task when the agent's stdout closes.
@@ -551,14 +554,14 @@ impl AcpManager {
         self.connect_specialist(store,sink,opts,None).await
     }
 
-    pub async fn connect_specialist(&self,store:&Store,sink:Arc<dyn EventSink>,opts:ConnectOptions,unreal:Option<u16>)->Result<ConnectInfo,String>{
+    pub async fn connect_specialist(&self,store:&Store,sink:Arc<dyn EventSink>,opts:ConnectOptions,unreal:Option<crate::unreal::background::Request>)->Result<ConnectInfo,String>{
         let server=if opts.agent_id=="ollama" {
             Some(store.ollama()?.ok_or("Add your Ollama server in AI providers first.")?)
         }else{None};
         self.connect_inner(sink,opts,server,unreal).await
     }
 
-    async fn connect_inner(&self,sink:Arc<dyn EventSink>,mut opts:ConnectOptions,server:Option<crate::ollama::Server>,unreal:Option<u16>)->Result<ConnectInfo,String>{
+    async fn connect_inner(&self,sink:Arc<dyn EventSink>,mut opts:ConnectOptions,server:Option<crate::ollama::Server>,unreal:Option<crate::unreal::background::Request>)->Result<ConnectInfo,String>{
         let (cmd, args) = resolve_command(&opts)?;
 
         let mut command = if opts.agent_id=="imported" {
@@ -703,6 +706,7 @@ impl AcpManager {
         });
 
         let mut conn = Conn {
+            editor:None,
             pinned_models:None,
             child,
             _tree: tree,
@@ -737,8 +741,20 @@ impl AcpManager {
         conn.agent_info = init.get("agentInfo").cloned().unwrap_or(Value::Null);
 
         let mut params=json!({ "cwd": opts.cwd, "mcpServers": [] });
-        let mcp=unreal.filter(|_|init.pointer("/agentCapabilities/mcpCapabilities/http")==Some(&Value::Bool(true)));
-        if let Some(port)=mcp{params["mcpServers"]=json!([crate::unreal::mcp::server(port)]);}
+        let mut editor_warning=None;
+        if let Some(request)=unreal{
+            if init.pointer("/agentCapabilities/mcpCapabilities/http")==Some(&Value::Bool(true)){
+                match crate::unreal::background::acquire(request).await{
+                    Ok(lease)=>{
+                        params["mcpServers"]=json!([crate::unreal::mcp::server(lease.port)]);
+                        conn.editor=Some(lease);
+                    }
+                    Err(e)=>editor_warning=Some(format!("Unreal editor unavailable. Continuing with project files. {e}")),
+                }
+            }else{
+                editor_warning=Some("This adapter did not advertise HTTP MCP. Using the Unreal project files.".into())
+            }
+        }
         if opts.agent_id=="grok"{
             params["_meta"]=json!({"yoloMode":false,"autoMode":false});
         }
@@ -785,8 +801,8 @@ impl AcpManager {
         // that model's defaults, so model must be applied first.
         let mut applied = Vec::new();
         let mut warnings = Vec::new();
-        if mcp.is_some(){applied.push("unreal-mcp".into())}
-        else if unreal.is_some(){warnings.push("This adapter did not advertise HTTP MCP. Using the Unreal project files.".into())}
+        if conn.editor.is_some(){applied.push("unreal-mcp".into())}
+        if let Some(warning)=editor_warning{warnings.push(warning)}
         // Codex reports grouped permission profiles. "default" is a host
         // preference, not necessarily an ID accepted by the adapter.
         let mut permission = opts.permission_mode.clone();
@@ -1099,6 +1115,9 @@ impl AcpManager {
         })
     }
 
+    pub async fn editor_snapshot(&self)->Option<(bool,Value)>{
+        self.conn.lock().await.as_ref()?.editor.as_ref().map(|lease|(lease.owned,lease.report.clone()))
+    }
     pub async fn disconnect(&self) -> Result<(), String> {
         let mut guard = self.conn.lock().await;
         self.perm_pending.lock().await.clear();

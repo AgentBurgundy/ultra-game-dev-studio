@@ -6,5 +6,23 @@
 .ue-tools input[type=number]{width:87px}
 .ue-tools small{font-size:12px;color:#c0b8d7;line-height:1.5;overflow-wrap:anywhere}
 .ue-tools [role=alert]{color:#ffc489}
+.engine-controls{scrollbar-width:thin;scrollbar-color:#58466d transparent}
+.game-width>.engine-controls{margin:0;max-height:none;border-radius:15px}
+.engine-controls>div{max-width:640px}
+.engine-controls>summary{line-height:22px}
+.engine-controls .engine-mode{display:inline-block;vertical-align:middle;margin-left:6px;font-size:11px;line-height:19px;color:#d9c8ff;background:#392c57;border:1px solid #514169;border-radius:6px;padding:0 7px}
+.engine-controls[data-mode=auto] .engine-mode{color:#95e7cb;background:#173830;border-color:#2a574c}
+.engine-controls>div>.ue-tools{margin:0;max-height:none;background:#191728}
+.engine-controls>div>label{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.engine-controls select{width:auto;max-width:100%;margin:0;font:inherit;border-radius:6px;border:1px solid #54476e;padding:6px 9px;color:#eee9fe;background:#151323}
+.engine-controls .engine-phase{display:block;font-weight:400;margin:5px 0 0;color:#dec9ff;white-space:normal}
+.engine-controls .engine-phase:is([data-phase=retained],[data-phase=files]){color:#ffc489}
+.engine-controls .engine-qa{display:flex;flex-wrap:wrap;gap:7px;padding:10px 0;border-top:1px solid #413854}
+.engine-controls .engine-qa small{flex-basis:100%}
+.engine-controls .deck-btn{white-space:normal;height:auto;min-height:32px;padding-block:6px}
+.engine-controls .ue-tools label{display:flex;flex-wrap:wrap}
+.engine-controls .ue-tools input{margin-top:0}
+.engine-controls .ue-tools b{overflow-wrap:anywhere}
+.engine-controls .ue-tools>div{padding-inline:11px}
 .ue-catalog{max-height:150px;overflow:auto;display:flex;flex-wrap:wrap;gap:4px}
 .ue-catalog code{background:#332d4f;padding:3px 7px;border-radius:4px;font-size:11px;overflow-wrap:anywhere}

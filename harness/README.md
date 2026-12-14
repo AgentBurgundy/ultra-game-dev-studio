@@ -1,7 +1,7 @@
 # Test harness
 
-Five layers, one runner. Nothing here needs an install beyond what the app
-already needs, and no test code runs inside the app.
+The default runner uses fake agents and skips tests that launch installed game
+engines. No test code runs inside the app.
 
 ## Run everything
 
@@ -18,12 +18,30 @@ layer failed.
 | ui: type check | tsc --noEmit | the UI compiles |
 | ui: build | vite build | the bundle the executable embeds is current |
 | app: build | cargo build | the desktop app links |
-| rust: tests | cargo test | 27 unit tests (including the project-folder write rules), 20 headless ACP end-to-end tests, command surface guards |
+| ui: Director checks | node --experimental-strip-types --test harness/director.test.mjs | task routing, engine modes, playtest evidence and other Director behavior |
+| rust: tests | cargo test | unit tests including editor ownership and cancellation, headless ACP end-to-end tests, command surface guards |
 | docs: prompt pack | node --experimental-strip-types scripts/export-prompts.mjs --check | docs/prompts.md still matches the recipes the app ships |
 | docs: prompt checks | node --experimental-strip-types scripts/check-prompts.mjs | every recipe's default prompt passes the prompt checks the app shows |
-
 | gui: end to end | harness/gui-e2e.mjs | the real window works: version label, agent card layout, the new-project dialog (validation, folder picker, creating a missing folder, Escape), connect, host policy switch, prompt, permission request, streamed reply, the usage popover with connected models and cost per project, the preview tabs (model, rig, sprite, code), the shader workbench (compile, template and mesh switch, a broken shader reported against the editor line, a save into the project), the prompt studio (recipes, slots, checks, filters, save, replace, use in chat), mid-session config change, clear transcript, reconnect, disconnect |
 
+
+## Optional live engine checks
+
+After the default harness finishes, run these from the repository root in
+Developer PowerShell for Visual Studio with Cargo on PATH. Set the Unity
+version to an installed Hub editor with the bundled Test Framework. Omit
+test names for engines you don't have. Keep at least one name in the command
+to avoid running unrelated ignored tests.
+
+    $env:ULTRA_UNITY_TEST_VERSION = '6000.0.84f1'
+    cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture live_editor_lifecycle live_offscreen_frame disposable_unity_batch local_studio_smoke --test-threads=2
+
+Each check creates a temporary project. The UE 5.9 checks verify that two
+writers reuse one editor, wait for the 90-second idle shutdown, and capture a
+nonblank frame using a template map and a graphics device. Unity runs an
+EditMode test and advances a frame in PlayMode. Roblox Studio may display a
+window while loading the local place. The test requires both a unique load
+confirmation and a clean exit. It does not publish anything.
 
 ## Pieces
 

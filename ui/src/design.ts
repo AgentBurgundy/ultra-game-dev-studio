@@ -5,7 +5,7 @@ import {worldOrder} from './world/request.ts';
 import {agentInput} from './noProse.ts';
 import {staffingOrder} from './staffing.ts';
 import {sceneDirective} from './cinematicIntent.ts';
-import {commandText,wantsClips} from './commands.ts';
+import {commandText,visualCheckCommand,wantsClips} from './commands.ts';
 import {cleanAnswers,engineEvent,planningBrief,type Answers} from './planning.ts';
 export const fields = {
   title: ['Game title', 'Working title', 90],
@@ -217,6 +217,7 @@ export function intent(message:string):Intent {
   if(/^(?:resume|continue|finish|complete|run|execute|start) (?:with )?(?:(?:the|this|that|our|my|your) )?(?:rest of the )?(?:build|prototype|plan|remaining tasks|next steps|implementation|game|poc|steps)\b/.test(command)&&!indirect(s))return 'resume';
   if(/^(?:plan|design|draft|outline|describe|suggest|pitch|give me ideas|think|expand|help)\b/.test(command)&&!/\band (?:then )?(?:build|implement|code)\b/.test(command))return plan?'plan':'chat';
   if(/^(?:test|playtest|qa|run (?:a )?(?:playtest|qa))\b/.test(command))return 'test';
+  if(!indirect(command)&&visualCheckCommand.test(command))return 'test';
   if(clips&&!plan)return 'build';
   if(cinematic&&!indirect(s)&&/^(?:spin up|start|hire|assign|bring in|add|create|make|revise|include|implement|build|produce|generate|draw|storyboard)\b/.test(command))return 'build';
   if(!plan&&(/^(?:resume|continue|proceed|go ahead|do it|carry on|keep going|start building)(?: please| now)?$/.test(command)||/^let'?s go[!.]*$/.test(s)||constructionOrder(s)))return 'resume';

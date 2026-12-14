@@ -58,6 +58,11 @@
   .build-step>summary small{font-size:11px}
 }
 .quality-review{margin:12px;padding:12px 14px;background:#131523;border-radius:10px;line-height:1.5;font-size:13px;color:#dfdbf0;overflow-wrap:anywhere}
+.native-checks>div{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;padding:8px 0;margin-bottom:8px;border-bottom:1px solid #ffffff13;line-height:1.5;font-size:12px;overflow-wrap:anywhere}
+.native-checks span{margin-left:auto;color:#ffc894}
+.native-checks [data-result=Passed] span{color:#9debd7}
+.native-checks [data-result=Failed] span{color:#ff9f9f}
+.native-checks small{flex-basis:100%;font-size:12px;color:#c0b9d5}
 .quality-badges,.quality-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .quality-badges span{font:11px var(--mono);padding:5px 8px;border-radius:5px;background:#392c26;color:#ffcb9b}
 .quality-badges [data-ok=true]{background:#163232;color:#9debd7}

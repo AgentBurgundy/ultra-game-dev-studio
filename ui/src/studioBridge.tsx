@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import {call} from './game';
 type Tool={name:string;description:string;inputSchema:{properties?:Record<string,{type:string;enum?:string[];description?:string}>;required?:string[]}};
-export function StudioBridge(){
+export function StudioBridge({projectId}:{projectId:number}){
  const [tools,setTools]=useState<Tool[]>([]);
  const [tool,setTool]=useState('');
  const [place,setPlace]=useState('');
@@ -14,7 +14,7 @@ export function StudioBridge(){
    setBusy(true);setOutput('');setImage('');
    try{
      const fields=name&&name!=='list_roblox_studios'?{...JSON.parse(args),studio_id:place.trim()}:{};
-     const response=await call<any>('studio_tool',{name,args:fields});
+     const response=await call<any>('studio_tool',{projectId,name,args:fields});
      if(!name){
        const all:Tool[]=response.tools??[];
        setTools(all);setTool(all.find(t=>t.name==='list_roblox_studios')?.name??all[0]?.name??'');

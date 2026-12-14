@@ -10,6 +10,7 @@ import {cinematicIds} from './cinematicRoles.ts';
 import {sceneBoundary,type SceneRequest} from './cinematicIntent.ts';
 import {hasGame,iterationGuide,iterationKind,type Iteration} from './iteration.ts';
 import {unityEngine} from './planning.ts';
+import {managedEngine} from './enginePolicy.ts';
 import {bytes,designContext,fileList,handoffs,planningBoundary,shorten} from './briefContext.ts';
 import type {GameIndex} from './game';
 import {advisory, compileBrief, isActive, parsePlan, roleOf, ROLES, type Job, type Spec} from './specialists.ts';
@@ -105,7 +106,7 @@ export function productionAssets(input:string,description:string,index:GameIndex
 }
 // Preserve original slot numbers for persisted job links, including legacy
 // runs that inserted both production artists and a second integration task.
-export type QueueOptions={world?:WorldOrder;install?:Install;clips?:ClipOrder;reuseActors?:boolean;cinematics?:SceneRequest;iteration?:Iteration;staff?:Staff;skipped?:number[]; allowSprites?:boolean; revision?:number; ui?:boolean;pixelHud?:boolean; deliveredSprites?:number[];post?:boolean};
+export type QueueOptions={world?:WorldOrder;install?:Install;clips?:ClipOrder;reuseActors?:boolean;cinematics?:SceneRequest;iteration?:Iteration;staff?:Staff;skipped?:number[]; allowSprites?:boolean; revision?:number; ui?:boolean;pixelHud?:boolean; deliveredSprites?:number[];post?:boolean;nativeReview?:string};
 // Reserve slots outside the original five-task plan and its generated steps.
 export const hudSlot=100;
 const uiSlot=101,wireSlot=102,postSlot=103;
@@ -195,7 +196,9 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
   if(game||reviews.length){
     result.push({role:'review',scope:'',dependsOn:result.map((_,i)=>i+1),
       summary:reviews[0]?.summary,
-      goal:reviews.map(t=>t.goal).join(' ').slice(0,2450)||'Playtest the integrated game. Verify the main loop, controls and reset. Report what passed, what failed and what could not be exercised.'});
+      // The host reads headless restrictions and render requests from the
+      // goal. Keep explicit test orders intact across planner paraphrases.
+      goal:options.nativeReview||reviews.map(t=>t.goal).join(' ').slice(0,2450)||'Playtest the integrated game. Verify the main loop, controls and reset. Report what passed, what failed and what could not be exercised.'});
   }
   const visible:Assignment[]=[];
   const dependencies:number[][]=[];
@@ -426,7 +429,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
     goal,context,iterationGuide(iteration,review),
     rigInputs.length?'Candidate project assets (paths only). Prefer the upstream handoff and trace the actual prefab or loader before choosing a rig. '+fileList([rigInputs],1200):'',
     !review&&boundaries.includes(sceneBoundary())?'Scope limit for this milestone. '+sceneBoundary():'',
-    review&&engine!=='Unity'?'Inspect game-only screenshots at launch, during the signature action and after failure or retry. During extended play sample every 20-30 seconds. Prefer Studio captures when provided. Save extra game-only PNGs in this QA task’s capture folder. Never capture unrelated windows.':'',
+    review&&!managedEngine(engine)?'Inspect game-only screenshots at launch, during the signature action and after failure or retry. During extended play sample every 20-30 seconds. Prefer Studio captures when provided. Save extra game-only PNGs in this QA task’s capture folder. Never capture unrelated windows.':'',
     clips?'Keep the current character and rig. The Animator owns the new clips. Integration owns runtime bindings and the build.':runtime||boundaries.includes(actorBoundary)?actorBoundary:'',
     modelRoles.includes(role)||role==='rigging'||role==='animation'&&!runtime&&!clips?'Deliver a self-contained .glb file under 32 MB with embedded buffers, textures and materials. Use ordinary uncompressed nonsparse accessors backed by the binary chunk. Check a fresh load, geometry, scale and named parts. Procedural runtime shapes alone do not count.':'',
     role==='animation'&&!clips?runtime?'Deliver the scoped runtime scripts or native animation tracks. Verify transitions, foot contact, interruption, reset and attachments at normal and slow playback.':'Export the supplied skinned character with functioning skeletal animation clips. Validate the tracks against its actual joints.':'',
