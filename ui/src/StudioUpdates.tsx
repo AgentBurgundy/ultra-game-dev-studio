@@ -60,7 +60,7 @@ export function StudioUpdates({version,busy,draft}:Props){
     <dialog className="update-dialog" ref={dialog} aria-labelledby="updates-title" onCancel={event=>{if(installing)event.preventDefault()}}>
       <header>
         <span className="update-symbol"><Portrait role="ninja" size={35}/></span>
-        <div><h2 id="updates-title">Studio updates</h2><small>Installed v{version} · {hostLabel}</small></div>
+        <div><h2 id="updates-title">Studio updates</h2><small>{window.__STUDIO_LOCAL_REVISION__?'Local build '+window.__STUDIO_LOCAL_REVISION__:'Installed v'+version} · {hostLabel}</small></div>
         <button className="iconbtn" disabled={installing} aria-label="Close updates" onClick={()=>dialog.current?.close()}><Icon d={ICONS.x}/></button>
       </header>
       <div className="update-status" role="status">

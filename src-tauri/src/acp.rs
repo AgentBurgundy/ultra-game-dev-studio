@@ -681,9 +681,24 @@ impl AcpManager {
             (mode_key, permission),
         ];
         for (config_id, value) in requested {
-            let Some(value) = value else { continue };
+            let Some(mut value) = value else { continue };
             let sid = conn.session_id.clone();
-            let updated = if config_id == mode_key && !mode_config {
+            // Ask Claude's own reviewer after model selection. Never grant
+            // requests in the host or substitute an unrestricted profile.
+            let auto_review = opts.agent_id == "claude" && config_id == mode_key && value == "auto";
+            if auto_review {
+                let mut modes = Vec::new();
+                if let Some(mode) = settings.as_array().and_then(|list|list.iter().find(|o|o["id"] == mode_key)) {
+                    collect_values(&mode["options"], &mut modes);
+                } else if let Some(available) = sess.pointer("/modes/availableModes") {
+                    collect_values(available, &mut modes);
+                }
+                if !modes.iter().any(|m|m=="auto") {
+                    value="default".into();
+                    warnings.push("Claude did not offer Auto review. Studio requested Manual permissions.".into());
+                }
+            }
+            let mut updated = if config_id == mode_key && !mode_config {
                 if sess.pointer("/modes/availableModes").and_then(Value::as_array)
                     .is_some_and(|a| a.iter().any(|x| x["id"] == value)) {
                     Self::call(&mut conn, "session/set_mode", json!({"sessionId":sid,"modeId":value})).await
@@ -704,6 +719,25 @@ impl AcpManager {
                 Self::call(&mut conn, "session/set_config_option",
                     json!({ "sessionId": sid, "configId": config_id, "value": value })).await
             };
+            if auto_review && value=="auto" {
+                let refused=match &updated {
+                    Err(_)=>true,
+                    Ok(reply)=>reply["configOptions"].as_array()
+                        .and_then(|list|list.iter().find(|o|o["id"]==mode_key))
+                        .and_then(|o|o["currentValue"].as_str())
+                        .or_else(||reply.get("currentModeId").and_then(Value::as_str))
+                        .is_some_and(|mode|mode!="auto")
+                };
+                if refused {
+                    value="default".into();
+                    warnings.push("Claude could not enable Auto review for this session. Studio requested Manual permissions.".into());
+                    updated=if mode_config {
+                        Self::call(&mut conn,"session/set_config_option",json!({"sessionId":sid,"configId":config_id,"value":value})).await
+                    } else {
+                        Self::call(&mut conn,"session/set_mode",json!({"sessionId":sid,"modeId":value})).await
+                    };
+                }
+            }
             match updated {
                 Ok(reply) => {
                     if let Some(options) = reply.get("configOptions") { settings = options.clone(); }

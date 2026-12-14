@@ -26,6 +26,13 @@ export function TeamModels({id,providers,director,connect}:{id:number;providers:
   }
   return <div className="details-scroll model-settings">
     <label>Team default{picker('team','Team default')}</label>
+    <label>Claude permissions
+      <select aria-label="Claude permissions" value={policy.claudeReview||'auto'} onChange={e=>change('claudeReview',e.target.value)}>
+        <option value="auto">Auto review</option>
+        <option value="manual">Manual</option>
+      </select>
+    </label>
+    <p>For this project’s Director assignments, Claude can review edits and commands in the background. Studio still shows requests Claude sends you. If Auto is unavailable, Studio requests Manual.</p>
     <p>Best available favors flagship models and a match for the assignment. It uses provider descriptions and model names. This is an estimate. Stronger models may cost more.</p>
     <p>Without a clear choice, the team follows the Director. Ranking uses connected providers and models seen in this project from signed-in providers.</p>
     <strong>{providers.filter(p=>p.connected).map(p=>p.name).join(' · ')||'Waiting for model lists'}</strong>

@@ -156,6 +156,26 @@ async fn wait_event(rx: &mut UnboundedReceiver<(String, Value)>, name: &str) -> 
 // ---- connect ----------------------------------------------------------------
 
 #[tokio::test]
+async fn claude_auto_unavailable_reverts_to_manual_no_bypass() {
+    for (name,config) in [
+        ("rejected", json!({"rejectConfigValues":["auto"]})),
+        ("unavailable", json!({"manualOnly":true})),
+    ] {
+        let dir=workdir(&format!("claude-mode-{name}"));
+        let cfg=write_config(&dir,config);
+        let mgr=AcpManager::default();
+        let (sink,_rx)=recorder();
+        let mut o=opts(1,"C:/work",agent_command(&cfg));
+        o.agent_id="claude".into();
+        o.permission_mode=Some("auto".into());
+        let info=connect_ok(&mgr,sink,o).await;
+        assert_eq!(info.applied,["permissionMode=default"]);
+        assert!(info.warnings.iter().any(|s|s.contains("Manual")));
+        mgr.disconnect().await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn connect_initializes_and_creates_a_session() {
     let dir = workdir("connect");
     let log_path = dir.join("agent.log");

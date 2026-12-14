@@ -61,9 +61,9 @@ export function useBoard(pid:number|null, onDone:()=>void) {
    const handle=setTimeout(refresh,550);
    return ()=>clearTimeout(handle);
  },[jobs,pid,error]);
- const launch=async(spec:Spec,isolate=false)=>{
+ const launch=async(spec:Spec,isolate=false,autoReview=false)=>{
     const budget=Number(localStorage.getItem('budget-'+spec.project_id)||0);
-    const job:Job=await invoke('start_job',{spec,isolate,budget});
+    const job:Job=await invoke('start_job',{spec,isolate,budget,autoReview});
     if(activeProject.current!==pid)return job;
     ++seq.current;
     setJobs(old=>{const list=[job,...old.filter(x=>x.id!==job.id)];prev.current=list;return list;});

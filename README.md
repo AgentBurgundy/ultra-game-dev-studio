@@ -104,6 +104,10 @@ Select **Unity** in the interview or in **Game details**. Studio looks for the s
 
 Studio stores project records, Director messages, unsent drafts and unfinished planning answers locally. Cancel the planning questions to discard that planning draft. Agent turns send relevant context to the selected providers and can incur usage charges. Automatic selection can use different providers for different roles. Pin the team to a provider to keep work with that provider. Capabilities vary by provider. Generated reference sheets need image generation access.
 
+**Team models → Claude permissions** controls how Claude handles Director assignments in this project. **Auto review** asks Claude to evaluate edits and commands when the session supports it. Choose **Manual** to review requests yourself. Studio still displays escalated requests. Planning, QA, and direct chat keep their own permissions.
+
+Studio saves new progress notes every ten seconds during a task. After a restart, use **Continue build** to pick up interrupted work. For a Rigger with saved files, choose **Verify rigs and continue**. The specialist starts a new session with the previous notes and files to check. Studio keeps completed assignments and pauses the inactivity timer while you review requests.
+
 Agents can modify files and run commands. Use a dedicated folder or a version-controlled checkout and review permission requests before approving them. Removing a project from Studio clears its local records and leaves the game files on disk.
 
 ### Updates

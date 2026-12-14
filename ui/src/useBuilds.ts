@@ -10,7 +10,7 @@ import type {useBoard} from './deck';
 import {direction,getDetails,planBrief,reuseCurrentBuild,type Intent,type Line} from './design';
 import {compileBrief,isActive,roleOf,type Job} from './specialists';
 import {modelRoles,motionRoles,productionRoles,staffFor,staffingOrder,validModel} from './staffing';
-import {artDirection,blockedReport,entryPoints,findLinks,finished,hudSlot,interruptedRig,needsArt,playableBuild,primaryRigs,
+import {artDirection,blockedReport,entryPoints,findLinks,finished,hudSlot,interruptedWork,timedOut,resumeWork,needsArt,playableBuild,primaryRigs,
   productionAssets,queueCommand,readyStep,rigFiles,rigResumeBrief,schedule,stepSpec,targetFiles,unityPlanIssue,unityProblem,type Links,type QueueOptions} from './workflow';
 
 type Run=QueueOptions&{
@@ -78,7 +78,7 @@ async function rigCheckpoint(job:Job,index:GameIndex,manual:boolean){
   for(const path of primaryRigs(files).filter(p=>manual||fresh.has(p)).slice(0,12)){
     if(await hasAsset(job.spec.project_id,[path],'rigging'))checked.push(path);
   }
-  return manual||checked.length?rigResumeBrief(job.id,files,checked):'';
+  return manual||checked.length?rigResumeBrief(job.id,files,checked,job.reply):'';
 }
 export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,agents:AgentStatus[],live:{current:Record<string,ConnectInfo>}){
   const runs=useRef(new Map<number,Run>()).current;
@@ -224,7 +224,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
           for(const [i,id] of Object.entries(run.links)){
             const j=rows.find(row=>row.id===id);
             const step=items.find(t=>t.slot===Number(i));
-            if(step&&interruptedRig(j,step)){requested.add(id);continue}
+            if(step&&interruptedWork(j,step)){requested.add(id);continue}
             if(j&&j.spec.role!=='concept'&&!isActive(j)&&(!finished(j)||run.missing?.[id])&&!j.tree)delete run.links[Number(i)];
           }
           retry=false;save(run,parent);
@@ -269,9 +269,12 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
         // acknowledged. All normal dependency and write locks still apply.
         for(const [pos,step] of items.entries()){
           const job=children[pos];
-          if(!job||attempted.has(step.slot)||!interruptedRig(job,step))continue;
+          if(!job||attempted.has(step.slot)||!interruptedWork(job,step))continue;
+          const manual=requested.has(job.id);
+          if(!manual&&(step.role!=='rigging'||!timedOut(job)))continue;
           if(!recovery.has(job.id)){
-            recovery.set(job.id,await rigCheckpoint(job,await inspect(p),requested.has(job.id)));
+            const snapshot=await inspect(p);
+            recovery.set(job.id,step.role==='rigging'?await rigCheckpoint(job,snapshot,manual):resumeWork(job,snapshot));
             if(run.stopped)return;
           }
           if(recovery.get(job.id))children[pos]=undefined;
@@ -353,14 +356,15 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
         // Start one job per acknowledgement, then fill other free slots
         // immediately. The native hub arbitrates reservations across projects.
         let child:Job;
-        try{child=await board.launch(spec)}
+        const autoReview=spec.agent==='claude'&&readRouting(p.id).claudeReview!=='manual';
+        try{child=await board.launch(spec,false,autoReview)}
         catch(error){
           if(/specialists are already working|Possible conflict with task #/.test(String(error))){await delay();continue}
           throw error;
         }
         if(resumeBrief){
           attempted.add(step.slot);
-          run.rigChecks={...run.rigChecks,[child.id]:earlier};
+          if(step.role==='rigging')run.rigChecks={...run.rigChecks,[child.id]:earlier};
         }
         run.links[step.slot]=child.id;save(run,parent);
         if(run.stopped||run.skipped?.includes(step.slot))await call('cancel_job',{projectId:p.id,id:child.id});

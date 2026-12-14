@@ -10,8 +10,20 @@ import assert from 'node:assert/strict';
 import {conversation,direction,excerpt,getDetails,parseReply,planBrief,saveDetails,intent,cleanAdvice,reuseCurrentBuild,canDelegate,resumeToken,artDecision} from '../ui/src/design.ts';
 import {compileBrief,parsePlan,roleOf,suggest} from '../ui/src/specialists.ts';
 import {staffFor,staffingOrder,validModel} from '../ui/src/staffing.ts';
-import {jobLabel,stepName} from '../ui/src/workflow.ts';
+import {jobLabel,stepName,interruptedWork,resumeWork} from '../ui/src/workflow.ts';
 import {proceduralClues} from '../ui/src/characterEvidence.ts';
+
+test('Resume carries the latest note and only files from the same writable assignment',()=>{
+  const step={role:'animation',scope:'Art/Clips',goal:'Finish the walk cycle'};
+  const task={id:8,status:'interrupted',spec:{...step},reply:'Earlier progress '.repeat(1600)+'Inspect the left foot.'};
+  assert.ok(interruptedWork(task,step));
+  for(const other of [{scope:'Art/Clips2'},{goal:'New animation'},{role:'review'}])
+    assert.ok(!interruptedWork(task,{...step,...other}));
+  for(const other of [{tree:'another checkout'},{status:'cancelled'},{status:'review'},{status:'failed',activity:'Permission denied'}])
+    assert.ok(!interruptedWork({...task,...other},step));
+  const brief=resumeWork(task,{entries:[{path:'Art/Clips/Walk.glb',bytes:48},{path:'Art/Clips2/Run.glb',bytes:99}]});
+  assert.ok(brief.includes('Walk.glb')&&!brief.includes('Run.glb')&&brief.includes('Inspect the left foot.')&&brief.length<2000);
+});
 
 test('Director proposes only valid editable values and keeps a readable answer',()=>{
   const reply=parseReply('Try the ferry.\n<<<DETAILS>>>{"genre":"Co-op","loop":"Ride","notes":false,"script":"bad","art":3}');

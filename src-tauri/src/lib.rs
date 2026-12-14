@@ -420,7 +420,7 @@ async fn project_profile(store:tauri::State<'_,Store>,project_id:i64)->Result<jo
 }
 
 #[tauri::command]
-async fn start_job(app:tauri::AppHandle,store:tauri::State<'_,Store>,hub:tauri::State<'_,jobs::Hub>,spec:jobs::Spec,isolate:Option<bool>,budget:Option<f64>)->Result<jobs::Job,String>{
+async fn start_job(app:tauri::AppHandle,store:tauri::State<'_,Store>,hub:tauri::State<'_,jobs::Hub>,spec:jobs::Spec,isolate:Option<bool>,budget:Option<f64>,auto_review:Option<bool>)->Result<jobs::Job,String>{
     if let Some(cap)=budget {
         let ledger=store.ledger(spec.project_id)?;
         if cap>0.0 && (ledger.total_cost_usd>=cap || ledger.unpriced_turns>0) {
@@ -432,7 +432,7 @@ async fn start_job(app:tauri::AppHandle,store:tauri::State<'_,Store>,hub:tauri::
     tauri::async_runtime::spawn(async move {
         let store=app.state::<Store>();
         let pricing=app.state::<Pricing>();
-        live.execute_in(&store,&pricing,isolate.unwrap_or(false)).await;
+        live.execute_in(&store,&pricing,isolate.unwrap_or(false),auto_review.unwrap_or(false)).await;
         if let Err(e) = app.state::<jobs::Hub>().finish(&store,&live){ eprintln!("Could not save task: {e}"); }
     });
     Ok(snapshot)
@@ -571,13 +571,19 @@ pub fn run() {
             // a second environment on one profile when the browser arguments
             // differ, so without this a test run that opens a DevTools port
             // cannot start while the app is already open.
+            let local_revision=option_env!("ULTRA_LOCAL_REVISION").filter(|s|
+                (7..=40).contains(&s.len()) && s.bytes().all(|b|b.is_ascii_hexdigit()));
             let mut window = tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
                 tauri::WebviewUrl::App("index.html".into()),
             )
-            .title(concat!("Ultra Game Dev Studio v",env!("CARGO_PKG_VERSION")))
-            .initialization_script(format!("window.__STUDIO_OS__ = '{}';", std::env::consts::OS))
+            .title(match local_revision {
+                Some(rev) => format!("Ultra Game Dev Studio · Local build {rev}"),
+                None => format!("Ultra Game Dev Studio v{}", env!("CARGO_PKG_VERSION")),
+            })
+            .initialization_script(format!("window.__STUDIO_OS__ = '{}';window.__STUDIO_LOCAL_REVISION__ = {};",
+                std::env::consts::OS,serde_json::json!(local_revision)))
             // Let the HTML drop target receive user-selected files on Windows.
             .disable_drag_drop_handler()
             .inner_size(1400.0, 900.0)

@@ -40,12 +40,15 @@ async fn concurrent_specialists_keep_approvals_and_project_history_separate() {
         c.answer(id,"allow_once".into()).await.unwrap();
     };
     tokio::time::timeout(Duration::from_secs(15),async {
-        tokio::join!(a.execute(&store,&pricing), b.execute(&store,&pricing), c.execute(&store,&pricing), decisions);
+        // Even in Auto, a request escalated by Claude still waits for the user.
+        tokio::join!(a.execute_in(&store,&pricing,false,true), b.execute(&store,&pricing), c.execute(&store,&pricing), decisions);
     }).await.unwrap();
     for j in [&a,&b,&c] {
         assert!(j.snapshot().approvals.is_empty());
         hub.finish(&store,j).unwrap();
     }
+    assert!(a.snapshot().auto_review);
+    assert!(!c.snapshot().auto_review);
     assert_eq!(b.snapshot().status,"cancelled");
     assert_eq!(c.snapshot().status,"review");
     let responses:Vec<_>=fs::read_to_string(log).unwrap().lines()

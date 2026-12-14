@@ -1,5 +1,5 @@
 //! Every assignment owns a process, a session, its own approval IDs, and a
-//! bounded transcript. Only finished results and initial briefs go to SQLite.
+//! bounded transcript. Checkpoints exclude pending permissions and tool payloads.
 use crate::{acp::{AcpManager, ConnectOptions, EventSink, PromptOutcome}, pricing::Pricing, store::{Project,Store}};
 use serde::{Deserialize,Serialize};
 use serde_json::Value;
@@ -34,6 +34,7 @@ pub struct Job {
     pub warnings:Vec<String>,
     pub models:Vec<String>,
     #[serde(default)] pub session_model:Option<String>,
+    #[serde(default)] pub auto_review:bool,
     #[serde(default)] pub model_hints:std::collections::BTreeMap<String,String>,
     #[serde(default)] pub tree:Option<String>,
     #[serde(default)] pub applied:bool,
@@ -63,6 +64,13 @@ fn overlaps(a:&[String],b:&[String])->bool{
     a.is_empty() || b.is_empty() || a.iter().any(|x|b.iter().any(|y| x==y || x.starts_with(&format!("{y}/")) || y.starts_with(&format!("{x}/"))))
 }
 fn advisory(id:&str)->bool{matches!(id,"orchestrator"|"review"|"import")}
+fn permission_mode(spec:&Spec,auto_review:bool)->&'static str{
+    match spec.agent.as_str(){
+        "codex" if !advisory(&spec.role)=>"workspace-write",
+        "claude" if auto_review && !advisory(&spec.role) && !spec.scope.trim().is_empty()=>"auto",
+        _=>"default",
+    }
+}
 
 // PTC labels are not commands. A match may suppress a retry, never authorize it.
 // Scope this guard to one Playtester session so unrelated work is unaffected.
@@ -101,9 +109,9 @@ impl Live {
         Ok(())
     }
     pub async fn execute(self:&Arc<Self>,store:&Store,pricing:&Pricing) {
-        self.execute_in(store,pricing,false).await;
+        self.execute_in(store,pricing,false,false).await;
     }
-    pub async fn execute_in(self:&Arc<Self>,store:&Store,pricing:&Pricing,isolate:bool){
+    pub async fn execute_in(self:&Arc<Self>,store:&Store,pricing:&Pricing,isolate:bool,auto_review:bool){
         let mut stop=self.cancel.subscribe();
         let mut spec=self.snapshot().spec;
         let prepared=async {
@@ -135,7 +143,7 @@ impl Live {
                 }
                 result
             }else{None};
-            let permissions=if spec.agent=="codex" && !advisory(&spec.role) {"workspace-write"} else {"default"};
+            let permissions=permission_mode(&spec,auto_review);
             let opts=ConnectOptions{agent_id:spec.agent.clone(), project_id:spec.project_id,
                 cwd, model:spec.model.clone(),
                 effort:Some(spec.effort.clone()),permission_mode:Some(permissions.into()),context_window:None,command_override:crate::workspace::override_for(store,spec.project_id,&spec.agent)?};
@@ -144,6 +152,7 @@ impl Live {
                 let mut j=self.job.lock().unwrap();
                 j.status="running".into();
                 j.activity="Working".into();
+                j.auto_review=spec.agent=="claude" && info.applied.iter().any(|s|matches!(s.as_str(),"mode=auto"|"permissionMode=auto"));
                 j.models=info.models;
                 j.session_model=info.current_model;
                 j.model_hints=info.model_hints;
@@ -151,10 +160,21 @@ impl Live {
             }
             self.manager.prompt_files(&spec.prompt,store,pricing,None,files,true).await
         };
+        // The same agent keeps running while progress is saved. Drop its
+        // future on cancellation before disconnecting the session.
         let result=tokio::select! {
             biased;
             _=stop.wait_for(|v|*v)=>None,
             res=run=>Some(res),
+            _=async {
+                let mut saved=String::new();
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                    if let Err(err)=self.checkpoint(store,&mut saved){
+                        eprintln!("Could not checkpoint task: {err}");
+                    }
+                }
+            }=>unreachable!(),
         };
         let _=self.manager.disconnect().await;
         let mut j=self.job.lock().unwrap();
@@ -175,6 +195,18 @@ impl Live {
         };
         j.status=state.into();
         j.activity=detail;
+    }
+    fn checkpoint(&self,store:&Store,saved:&mut String)->Result<(),String>{
+        let mut snapshot={
+            let j=self.job.lock().unwrap();
+            if j.reply==*saved||j.ended.is_some(){return Ok(())}
+            j.clone()
+        };
+        snapshot.approvals.clear();
+        snapshot.activity="Working".into();
+        store.save_job(&snapshot)?;
+        *saved=snapshot.reply;
+        Ok(())
     }
 }
 struct Feed(std::sync::Weak<Live>);
@@ -256,7 +288,7 @@ impl Hub {
             }
         }
         let mut j=Job{id:0,started:now(),ended:None,status:"starting".into(),activity:"Connecting".into(),
-            spec,reply:String::new(),approvals:vec![],outcome:None,warnings:vec![],models:vec![],session_model:None,model_hints:Default::default(),tree:None,applied:false,applied_patch:None};
+            spec,reply:String::new(),approvals:vec![],outcome:None,warnings:vec![],models:vec![],session_model:None,auto_review:false,model_hints:Default::default(),tree:None,applied:false,applied_patch:None};
         j.id=store.new_job(&j)?;
         let id=j.id;
         let live=Arc::new(Live{job:Mutex::new(j),root,paths:files,manager:AcpManager::default(),cancel:watch::channel(false).0,checks:Mutex::default()});
@@ -371,6 +403,49 @@ pub fn inspect(root:&Path)->Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn assignment()->Spec{
+        Spec{agent:"claude".into(),role:"rigging".into(),project_id:1,scope:"Art/Rigs".into(),goal:"Check poses".into(),
+            prompt:"Check the existing rigs".into(),engine:"Unity".into(),effort:"high".into(),model:Some("fable".into()),inputs:vec![]}
+    }
+    #[test]
+    fn auto_review_is_limited_to_scoped_claude_writers(){
+        let mut spec=assignment();
+        assert_eq!(permission_mode(&spec,true),"auto");
+        assert_eq!(permission_mode(&spec,false),"default");
+        for role in ["orchestrator","import","review"] {
+            spec.role=role.into();
+            assert_eq!(permission_mode(&spec,true),"default");
+        }
+        spec.role="rigging".into();
+        spec.scope.clear();
+        assert_eq!(permission_mode(&spec,true),"default");
+        spec.scope="Art/Rigs".into();
+        for agent in ["imported","mcode"]{
+            spec.agent=agent.into();
+            assert_eq!(permission_mode(&spec,true),"default");
+        }
+        spec.agent="codex".into();
+        assert_eq!(permission_mode(&spec,true),"workspace-write");
+    }
+    #[test]
+    fn interrupted_job_restores_notes_without_replaying_permissions(){
+        let store=Store::open(Path::new(":memory:")).unwrap();
+        let project=store.create_project("Test",env!("CARGO_MANIFEST_DIR")).unwrap();
+        let hub=Hub::default();
+        let run=hub.start(&store,Spec{project_id:project.id,..assignment()}).unwrap();
+        let feed=Feed(Arc::downgrade(&run));
+        feed.emit("acp://permission",serde_json::json!({"requestId":81,"params":{"toolCall":{"title":"current command"}}}));
+        let mut saved=String::new();
+        for note in ["Verified the skeleton. ","Still checking elbows."] {
+            feed.emit("acp://update",serde_json::json!({"kind":"agent_message_chunk","update":{"content":{"text":note}}}));
+            run.checkpoint(&store,&mut saved).unwrap();
+        }
+        assert_eq!(run.snapshot().approvals.len(),1);
+        let restarted=Hub::default().list(&store,project.id).unwrap();
+        assert_eq!(restarted[0].status,"interrupted");
+        assert_eq!(restarted[0].reply,"Verified the skeleton. Still checking elbows.");
+        assert!(restarted[0].approvals.is_empty());
+    }
     #[test]
     fn playtester_skips_sibling_scans_and_declines_repeated_checks_only() {
         let mut checks=CheckRequests::default();

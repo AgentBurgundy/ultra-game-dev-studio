@@ -24,6 +24,7 @@ const steam=render(<PlanningCard initial={{release:'Steam',engine:'Unity'}} acti
 assert.ok(steam.includes("native Unity player") && !steam.includes("CrazyGames"));
 const ui=render(<TeamModels id={17} providers={[{id:'p',name:'StudioTest',connected:true,hints:{'demo':'flagship'},models:['demo']}]} director={{agent:'p',model:null}}/>);
 assert.ok(ui.includes("Best available") && ui.includes("Gameplay model") && ui.includes("Integration engineer model") && ui.includes("flagship tier"));
+assert.ok(ui.includes("Claude permissions")&&ui.includes("Auto review")&&ui.includes("Manual"));
 const job={spec:{role:'orchestrator',goal:'Test',agent:'p',engine:'Unity'},id:42,status:'review',reply:'{}',approvals:[]};
 const child={spec:{role:'code',agent:'p',model:'requested'},approvals:[],id:43,status:'running',session_model:'observed',warnings:[]};
 const stub={board:{rows:[job,child]},get:()=>({active:true,links:{0:43},linked:true}),steps:()=>[{role:'code',slot:0,goal:'Build the game',scope:'Assets',dependsOn:[]}],route:()=>({agent:'p',model:'expected'})};
@@ -90,18 +91,22 @@ async function rigScenario(mode){
   const timeout='No agent progress for 30 minutes. Check saved work before continuing.';
   const rows=[plan],sent=[];
   const entries=['Source/Rigs/A_Rig.glb','Source/Rigs/B_Rig.glb','Source/Rigs/A_PoseCheck.glb',
+    'Source/Rigs/B_PoseSheet.png','Rigs/Unrelated_PoseSheet.png','Source/Rigs/misc.png',
     'Assets/Actors/Rigs/A.fbx','Assets/Actors/Rigs/B.fbx','Rigs/Unrelated.glb','Assets/Clips/Walk.glb']
     .map(path=>({path,bytes:bytes.byteLength,modified:mode==='stale'?1:55}));
   const local={...index,entries};
   const result=(spec,id,failed)=>({id,started:10,ended:60,spec,models:['chosen'],session_model:'chosen',
     status:failed?'failed':'review',activity:failed?timeout:'Agent report received',warnings:[],approvals:[],reply:failed?'Saved progress.':'Verified.'});
-  if(mode==='upgrade'){
-    rows.unshift({...result({...plan.spec,...rig,agent:'b'},43,true),activity:'session/prompt timed out'});
+  const previousRun=mode==='upgrade'||mode==='restart';
+  if(previousRun){
+    rows.unshift({...result({...plan.spec,...rig,agent:'claude'},43,true),reply:'Check pinching at elbows.',
+      ...(mode==='restart'?{status:'interrupted',activity:'Studio closed during this task.',ended:null}:{activity:'session/prompt timed out'})});
   }
-  const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
+  const board={rows,running:[],refresh:async()=>rows,launch:async (spec,isolate,autoReview)=>{
     assert.ok(sent.length<3,'recovery must not loop');
+    if(previousRun&&spec.role==='rigging')assert.equal(autoReview,mode==='upgrade');
     sent.push(spec);
-    const j=result(spec,43+rows.length,mode==='repeat'||(mode!=='upgrade'&&sent.length===1));
+    const j=result(spec,43+rows.length,mode==='repeat'||(!previousRun&&sent.length===1));
     rows.unshift(j);return j;
   }};
   globalThis.window={__TAURI__:{core:{invoke:async(cmd,args)=>{
@@ -113,7 +118,7 @@ async function rigScenario(mode){
     return bytes;
   }}}};
   storage.clear();
-  const agents=['p','b'].map(id=>({id,name:id,installed:true,auth:'signed in'}));
+  const agents=['p','claude'].map(id=>({id,name:id,installed:true,auth:'signed in'}));
   let team;
   function Team(){
     team=useBuilds(project,board,local,agents,{current:{}});
@@ -121,11 +126,13 @@ async function rigScenario(mode){
   }
   render(<Team/>);
   const previous=team.get(plan);
-  if(mode==='upgrade'){
-    storage.set('routing-14',JSON.stringify({rigging:JSON.stringify(['b','chosen'])}));
-    Object.assign(previous,{issue:'Rigger paused the build. session/prompt timed out',linked:true,links:{0:43}});
+  if(previousRun){
+    storage.set('routing-14',JSON.stringify({rigging:JSON.stringify(['claude','chosen']),...(mode==='restart'?{claudeReview:'manual'}:{})}));
+    Object.assign(previous,{issue:mode==='upgrade'?'Rigger paused the build. session/prompt timed out':'',linked:true,links:{0:43}});
     const card=render(<DirectorPlan job={plan} builds={team}/>);
-    assert.ok(card.includes('Verify rigs and continue')&&card.includes('B.fbx')&&card.includes('Timed out'));
+    assert.ok(card.includes('Verify rigs and continue')&&card.includes('B.fbx')&&card.includes('B_PoseSheet.png'));
+    assert.ok(card.includes(mode==='upgrade'?'Timed out':'Interrupted'));
+    assert.equal(sent.length,0);
   }
   team.begin(plan);
   const run=team.get(plan);
@@ -143,11 +150,15 @@ async function rigScenario(mode){
   }
   assert.equal(run.issue,'');
   assert.equal(run.complete,true);
-  assert.deepEqual(sent.map(s=>s.role),mode==='upgrade'?['rigging','animation']:['rigging','rigging','animation']);
+  assert.deepEqual(sent.map(s=>s.role),previousRun?['rigging','animation']:['rigging','rigging','animation']);
   const check=sent.at(-2);
   assert.ok(check.prompt.includes('Resume Rigger task')&&check.prompt.includes('Studio found skin data')&&
     check.prompt.includes('A_Rig.glb')&&check.prompt.includes('B.fbx')&&!check.prompt.includes('Unrelated.glb'));
-  if(mode==='upgrade')assert.deepEqual([check.agent,check.model],['b','chosen']);
+  if(previousRun){
+    assert.deepEqual([check.agent,check.model],['claude','chosen']);
+    assert.ok(check.prompt.includes('pinching at elbows')&&check.prompt.includes('B_PoseSheet.png'));
+    assert.ok(!check.prompt.includes('Unrelated_PoseSheet')&&!check.prompt.includes('misc.png'));
+  }
   assert.ok(sent.at(-1).prompt.includes('Verified.'));
 }
 
@@ -183,7 +194,7 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   return [...rows].reverse().map(j=>j.spec);
 }
 (async()=>{
-  for(const mode of ['upgrade','auto','stale','damaged','partial','repeat'])await rigScenario(mode);
+  for(const mode of ['upgrade','restart','auto','stale','damaged','partial','repeat'])await rigScenario(mode);
   const tasks=[{role:'review',scope:'',goal:'Check the level.'}];
   const test=await runScenario('test',nextSteps[2][2],tasks);
   assert.deepEqual(test.map(s=>s.role),['orchestrator','review']);

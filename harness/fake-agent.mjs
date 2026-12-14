@@ -128,7 +128,7 @@ const configOptions = () => [
     id: 'permissionMode',
     name: 'Permission mode',
     currentValue: state.permissionMode,
-    options: ['default', 'auto', 'bypassPermissions'].map((v) => ({ id: v, name: v })),
+    options: ['default', ...(fileCfg.manualOnly ? [] : ['auto']), 'bypassPermissions'].map((v) => ({ id: v, name: v })),
   },
 ].map(o=>grouped && o.id==='permissionMode' ? {
   id:'mode',currentValue:state.permissionMode,

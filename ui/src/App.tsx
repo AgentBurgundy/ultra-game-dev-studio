@@ -377,7 +377,7 @@ export default function App(){
   return <Motion.Provider value={motion}><div className="app studio" data-motion={motion?'on':'off'}>
     <header className="topbar">
       <button className="wordline studio-brand" onClick={()=>setTab('director')} aria-label="Ultra Game Dev Studio">
-        <Mark/><Wordmark/>{version&&<small className="ver">v{version}</small>}
+        <Mark/><Wordmark/>{version&&<small className="ver" title={window.__STUDIO_LOCAL_REVISION__||undefined}>{window.__STUDIO_LOCAL_REVISION__?'Local':'v'+version}</small>}
       </button>
       <div className="crumb"><Icon d={ICONS.folder} size={16}/><span title={active?.path}>{active?.name??(tab==='director'?'New concept':'No project')}</span><b>/</b>{screens.find(s=>s[0]===tab)?.[1]}</div>
       <QuickFind projects={projects} project={pid} index={index} disabled={!loaded||switching}

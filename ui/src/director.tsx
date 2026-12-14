@@ -96,7 +96,8 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames}:{job:J
  const rigs=primaryRigs(saved);
  const canResume=interrupted&&!run.active&&!live&&!reviewing&&!run.stopped;
  const rigIssue=canResume&&(!run.issue||run.issue.includes(interrupted.activity))?
-   (interrupted.activity==='session/prompt timed out'?'Studio stopped the Rigger at the old 30-minute limit.':'The Rigger stopped after 30 minutes without progress.')+
+   (interrupted.activity==='session/prompt timed out'?'The previous build stopped the Rigger at 30 minutes. Active work can now run longer.':
+     interrupted.activity.startsWith('No agent progress')?'The Rigger stopped after 30 minutes without progress.':'The Rigger was interrupted before the handoff.')+
    (saved.length?' Continue to check the saved files and finish the handoff.':' Continue to check for partial work and resume rigging.'):'';
  const issue=rigIssue||run.issue||(!planning&&!items.length?(job.status==='review'?'The Director returned an incomplete plan. No tasks were started.':job.activity):'');
  const [err,setErr]=useState('');
@@ -147,6 +148,7 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames}:{job:J
              onClick={()=>{setErr('');void builds.remove(job,item.slot).catch(e=>setErr(String(e)))}}>{t&&isActive(t)?'Stop and remove task':'Remove task'}</button>}
            {(item.scope||waiting.length>0)&&<small>{item.scope}{waiting.length?' · Waiting for '+waiting.map(n=>stepName(items[n-1])).join(', '):''}</small>}
            {t?<small>Task #{t.id} · Requested {model!.requested} · {model!.label} {model!.model} · Effort {t.spec.effort}</small>:<small>{planned.reason} · Change in Team models</small>}
+           {t?.auto_review&&<small>Claude Auto review · Change in Team models</small>}
            {t?.warnings.map(w=><p key={w}>{w}</p>)}
            {t&&!isActive(t)&&t.reply&&<div className="step-report"><Markdown text={t.reply}/></div>}
          </div>
@@ -162,7 +164,7 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames}:{job:J
    {job.spec.inputs?.some(p=>p.startsWith(providedPrefix))&&<p className="build-note">Using your concept art</p>}
    {run.entry&&<p className="build-note">Game found · <code>{run.entry}</code></p>}
    {(issue||err)&&<p className="build-issue" role="alert">{err||issue}</p>}
-   {canResume&&!!saved.length&&<p className="build-note">Found on disk · {[...rigs,...saved.filter(f=>/\.fbx$/i.test(f))].slice(0,6).map(f=>f.split('/').pop()).join(', ')||saved.length+' files'}</p>}
+   {canResume&&!!saved.length&&<p className="build-note">Found on disk · {[...rigs,...saved.filter(f=>!/\.glb$/i.test(f))].slice(0,6).map(f=>f.split('/').pop()).join(', ')||saved.length+' files'}</p>}
    {complete&&last&&<div className="build-outcome">
      <div className="build-summary">
        <div className="report-tools"><b>{verdict?'Playtest':'Team report'} #{last.id}</b>
