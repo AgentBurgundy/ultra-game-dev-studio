@@ -43,9 +43,9 @@ All notable changes to Ultra Game Dev Studio. The format follows
 
 ### Fixed
 
-- Long-running agent tasks can continue past 30 minutes while the agent reports progress. Waiting for an approval pauses the idle timer.
-- The Director can resume a timed-out Rigger from saved work. During a build it can request one verification pass when it finds a newly saved skinned rig. Older builds offer **Verify rigs and continue**.
-- Team models keeps the model choices reported by a provider even if the assignment times out.
+- Removed runtime and inactivity limits on agent tasks and chat. Use **Stop** to end a task.
+- For Rigger tasks interrupted by an earlier Studio version, **Verify rigs and continue** resumes from saved work.
+- Team models keeps the model choices reported by a provider even if an assignment is interrupted.
 
 - No console windows. Every child process the app starts (the `--version`
   call for each detected agent, the live probes, and the agent session

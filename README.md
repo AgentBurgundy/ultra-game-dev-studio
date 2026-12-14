@@ -106,7 +106,7 @@ Studio stores project records, Director messages, unsent drafts and unfinished p
 
 **Team models → Claude permissions** controls how Claude handles Director assignments in this project. **Auto review** asks Claude to evaluate edits and commands when the session supports it. Choose **Manual** to review requests yourself. Studio still displays escalated requests. Planning, QA, and direct chat keep their own permissions.
 
-Studio saves new progress notes every ten seconds during a task. After a restart, use **Continue build** to pick up interrupted work. For a Rigger with saved files, choose **Verify rigs and continue**. The specialist starts a new session with the previous notes and files to check. Studio keeps completed assignments and pauses the inactivity timer while you review requests.
+Studio places no time limit on agent work, even when an agent stays silent. Use **Stop** to end a task. Studio saves new progress notes every ten seconds. After a restart, use **Continue build** to pick up interrupted work. For a Rigger with saved files, choose **Verify rigs and continue**. The specialist starts a new session with the previous notes and files to check. Studio keeps completed assignments.
 
 Agents can modify files and run commands. Use a dedicated folder or a version-controlled checkout and review permission requests before approving them. Removing a project from Studio clears its local records and leaves the game files on disk.
 

@@ -270,8 +270,7 @@ export function targetFiles(index:GameIndex,scope:string){
   const paths=scope.split(',').map(p=>p.trim().replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase()).filter(Boolean);
   return index.entries.filter(f=>f.bytes>0&&paths.some(p=>f.path.toLowerCase()===p||f.path.toLowerCase().startsWith(p+'/'))).map(f=>f.path);
 }
-// Legacy builds used a fixed turn deadline. Keep the old failure visible in
-// history, but offer a fresh verification of files in that exact assignment.
+// Recognize both legacy deadlines so old assignments can still be resumed.
 export function timedOut(job?:Job){
   return job?.status==='failed'&&/^(?:session\/prompt timed out$|No agent progress for \d+ minutes\.)/.test(job.activity);
 }

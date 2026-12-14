@@ -132,6 +132,7 @@ async function rigScenario(mode){
     const card=render(<DirectorPlan job={plan} builds={team}/>);
     assert.ok(card.includes('Verify rigs and continue')&&card.includes('B.fbx')&&card.includes('B_PoseSheet.png'));
     assert.ok(card.includes(mode==='upgrade'?'Timed out':'Interrupted'));
+    if(mode==='upgrade')assert.ok(card.includes('without a time limit'));
     assert.equal(sent.length,0);
   }
   team.begin(plan);

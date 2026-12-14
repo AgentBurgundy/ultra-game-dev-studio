@@ -740,6 +740,36 @@ async fn set_config_reports_the_new_current_values() {
 }
 
 #[tokio::test]
+async fn silent_prompt_has_no_deadline_and_can_still_be_stopped() {
+    let dir = workdir("silent-prompt");
+    let log = dir.join("agent.log");
+    let cfg = write_config(&dir, json!({"hangOnPrompt":true, "log":log}));
+    let mgr = Arc::new(AcpManager::default());
+    let (sink, _rx) = recorder();
+    let s = store(&dir);
+    let project = s.create_project("demo", "C:/work").unwrap();
+    connect_ok(&mgr, sink, opts(project.id, "C:/work", agent_command(&cfg))).await;
+    let agent = mgr.clone();
+    let turn = tokio::spawn(async move { agent.prompt("check poses", &s, &pricing()).await });
+
+    // Wait for a real prompt before advancing the host clock without any
+    // heartbeats, tool updates or permission requests from the agent.
+    tokio::time::timeout(TIMEOUT, async {
+        while !std::fs::read_to_string(&log).unwrap_or_default().contains("hanging on prompt") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("fake agent never received the prompt");
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(7 * 24 * 60 * 60)).await;
+    tokio::task::yield_now().await;
+    tokio::time::resume();
+    assert!(!turn.is_finished(), "silence must not end a turn");
+    tokio::time::timeout(TIMEOUT, mgr.disconnect()).await.unwrap().unwrap();
+    assert!(tokio::time::timeout(TIMEOUT, turn).await.unwrap().unwrap().is_err());
+    assert_eq!(requests(&read_log(&log), "session/prompt").len(), 1);
+}
+
+#[tokio::test]
 async fn disconnect_ends_the_session_and_allows_reconnecting() {
     let dir = workdir("disconnect");
     let cfg = write_config(&dir, json!({}));

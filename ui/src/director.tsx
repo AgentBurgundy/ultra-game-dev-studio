@@ -8,7 +8,7 @@ import {call} from './game';
 import {Portrait} from './pixel';
 import {isActive,roleOf,type Job} from './specialists';
 import type {Builds} from './useBuilds';
-import {jobLabel,stepName,taskSummary,findLinks,finished,taskTitle,interruptedRig,rigFiles,primaryRigs} from './workflow';
+import {jobLabel,stepName,taskSummary,findLinks,finished,taskTitle,interruptedRig,rigFiles,primaryRigs,timedOut} from './workflow';
 import {Markdown} from './markdown';
 import {PermCard} from './panels';
 import './production.css';
@@ -96,8 +96,7 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames}:{job:J
  const rigs=primaryRigs(saved);
  const canResume=interrupted&&!run.active&&!live&&!reviewing&&!run.stopped;
  const rigIssue=canResume&&(!run.issue||run.issue.includes(interrupted.activity))?
-   (interrupted.activity==='session/prompt timed out'?'The previous build stopped the Rigger at 30 minutes. Active work can now run longer.':
-     interrupted.activity.startsWith('No agent progress')?'The Rigger stopped after 30 minutes without progress.':'The Rigger was interrupted before the handoff.')+
+   (timedOut(interrupted)?'An earlier Studio build timed out this task. The Rigger can now run without a time limit.':'The Rigger was interrupted before the handoff.')+
    (saved.length?' Continue to check the saved files and finish the handoff.':' Continue to check for partial work and resume rigging.'):'';
  const issue=rigIssue||run.issue||(!planning&&!items.length?(job.status==='review'?'The Director returned an incomplete plan. No tasks were started.':job.activity):'');
  const [err,setErr]=useState('');

@@ -1,5 +1,3 @@
-mod progress;
-use progress::Progress;
 use crate::pricing::Pricing;
 use crate::store::{Store, UsageRecord};
 use serde::{Deserialize, Serialize};
@@ -296,7 +294,6 @@ impl PermissionPolicy {
 }
 
 struct Conn {
-    progress: Progress,
     child: tokio::process::Child,
     _tree: crate::process_tree::ProcessTree,
     outbound: mpsc::UnboundedSender<String>,
@@ -384,27 +381,29 @@ impl AcpManager {
     }
 
     async fn begin(conn: &mut Conn, method: &str, params: Value) -> Result<oneshot::Receiver<Value>, String> {
+        // Register under the same lock used when a pipe closes. A lost
+        // connection must never leave a request parked after the final drain.
+        let mut pending = conn.pending.lock().await;
         if !conn.alive.load(Ordering::SeqCst) {
             return Err("the agent connection is closed".to_string());
         }
         let id = conn.next_id;
         conn.next_id += 1;
         let (tx, rx) = oneshot::channel();
-        conn.pending.lock().await.insert(id, tx);
+        pending.insert(id, tx);
         let msg = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-        conn.outbound
-            .send(format!("{msg}\n"))
-            .map_err(|_| "agent connection closed".to_string())?;
+        if conn.outbound.send(format!("{msg}\n")).is_err() {
+            pending.remove(&id);
+            return Err("agent closed the connection".into());
+        }
         Ok(rx)
     }
 
+    // Only the handshake and configuration use this bounded wait. Agent
+    // work is sent separately in prompt_files and has no deadline.
     async fn call(conn: &mut Conn, method: &str, params: Value) -> Result<Value, String> {
         let rx = Self::begin(conn, method, params).await?;
-        Self::wait(method, rx, 90).await
-    }
-
-    async fn wait(method: &str, rx: oneshot::Receiver<Value>, seconds: u64) -> Result<Value, String> {
-        let resp = tokio::time::timeout(std::time::Duration::from_secs(seconds), rx)
+        let resp = tokio::time::timeout(std::time::Duration::from_secs(90), rx)
             .await.map_err(|_| format!("{method} timed out"))?
             .map_err(|_| "agent closed the connection".to_string())?;
         Self::decode(method,resp)
@@ -461,27 +460,28 @@ impl AcpManager {
         let stdin = child.stdin.take().expect("stdin");
         let stdout = child.stdout.take().expect("stdout");
 
+        let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
+        let alive = Arc::new(AtomicBool::new(true));
+        let pending_writer = pending.clone();
+        let alive_writer = alive.clone();
         let (outbound, mut rx) = mpsc::unbounded_channel::<String>();
         tokio::spawn(async move {
             let mut stdin = stdin;
             while let Some(line) = rx.recv().await {
-                if stdin.write_all(line.as_bytes()).await.is_err() {
+                if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                    alive_writer.store(false, Ordering::SeqCst);
+                    pending_writer.lock().await.clear();
                     break;
                 }
-                let _ = stdin.flush().await;
             }
         });
 
-        let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
         let perm_pending = self.perm_pending.clone();
         let policy_holder = self.policy.clone();
         let pending_reader = pending.clone();
         let outbound_reader = outbound.clone();
         let sink_reader = sink.clone();
-        let alive = Arc::new(AtomicBool::new(true));
         let alive_reader = alive.clone();
-        let progress = Progress::new();
-        let reader_progress = progress.clone();
 
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
@@ -517,7 +517,6 @@ impl AcpManager {
                                     // reader keeps draining stdout and can still
                                     // notice the agent dying while a card is open.
                                     let (tx, rx) = oneshot::channel::<String>();
-                                    let approval = reader_progress.approval();
                                     perm_pending.lock().await.insert(id, tx);
                                     sink_reader.emit(
                                         "acp://permission",
@@ -527,7 +526,6 @@ impl AcpManager {
                                     tokio::spawn(async move {
                                         let reply = permission_reply(id, rx.await.ok());
                                         let _ = outbound_reply.send(format!("{reply}\n"));
-                                        drop(approval);
                                     });
                                     continue;
                                 }
@@ -556,7 +554,6 @@ impl AcpManager {
                             if kind == "available_commands_update" {
                                 continue;
                             }
-                            reader_progress.update(&kind,&update);
                             sink_reader.emit("acp://update", json!({ "kind": kind, "update": update }));
                         }
                     }
@@ -568,16 +565,10 @@ impl AcpManager {
             // answer the requests still in flight, so fail them instead of
             // leaving the caller waiting forever.
             alive_reader.store(false, Ordering::SeqCst);
-            let mut in_flight = pending_reader.lock().await;
-            for (_, tx) in in_flight.drain() {
-                let _ = tx.send(json!({
-                    "error": { "code": -32000, "message": "the agent process ended" }
-                }));
-            }
+            pending_reader.lock().await.clear();
         });
 
         let mut conn = Conn {
-            progress,
             child,
             _tree: tree,
             in_turn: Arc::new(AtomicBool::new(false)),
@@ -851,11 +842,13 @@ impl AcpManager {
         let session_id = conn.session_id.clone();
         let (project_id, agent, selected) = (conn.project_id, conn.agent_id.clone(), conn.model.clone());
         let prompt=crate::media::blocks(text,files,&conn.prompt_caps,project_files)?;
-        let progress=conn.progress.clone();
         let rx = Self::begin(conn, "session/prompt",
             json!({ "sessionId": session_id, "prompt": prompt })).await?;
         drop(guard);
-        let res = Self::decode("session/prompt", progress.wait(rx).await?)?;
+        // An export or validation run may stay silent indefinitely. Stop
+        // remains available because the connection lock was released above.
+        let reply = rx.await.map_err(|_| "agent closed the connection".to_string())?;
+        let res = Self::decode("session/prompt", reply)?;
 
         let usage = res.get("usage").cloned().unwrap_or(Value::Null);
         let input = num(&usage, &["inputTokens", "input_tokens"]);
