@@ -341,6 +341,10 @@ const run = async () => {
   await cdp.send('Log.enable');
 
   await waitFor('!!document.querySelector(".director-box textarea")',{label:'Director chat on startup'});
+  await waitFor('!!document.querySelector(".provider-dialog[open]")',{label:'first-run provider setup'});
+  const setupText=await textOf('.provider-dialog');
+  check('all provider options on first run',['Codex','Claude Code','MiniMax','Grok','Gemini','DeepSeek','Ollama'].every(name=>setupText.includes(name)));
+  await click('.provider-dialog header button');
   check('Director opens with editable game details',await evalJs('!!document.querySelector(".game-details textarea") && document.querySelector(".nav-selected").dataset.page==="director"'));
   await shot('00-director');
   // Exercise demo viewers before a project is selected.
@@ -459,13 +463,13 @@ const run = async () => {
   const probeLines = await evalJs('Array.from(document.querySelectorAll(".probelin")).map((e) => e.textContent.trim())');
   check(
     'no probe runs when probing is disabled',
-    probeLines.length > 0 && probeLines.every((t) => t === 'Sign-in unknown'),
+    probeLines.length > 0 && probeLines.every((t) => t === 'Sign-in unknown'||t==='No server'),
     probeLines.join(', ')
   );
   // With nothing set up yet the app has to say what is missing, not just that
   // it is disconnected: there is no project, so there is nothing to connect to.
   const pillBefore = await textOf('.account-toggle');
-  check('provider status is independent of active sessions', ['Codex','Claude','MiniMax'].every(name=>pillBefore.includes(name)), pillBefore);
+  check('provider setup is accessible with no active sessions', pillBefore.includes('AI providers'), pillBefore);
   const hintBefore = await textOf('.stagehint');
   check('the stage says there is no project yet', /no project/i.test(hintBefore || ''), hintBefore);
   const placeholderBefore = await evalJs(
@@ -509,7 +513,7 @@ const run = async () => {
   );
   check('connecting starts a session and offers models', models.length >= 2, models.join(', '));
   const pill = await textOf('.account-toggle');
-  check('a live chat does not change auth', pill===pillBefore, pill);
+  check('a live chat makes its provider available', pill.includes('ready'), pill);
   const sendDisabled = await evalJs('(() => { const b = document.querySelector(".btn.send"); return b ? b.disabled : null; })()');
   check('send stays disabled while the composer is empty', sendDisabled === true, String(sendDisabled));
 
@@ -663,18 +667,19 @@ const run = async () => {
   check('reconnecting opens a second session', sessionNews >= 2, 'session/new calls: ' + sessionNews);
 
   await click('.connect-all');
-  await waitFor('document.querySelectorAll(".chat-tabs>button .lamp").length===3',{label:'three providers online',timeout:30000});
-  check('Connect all preserves the existing session',readAgentLog().filter(e=>e.kind==='request'&&e.method==='session/new').length===sessionNews+2);
+  await waitFor('document.querySelectorAll(".chat-tabs>button .lamp").length>=2&&!document.querySelector(".suppliers .connect-all").textContent.includes("Connecting")',{label:'installed providers online',timeout:30000});
+  const reviewers=await evalJs('Array.from(document.querySelectorAll(".chat-tabs>button")).flatMap((b,i)=>b.querySelector(".lamp")?[i]:[])');
+  check('Connect all preserves the existing session',readAgentLog().filter(e=>e.kind==='request'&&e.method==='session/new').length===sessionNews+reviewers.length-1);
   await click('.team-trigger');
   await typeInto('.chat-tabs textarea','Reach the yard in 90 seconds.');
   await click('.chat-tabs .launch');
-  await waitFor('Array.from(document.querySelectorAll(".chat-tabs>button small")).filter(el=>el.textContent.includes("Approval")).length===3',{label:'three concurrent approval requests'});
-  for (let i=0;i<3;i++) {
-    await click('.chat-tabs>button',i);
+  await waitFor('Array.from(document.querySelectorAll(".chat-tabs>button small")).filter(el=>el.textContent.includes("Approval")).length==='+reviewers.length,{label:'concurrent approval requests'});
+  for (const [i,index] of reviewers.entries()) {
+    await click('.chat-tabs>button',index);
     await waitFor('!!document.querySelector(".permcard")',{label:'provider approval'});
     await clickText('.permcard .btn',i===1?'Reject':'Allow once');
   }
-  await waitFor('Array.from(document.querySelectorAll(".chat-tabs>button small")).filter(el=>el.textContent.includes("Replied")).length===3',{label:'three completed fake turns'});
+  await waitFor('Array.from(document.querySelectorAll(".chat-tabs>button small")).filter(el=>el.textContent.includes("Replied")).length==='+reviewers.length,{label:'completed fake turns'});
   await shot('05b-team-replies');
   await click('[data-page="director"]');
   await typeInto('.game-details input','Harbor Rush');

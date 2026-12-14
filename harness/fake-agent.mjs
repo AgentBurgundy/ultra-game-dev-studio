@@ -110,7 +110,13 @@ const state = {
   permissionMode: 'default',
 };
 
-const configOptions = () => [
+const effortId = ({gemini:'thought_level',grok:'reasoning_effort',opencode:'effort'})[fileCfg.dialect];
+const configOptions = () => effortId ? [
+  {id:'model',currentValue:state.model,options:models.map(value=>({value,name:value}))},
+  {id:effortId,currentValue:state.thinkingEffort,options:['medium','high'].map(value=>({value}))},
+  ...(fileCfg.dialect==='grok'?[]:[{id:'mode',currentValue:state.permissionMode,
+    options:(fileCfg.dialect==='opencode'?['plan','build']:['plan','default','auto']).map(value=>({value}))}]),
+] : [
   { id: 'model', name: 'Model', currentValue: state.model, options: models.map((m) => ({ id: m, name: m })) },
   {
     id: 'thinkingEffort',
@@ -281,9 +287,18 @@ function dispatch(msg) {
     }
 
     case 'session/new': {
+      if(fileCfg.dialect==='grok'&&(params._meta?.yoloMode!==false||params._meta?.autoMode!==false))
+        return fail(id,-32602,'missing Grok approval settings');
+      if(fileCfg.dialect==='opencode'){
+        const config=JSON.parse(process.env.OPENCODE_CONFIG_CONTENT||'{}');
+        if(config.enabled_providers?.length!==1||config.enabled_providers[0]!==fileCfg.expectedProvider)
+          return fail(id,-32602,'provider mismatch');
+        if(fileCfg.expectedProvider==='studio-ollama'&&config.provider['studio-ollama'].options.baseURL!==fileCfg.expectedServer)
+          return fail(id,-32602,'server mismatch');
+      }
       return respond(id, {
         sessionId,
-        modes: {
+        modes: effortId?undefined:{
           currentModeId: 'default',
           availableModes: [
             { id: 'default', name: 'Default' },
@@ -291,7 +306,7 @@ function dispatch(msg) {
             { id: 'bypassPermissions', name: 'Bypass permissions' },
           ],
         },
-        models: {
+        models: effortId?undefined:{
           currentModelId: state.model,
           availableModels: models.map((m) => ({
             modelId: m,
@@ -309,7 +324,8 @@ function dispatch(msg) {
 
     case 'session/set_config_option': {
       const wireId = params && params.configId;
-      const configId = grouped && wireId==='mode' ? 'permissionMode' : shortKeys ? ({effort:'thinkingEffort',mode:'permissionMode'})[wireId]??wireId : wireId;
+      const configId = effortId ? (wireId===effortId?'thinkingEffort':wireId==='mode'?'permissionMode':wireId)
+        : grouped && wireId==='mode' ? 'permissionMode' : shortKeys ? ({effort:'thinkingEffort',mode:'permissionMode'})[wireId]??wireId : wireId;
       const value = params && params.value;
       const known = ['model', 'thinkingEffort', 'contextWindow', 'permissionMode'];
       // Mirrors the real agents: only the flat shape is accepted.
@@ -319,6 +335,7 @@ function dispatch(msg) {
       if (Array.isArray(rejectConfigValues) && rejectConfigValues.includes(value)) {
         return fail(id, -32602, 'fake agent rejects value: ' + value);
       }
+      if(effortId&&!configOptions().find(o=>o.id===wireId)?.options.some(o=>o.value===value))return fail(id,-32602,'unsupported config');
       state[configId] = value;
       return respond(id, { configOptions: configOptions() });
     }

@@ -7,6 +7,7 @@ export type AgentStatus = {
   acp: string;
   auth: string;
   drivable: boolean | null;
+  catalogReady?:boolean;
   notes: string[];
 };
 export type ProbeResult = { id: string; ok: boolean; detail: string };

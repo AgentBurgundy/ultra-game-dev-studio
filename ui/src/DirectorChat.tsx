@@ -79,7 +79,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const showReview=()=>{stick.current=true;setAway(false);if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight};
   const empty=!lines.length&&!d.pending&&!current;
   const action=d.preview(draft,!!details.planning,existing,discuss);
-  const ready=!!(draft.trim()||d.files.length)&&!!d.selected&&!d.busy;
+  const ready=!!(draft.trim()||d.files.length)&&!!d.selected&&d.selected.auth!=='signed out'&&!d.busy;
   const draftArt=d.files.filter(isArt);
   const media=useAttachments(d.files,d.setFiles,d.busy||!!interview,id);
   async function pinArt(){
@@ -253,8 +253,9 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
           <Icon d="M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6" size={15}/>{testing?'Playtesting':'Playtest gallery'} · {captures.length} screenshot{captures.length===1?'':'s'}
         </button>}
         {(d.error||d.storageError)&&<div className="director-error" role="alert">{d.error||d.storageError}</div>}
-        {d.selected?.auth==='signed out'&&!scanning&&<div className="director-error">Sign in to {d.selected.name} or choose a different provider. <button className="deck-btn" onClick={rescan}>Rescan</button></div>}
-        {!d.selected&&!scanning&&<div className="director-error">Choose an installed provider. If one is missing, check its CLI and sign-in. <button className="deck-btn" onClick={rescan}>Rescan</button></div>}
+        {(!d.selected||d.selected.auth==='signed out')&&!scanning&&<div className="director-error">
+          {d.selected?'Sign in to '+d.selected.name+' or choose another provider.':'Connect a provider to start chatting.'}
+          <button className="deck-btn" onClick={connectModels||rescan}>AI providers</button></div>}
         {quick&&<div className="idea-buttons quick-steps">{nextSteps.map(([label,icon,text])=>
           <button className="deck-btn" key={label} onClick={()=>prepare(text)}><Glyph name={icon} size={15}/>{label}</button>)}</div>}
         <div className="director-box" {...media.events}>
@@ -275,7 +276,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
               {d.available.map(a=><option key={a.id} value={a.id}>{a.name}{a.auth==='signed out'?' · Signed out':''}</option>)}
             </select>
             {options.length>0&&<select aria-label="Director model" disabled={d.busy} value={d.thread.model} onChange={e=>void d.choose(d.provider,e.target.value)}>
-              <option value="">{d.session?.current_model&&!d.thread.model?d.session.current_model:'Provider default'}</option>
+              <option value="">{!d.thread.model&&(d.session?.current_model||models[d.provider]?.current_model)||'Provider default'}</option>
               {options.map(m=><option value={m} key={m}>{m}</option>)}
             </select>}
             {d.phase==='thinking'?<button className="stop" onClick={()=>void d.disconnect()}>Stop</button>:

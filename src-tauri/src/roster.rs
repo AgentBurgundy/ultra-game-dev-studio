@@ -1,6 +1,6 @@
 //! The roles a project can staff, and the brief each one works to.
 //!
-//! A role is not a separate program. The three agent CLIs are all coding
+//! A role is not a separate program. The supported CLIs are all coding
 //! agents, so a role is a brief plus a default agent. Asset roles must report
 //! missing tools or deliverables explicitly.
 
@@ -34,7 +34,8 @@ fn role(
         name: name.to_string(),
         summary: summary.to_string(),
         brief: brief.to_string(),
-        default_agents: agents.iter().map(|a| a.to_string()).collect(),
+        default_agents: agents.iter().copied().chain(crate::detect::BUILTINS.into_iter()
+            .filter(|id|!agents.contains(id))).map(String::from).collect(),
         effort: effort.to_string(),
         orchestrator,
     }

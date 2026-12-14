@@ -9,7 +9,7 @@
 
 <p align="center">
   Ultra Studio coordinates AI game development in your own project folder on Windows, macOS and Linux.<br>
-  Bring Codex, Claude Code or MiniMax Code. Start with a pitch or open an existing game.
+  Bring Codex, Claude Code, MiniMax, Grok, Gemini, DeepSeek or your own Ollama server.
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@
 | macOS 13+ | Open the universal DMG and drag Ultra Studio to Applications. The Mac build is ad-hoc signed and has no Apple notarization. Gatekeeper may block it. |
 | Linux x64 | Install the DEB on Ubuntu 22.04+ or Debian 12+. On other compatible distributions, extract the tar.gz and run `./ultra-game-dev-studio` with GTK 3 and WebKitGTK 4.1 installed. |
 
-1. Install and sign in to a supported coding agent. Check the indicators in the top bar. Codex and Claude adapters use Node.js and npm.
+1. Open **AI providers**. Studio looks for installed agents and asks configured providers for a model list without sending a prompt. Choose a model and select **Use for Director**. One working provider is enough.
 2. Choose **New** for an empty project folder or **Import game** for an existing one. Tell the **Director** what you want to play.
 
 > A robot courier has one night to deliver a package across a city of moving rooftops. Build a playable browser prototype with a double jump, a shortcut and a race against the first train.
@@ -43,6 +43,26 @@
   <img src="docs/brand/director.png" width="100%" alt="The Director workspace with the Neon Courier game brief, starter prompts and project controls">
   <br><sub>The Director workspace with a sample project and simulated provider data.</sub>
 </p>
+
+## Connect your AI
+
+The setup screen appears automatically on a fresh install. Open **AI providers** in the top bar to add another provider, refresh after signing in or turn off automatic connections. **Ready** means Studio opened a session and received a response. The provider can still reject a turn because of account limits or model access.
+
+| Provider | What to install on the computer running Studio |
+| --- | --- |
+| Codex, Claude Code or MiniMax | Install and sign in to the corresponding CLI. Codex and Claude adapters also use Node.js and npm. Use **Connect** to fetch a missing adapter. |
+| Grok | [Grok Build](https://github.com/xai-org/grok-build) and `grok login` |
+| Gemini | [Antigravity CLI](https://antigravity.google/docs/install/) and `agy login`. Studio also recognizes Gemini CLI when Antigravity is absent. |
+| DeepSeek | [OpenCode](https://opencode.ai/docs/) and `opencode auth login deepseek`, or configure `DEEPSEEK_API_KEY` for OpenCode. |
+| Ollama | [OpenCode](https://opencode.ai/docs/) and system curl. Ollama can run on a different computer. |
+
+### Use a homelab server
+
+1. Run Ollama on a trusted private network. Make sure the Studio computer can reach the server. Choose a [tool-capable coding model with at least 64K context](https://docs.ollama.com/integrations/opencode).
+2. In **AI providers → Ollama → Add server**, enter a hostname such as `nas.local` or an address like `http://192.168.1.50:11434`. Select **Find models**. Studio calls the server's [model list endpoint](https://docs.ollama.com/api/tags). It saves one address and the model names locally and refreshes them automatically when enabled.
+3. Choose a model and **Use for Director**. New assignments follow an Ollama Director by default. Check **Team models** for saved overrides, which still apply. Pick a local model on the server if you want inference to stay on your network.
+
+Studio sends project context to the selected endpoint. Keep it private. The server needs to serve `/api/tags` and the OpenAI-compatible `/v1` API without a separate login. **Forget** removes the saved connection from Studio.
 
 ## Control Studio from your phone
 
@@ -98,7 +118,7 @@ Select **Unity** in the interview or in **Game details**. Studio looks for the s
 
 ### How model selection works
 
-**Best available** favors stronger model tiers and matches provider descriptions to each assignment. These are estimates. Check the reason below each role in **Team models**. If Studio lacks a usable ranking, it follows the Director. Use **Connect installed providers** to see available models. Assignments that have started keep their existing session. Expand a task to compare its request with the model recorded for the session.
+**Best available** favors stronger model tiers and matches provider descriptions to each assignment. These are estimates. Check the reason below each role in **Team models**. If Studio lacks a usable ranking, it follows the Director. Use **AI providers** to see available models. Assignments that have started keep their existing session. Expand a task to compare its request with the model recorded for the session.
 
 ### Working locally
 

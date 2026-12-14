@@ -47,19 +47,22 @@ impl EventSink for ProviderSink {
     }
 }
 
-#[derive(Default)]
 pub struct Providers {
     // A Director conversation must never inherit a direct chat's tools or history.
     director: AcpManager,
     imported:AcpManager,
-    mcode:AcpManager,
-    claude:AcpManager,
-    codex:AcpManager,
+    builtins:HashMap<&'static str,AcpManager>,
+}
+impl Default for Providers {
+    fn default()->Self {
+        Self{director:AcpManager::default(),imported:AcpManager::default(),
+            builtins:crate::detect::BUILTINS.into_iter().map(|id|(id,AcpManager::default())).collect()}
+    }
 }
 impl Providers {
     pub fn busy(&self) -> bool {
-        [&self.director, &self.imported, &self.mcode, &self.claude, &self.codex]
-            .iter().any(|manager| manager.conn.try_lock().map_or(true, |slot|
+        self.builtins.values().chain([&self.director,&self.imported])
+            .any(|manager| manager.conn.try_lock().map_or(true, |slot|
                 slot.as_ref().is_some_and(|conn| conn.in_turn.load(Ordering::SeqCst))))
     }
     pub fn chat(&self, id: &str) -> Result<&AcpManager, String> {
@@ -67,7 +70,8 @@ impl Providers {
     }
 
     pub fn get(&self,id:&str)->Result<&AcpManager,String>{
-        match id { "imported"=>Ok(&self.imported), "mcode"=>Ok(&self.mcode), "claude"=>Ok(&self.claude), "codex"=>Ok(&self.codex),_=>Err("Unknown agent.".into()) }
+        if id=="imported"{return Ok(&self.imported)}
+        self.builtins.get(id).ok_or_else(||"Unknown agent.".into())
     }
 }
 
@@ -151,6 +155,14 @@ fn adapter(name: &str) -> (String, Vec<String>) {
     ("npx".into(), vec!["-y".into(), package])
 }
 
+pub(crate) fn local_adapter(id:&str)->bool{
+    match id{
+        "codex"=>adapter("codex-acp").0=="node",
+        "claude"=>adapter("claude-agent-acp").0=="node",
+        _=>true
+    }
+}
+
 fn resolve_command(opts: &ConnectOptions) -> Result<(String, Vec<String>), String> {
     let raw = opts
         .command_override
@@ -168,6 +180,10 @@ fn resolve_command(opts: &ConnectOptions) -> Result<(String, Vec<String>), Strin
         "mcode" => Ok(("mcode".into(), vec!["acp".into(), "--no-ptc".into()])),
         "codex" => Ok(adapter("codex-acp")),
         "claude" => Ok(adapter("claude-agent-acp")),
+        "grok" => Ok(("grok".into(),vec!["agent".into(),"stdio".into()])),
+        "gemini" if crate::detect::executable_name("gemini")==Some("agy") => Ok(("agy".into(),vec!["acp".into()])),
+        "gemini" => Ok(("gemini".into(),vec!["--acp".into()])),
+        "deepseek"|"ollama" => Ok(("opencode".into(),vec!["acp".into()])),
         other => Err(format!("unknown agent: {other}")),
     }
 }
@@ -183,7 +199,7 @@ fn agent_command(program: &str, args: &[String]) -> Command {
 #[cfg(windows)]
 fn agent_command(program: &str, args: &[String]) -> Command {
     #[cfg(windows)]
-    if matches!(program,"mcode"|"npx") {
+    if matches!(program,"mcode"|"npx"|"grok"|"agy"|"gemini"|"opencode") {
         if let Some(path)=crate::detect::find_on_path(program) {
             if let Some(entry)=node_entry(&path,program) {
                 let mut node=Command::new(crate::detect::find_on_path("node").unwrap_or_else(||"node".into()));
@@ -196,6 +212,12 @@ fn agent_command(program: &str, args: &[String]) -> Command {
                 direct.args(args);
                 crate::spawn::hide_window_async(&mut direct);
                 return direct;
+            }
+            if matches!(program,"grok"|"agy"|"gemini"|"opencode") {
+                let mut command=Command::new(path);
+                command.args(args);
+                crate::spawn::hide_window_async(&mut command);
+                return command;
             }
         }
     }
@@ -294,6 +316,7 @@ impl PermissionPolicy {
 }
 
 struct Conn {
+    pinned_models: Option<Vec<String>>,
     child: tokio::process::Child,
     _tree: crate::process_tree::ProcessTree,
     outbound: mpsc::UnboundedSender<String>,
@@ -375,6 +398,39 @@ fn collect_values(options:&Value,models:&mut Vec<String>){
     }
 }
 
+fn setting<'a>(settings:&'a Value,key:&str)->Option<&'a Value>{
+    settings.as_array()?.iter().find(|o|o["id"]==key)
+}
+
+fn choices(settings:&Value,key:&str)->Vec<String>{
+    let mut result=Vec::new();
+    if let Some(option)=setting(settings,key){collect_values(&option["options"],&mut result)}
+    result
+}
+
+// OpenCode can return every provider in the user's account. Never let its
+// default, a stale override or an interactive model switch cross providers.
+fn pin_models(models:&mut Vec<String>,server:Option<&crate::ollama::Server>,requested:Option<&str>,current:Option<&str>)->Result<String,String>{
+    models.retain(|m|match server{
+        Some(s)=>m.strip_prefix(crate::ollama::PREFIX).is_some_and(|name|s.models.iter().any(|n|n==name)),
+        None=>m.starts_with("deepseek/")&&m.len()>"deepseek/".len()
+    });
+    let first=models.first().ok_or(if server.is_some(){
+        "OpenCode did not offer any models from the saved Ollama server. Check the server and update OpenCode."
+    }else{"No DeepSeek models in OpenCode. Run opencode auth login deepseek and reconnect."})?;
+    if let Some(id)=requested{
+        if !models.iter().any(|m|m==id){return Err("This model is unavailable for the chosen provider. Refresh AI providers and choose another model.".into())}
+    }
+    Ok(requested.or_else(||current.filter(|id|models.iter().any(|m|m==id))).unwrap_or(first).to_string())
+}
+
+fn check_selected(settings:&Value,model:&str)->Result<(),String>{
+    if let Some(actual)=setting(settings,"model").and_then(|s|s["currentValue"].as_str()) {
+        if actual!=model{return Err("OpenCode selected a different model. Reconnect and check your provider settings.".into())}
+    }
+    Ok(())
+}
+
 impl AcpManager {
     pub async fn connected_to(&self,project:i64)->bool {
         self.conn.lock().await.as_ref().is_some_and(|c|c.project_id==project && c.alive.load(Ordering::SeqCst))
@@ -437,6 +493,17 @@ impl AcpManager {
         sink: Arc<dyn EventSink>,
         opts: ConnectOptions,
     ) -> Result<ConnectInfo, String> {
+        self.connect_inner(sink,opts,None).await
+    }
+
+    pub async fn connect_for(&self,store:&Store,sink:Arc<dyn EventSink>,opts:ConnectOptions)->Result<ConnectInfo,String>{
+        let server=if opts.agent_id=="ollama" {
+            Some(store.ollama()?.ok_or("Add your Ollama server in AI providers first.")?)
+        }else{None};
+        self.connect_inner(sink,opts,server).await
+    }
+
+    async fn connect_inner(&self,sink:Arc<dyn EventSink>,mut opts:ConnectOptions,server:Option<crate::ollama::Server>)->Result<ConnectInfo,String>{
         let (cmd, args) = resolve_command(&opts)?;
 
         let mut command = if opts.agent_id=="imported" {
@@ -448,6 +515,18 @@ impl AcpManager {
             crate::spawn::hide_window_async(&mut direct);
             direct
         } else { agent_command(&cmd, &args) };
+        let opencode=matches!(opts.agent_id.as_str(),"deepseek"|"ollama");
+        if opts.command_override.is_none() && (opencode||matches!(opts.agent_id.as_str(),"grok"|"gemini")) && std::path::Path::new(&opts.cwd).is_dir() {
+            command.current_dir(&opts.cwd);
+        }
+        if opencode {
+            let config=match &server {
+                Some(server)=>server.config(),
+                None if opts.agent_id=="deepseek"=>json!({"enabled_providers":["deepseek"]}),
+                None=>return Err("Add your Ollama server in AI providers first.".into())
+            };
+            command.env("OPENCODE_CONFIG_CONTENT",config.to_string());
+        }
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -569,6 +648,7 @@ impl AcpManager {
         });
 
         let mut conn = Conn {
+            pinned_models:None,
             child,
             _tree: tree,
             in_turn: Arc::new(AtomicBool::new(false)),
@@ -599,7 +679,11 @@ impl AcpManager {
         conn.prompt_caps=init.pointer("/agentCapabilities/promptCapabilities").cloned().unwrap_or(Value::Null);
         conn.agent_info = init.get("agentInfo").cloned().unwrap_or(Value::Null);
 
-        let sess = Self::call(&mut conn, "session/new", json!({ "cwd": opts.cwd, "mcpServers": [] })).await?;
+        let mut params=json!({ "cwd": opts.cwd, "mcpServers": [] });
+        if opts.agent_id=="grok"{
+            params["_meta"]=json!({"yoloMode":false,"autoMode":false});
+        }
+        let sess = Self::call(&mut conn, "session/new", params).await?;
         conn.session_id = sess
             .get("sessionId")
             .and_then(|v| v.as_str())
@@ -624,7 +708,11 @@ impl AcpManager {
             collect_values(&option["options"], &mut models);
             if let Some(m) = option["currentValue"].as_str() { conn.model=Some(m.into()); }
         }
-        if let Some(m)=&conn.model { if !models.contains(m) {models.push(m.clone());} }
+        if opencode{
+            opts.model=Some(pin_models(&mut models,server.as_ref(),opts.model.as_deref(),conn.model.as_deref())?);
+            model_hints.retain(|id,_|models.contains(id));
+            conn.pinned_models=Some(models.clone());
+        }else if let Some(m)=&conn.model { if !models.contains(m) {models.push(m.clone());} }
         let supports = |id: &str| settings.as_array().is_some_and(|a| a.iter().any(|x| x["id"] == id));
         let mode_key = if supports("permissionMode") { "permissionMode" } else if supports("mode") { "mode" } else { "permissionMode" };
         let effort_key = ["thinkingEffort", "effort", "reasoning_effort", "thought_level"]
@@ -640,6 +728,16 @@ impl AcpManager {
         // Codex reports grouped permission profiles. "default" is a host
         // preference, not necessarily an ID accepted by the adapter.
         let mut permission = opts.permission_mode.clone();
+        if opencode {
+            // In OpenCode "mode" selects an agent, not a permission level.
+            let mut available=choices(&settings,mode_key);
+            if !mode_config {collect_values(&sess["modes"]["availableModes"],&mut available)}
+            let want=if permission.as_deref()==Some("plan"){"plan"}else{"build"};
+            permission=available.iter().find(|v|v.as_str()==want).cloned();
+            if permission.is_none() && !available.is_empty(){
+                return Err(format!("OpenCode has no {want} agent. Check your OpenCode configuration."));
+            }
+        }
         if opts.agent_id == "codex" && matches!(permission.as_deref(), Some("default" | "workspace-write")) {
             let mut modes = Vec::new();
             if let Some(mode) = settings.as_array().and_then(|a| a.iter().find(|o|o["id"] == mode_key)) {
@@ -673,6 +771,19 @@ impl AcpManager {
         ];
         for (config_id, value) in requested {
             let Some(mut value) = value else { continue };
+            if config_id==effort_key && (opencode||opts.agent_id=="gemini"||opts.agent_id=="grok"){
+                let options=choices(&settings,effort_key);
+                if let Some(id)=options.iter().find(|id|id.eq_ignore_ascii_case(&value)){
+                    value=id.clone();
+                }else if !options.is_empty(){
+                    if let Some(default)=options.iter().find(|id|id.as_str()=="default"){
+                        value=default.clone();
+                    }else{
+                        warnings.push("Requested effort unavailable. Using the model's configured effort.".into());
+                        continue
+                    }
+                }
+            }
             let sid = conn.session_id.clone();
             // Ask Claude's own reviewer after model selection. Never grant
             // requests in the host or substitute an unrestricted profile.
@@ -701,7 +812,7 @@ impl AcpManager {
                     warnings.push("Agent controls its own permission mode. Host approval applies to ACP requests only.".into());
                     continue;
                 }
-            } else if config_id == effort_key && !effort_config {
+            } else if config_id == effort_key && !effort_config && setting(&settings,effort_key).is_none() {
                 warnings.push("Effort control unavailable. Using the agent's configured effort.".into());
                 continue;
             } else if config_id == "model" && use_native_model {
@@ -740,6 +851,12 @@ impl AcpManager {
             }
         }
 
+        if let Some(pinned)=&conn.pinned_models{
+            check_selected(&settings,conn.model.as_deref().unwrap_or_default())?;
+            if let Some(option)=settings.as_array_mut().and_then(|opts|opts.iter_mut().find(|o|o["id"]=="model")){
+                option["options"]=Value::Array(pinned.iter().map(|m|json!({"value":m,"name":m})).collect());
+            }
+        }
         Ok(ConnectInfo {
             agent: opts.agent_id.clone(),
             session_id: conn.session_id.clone(),
@@ -790,6 +907,13 @@ impl AcpManager {
         let mut guard = self.conn.lock().await;
         let conn = guard.as_mut().ok_or("not connected")?;
         if conn.in_turn.load(Ordering::SeqCst) { return Err("Wait for this turn to finish.".into()); }
+        if let Some(models)=&conn.pinned_models {
+            if !matches!(config_id,"model"|"mode"|"effort"|"thinkingEffort"|"reasoning_effort"|"thought_level") ||
+                (config_id=="model" && !models.iter().any(|m|m==value)) ||
+                (config_id=="mode" && !matches!(value,"build"|"plan")){
+                return Err("This choice is unavailable for the selected provider.".into())
+            }
+        }
         let sid = conn.session_id.clone();
         if config_id=="model" && conn.native_model {
             Self::call(conn,"session/set_model",json!({"sessionId":sid,"modelId":value})).await?;
@@ -802,6 +926,14 @@ impl AcpManager {
             json!({ "sessionId": sid, "configId": config_id, "value": value }),
         )
         .await?;
+        if conn.pinned_models.is_some() {
+            let expected=if config_id=="model"{value}else{conn.model.as_deref().unwrap_or_default()};
+            if let Err(error)=check_selected(&res["configOptions"],expected){
+                conn.alive.store(false,Ordering::SeqCst);
+                let _=conn.child.kill().await;
+                return Err(error)
+            }
+        }
         if config_id == "model" {
             conn.model = Some(value.to_string());
         }

@@ -60,7 +60,7 @@ pub(crate) fn desktop_path() -> Option<std::ffi::OsString> {
         if p.is_absolute() && p.is_dir() && !dirs.contains(&p) { dirs.push(p); }
     };
     let home = home();
-    for path in [".local/bin",".volta/bin",".npm-global/bin",".bun/bin",".cargo/bin","bin",".local/share/pnpm","Library/pnpm"] {
+    for path in [".local/bin",".grok/bin",".opencode/bin",".volta/bin",".npm-global/bin",".bun/bin",".cargo/bin","bin",".local/share/pnpm","Library/pnpm"] {
         add(home.join(path));
     }
     for path in ["/opt/homebrew/bin","/usr/local/bin","/usr/bin","/bin","/snap/bin"] {
@@ -94,7 +94,9 @@ fn pathext() -> Vec<String> {
 pub(crate) fn find_on_path(name: &str) -> Option<PathBuf> {
     let path = env::var("PATH").ok()?;
     let exts = pathext();
-    for dir in env::split_paths(&path) {
+    let home=home();
+    let extra=[home.join(".grok/bin"),home.join(".local/bin"),home.join(".opencode/bin"),home.join("AppData/Roaming/npm")];
+    for dir in env::split_paths(&path).chain(extra).filter(|p|p.is_absolute()) {
         for ext in &exts {
             let cand = dir.join(format!("{}{}", name, ext));
             if cand.is_file() {
@@ -224,6 +226,17 @@ fn exists(p: PathBuf) -> bool {
     p.exists()
 }
 
+pub const BUILTINS: [&str; 7] = ["codex", "claude", "mcode", "grok", "gemini", "deepseek", "ollama"];
+
+pub fn executable_name(id: &str) -> Option<&'static str> {
+    match id {
+        "gemini" if find_on_path("agy").is_some() => Some("agy"),
+        "gemini" => Some("gemini"),
+        "deepseek" | "ollama" => Some("opencode"),
+        _ => BUILTINS.into_iter().find(|name| *name == id),
+    }
+}
+
 fn agent(
     id: &str,
     name: &str,
@@ -256,7 +269,8 @@ fn agent(
 }
 
 pub fn detect_all() -> Vec<AgentStatus> {
-    vec![
+    let google=executable_name("gemini").unwrap();
+    let mut agents=vec![
         agent(
             "mcode",
             "MiniMax Code",
@@ -292,7 +306,16 @@ pub fn detect_all() -> Vec<AgentStatus> {
                 "Use the live probe to confirm drivability.".into(),
             ],
         ),
-    ]
+        agent("grok","Grok","grok","grok agent stdio",&[".grok/auth.json"],vec![]),
+        agent("gemini","Gemini",google,if google=="agy"{"agy acp"}else{"gemini --acp"},
+            &[".gemini/oauth_creds.json"],vec![]),
+        agent("deepseek","DeepSeek","opencode","opencode acp",&[],vec![]),
+    ];
+    let mut ollama=agents.last().unwrap().clone();
+    ollama.id="ollama".into();
+    ollama.name="Ollama".into();
+    agents.push(ollama);
+    agents
 }
 
 // Use status endpoints only. Never pass raw account data to the UI or ledger.
@@ -330,9 +353,11 @@ async fn account_check(id:&str)->Option<bool>{
         "claude"=>&["auth","status","--json"],
         "codex"=>&["login","status"],
         "mcode"=>&["app-server","--stdio"],
+        "gemini" if executable_name(id)==Some("agy")=>&["login","--status"],
+        "deepseek"=>&["auth","list","--format","json"],
         _=>return None
     };
-    let path=find_on_path(id)?;
+    let path=find_on_path(executable_name(id)?)?;
     let mut cmd=if needs_shell(&path){shell_command_async(&command_line(&path,args))}else{direct_command_async(&path,args)};
     use std::process::Stdio;
     cmd.kill_on_drop(true).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -355,10 +380,42 @@ async fn account_check(id:&str)->Option<bool>{
         return None;
     }
     let result=child.wait_with_output().await.ok()?;
+    if id=="gemini" {
+        return match result.status.code(){Some(0)=>Some(true),Some(1) if result.stderr.is_empty()=>Some(false),_=>None};
+    }
+    if id=="deepseek" && result.status.success(){
+        let providers:serde_json::Value=serde_json::from_slice(&result.stdout).ok()?;
+        if has_deepseek(&providers){return Some(true)}
+        if providers.is_array()||providers.get("providers").is_some(){return Some(false)}
+    }
     auth_label(id,result.status.success(),&result.stdout,&result.stderr)
 }
 
+fn has_deepseek(data:&serde_json::Value)->bool{
+    match data{
+        serde_json::Value::Array(list)=>list.iter().any(has_deepseek),
+        serde_json::Value::Object(map)=>map.contains_key("deepseek")||
+            ["id","provider","providerID","providerId","name","providers","credentials"].iter()
+                .any(|k|map.get(*k).is_some_and(has_deepseek)),
+        serde_json::Value::String(s)=>s.eq_ignore_ascii_case("deepseek"),
+        _=>false
+    }
+}
+
+#[test]
+fn checks_only_provider_names_for_deepseek(){
+    assert!(has_deepseek(&serde_json::json!([{"providerID":"deepseek"}])));
+    assert!(has_deepseek(&serde_json::json!({"providers":[{"id":"deepseek"}]})));
+    assert!(!has_deepseek(&serde_json::json!([{"name":"other","description":"deepseek"}])));
+}
+
 pub async fn account_status(id:&str)->&'static str{
+    // Only inspect variable names and credential file presence. Neither
+    // proves the provider will accept a model request.
+    let key=match id {"deepseek"=>"DEEPSEEK_API_KEY","grok"=>"XAI_API_KEY","gemini"=>"GEMINI_API_KEY",_=>""};
+    if !key.is_empty() && env::var_os(key).is_some(){return "configured"}
+    if id=="grok" && home().join(".grok/auth.json").is_file(){return "configured"}
+    if id=="gemini" && executable_name(id)==Some("gemini") && home().join(".gemini/oauth_creds.json").is_file(){return "configured"}
     match tokio::time::timeout(std::time::Duration::from_secs(8),account_check(id)).await {
         Ok(Some(true))=>"signed in",Ok(Some(false))=>"signed out",_=>"unknown"
     }
@@ -402,6 +459,7 @@ pub async fn probe(id: &str) -> Result<ProbeResult, String> {
         "mcode" => ("mcode", vec!["exec", "--output-format", "json", "--max-steps", "2", "Reply with exactly OK."]),
         "codex" => ("codex", vec!["exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "Reply with exactly OK."]),
         "claude" => ("claude", vec!["-p", "--output-format", "json", "Reply with exactly OK."]),
+        "grok"|"gemini"|"deepseek"|"ollama"=>return Err("Use AI providers to check the connection without sending a prompt.".into()),
         other => return Err(format!("unknown agent: {other}")),
     };
     let path = find_on_path(exe).ok_or_else(|| format!("{exe} not found on PATH"))?;

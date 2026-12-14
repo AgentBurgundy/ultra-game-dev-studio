@@ -1,0 +1,61 @@
+use crate::{acp::{AcpManager,ConnectInfo,ConnectOptions,EventSink},detect,ollama::Server,store::Store};
+use std::sync::Arc;
+use tauri::Manager;
+
+struct Quiet;
+impl EventSink for Quiet {
+    fn emit(&self,_:&str,_:serde_json::Value){}
+}
+
+// Discovery never starts a prompt, runs a shell probe in a game, or keeps
+// an agent process running. Actual chats get independent project sessions.
+#[tauri::command]
+pub async fn provider_catalog(app:tauri::AppHandle,store:tauri::State<'_,Store>,id:String,automatic:bool)->Result<ConnectInfo,String>{
+    if !detect::BUILTINS.contains(&id.as_str()) {return Err("Unknown provider.".into())}
+    if crate::probing_disabled(){return Err("Automatic provider checks are disabled.".into())}
+    if automatic && !crate::acp::local_adapter(&id){
+        return Err("Click Connect to let npm fetch the missing adapter.".into())
+    }
+    let dir=app.path().app_local_data_dir().map_err(|e|e.to_string())?.join("discovery").join(&id);
+    std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
+    let opts=ConnectOptions{agent_id:id,project_id:0,cwd:dir.display().to_string(),effort:Some("medium".into()),
+        model:None,permission_mode:Some("default".into()),context_window:None,command_override:None};
+    let mgr=AcpManager::default();
+    mgr.set_policy("deny").await;
+    let result=tokio::time::timeout(std::time::Duration::from_secs(30),mgr.connect_for(&store,Arc::new(Quiet),opts)).await;
+    let _=mgr.disconnect().await;
+    let mut info=result.map_err(|_|"Connection check took too long. Check sign-in and retry.")??;
+    info.session_id.clear();
+    Ok(info)
+}
+
+#[tauri::command]
+pub fn saved_ollama(store:tauri::State<'_,Store>)->Result<Option<Server>,String>{store.ollama()}
+
+#[tauri::command]
+pub async fn configure_ollama(store:tauri::State<'_,Store>,hub:tauri::State<'_,crate::jobs::Hub>,url:Option<String>)->Result<Option<Server>,String>{
+    let server=match url{
+        Some(input)=>Some(Server::discover(&input).await?),
+        None=>None
+    };
+    if hub.using_provider("ollama") && server.as_ref().map(|s|&s.url)!=store.ollama()?.as_ref().map(|s|&s.url){
+        return Err("Wait for Ollama tasks in all projects to finish before changing servers.".into())
+    }
+    store.set_ollama(server.as_ref())?;
+    Ok(server)
+}
+
+#[tauri::command]
+pub fn provider_guide(id:String)->Result<(),String>{
+    let url=match id.as_str(){
+        "codex"=>"https://developers.openai.com/codex/cli/",
+        "claude"=>"https://code.claude.com/docs/en/quickstart",
+        "mcode"=>"https://github.com/MiniMax-AI/minimax-code/blob/main/docs/installation.md",
+        "grok"=>"https://github.com/xai-org/grok-build",
+        "gemini"=>"https://antigravity.google/docs/install/",
+        "deepseek"=>"https://api-docs.deepseek.com/quick_start/agent_integrations/opencode/",
+        "ollama"=>"https://docs.ollama.com/integrations/opencode",
+        _=>return Err("Unknown provider.".into())
+    };
+    crate::play::open(std::ffi::OsStr::new(url))
+}

@@ -66,6 +66,8 @@ jobs:
       - run: npm --prefix ui run build
       - name: Test the native host
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Check Ollama discovery against a loopback server
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib ollama::tests::fetches_only_the_model_list_from_the_selected_host -- --ignored --exact
       - name: Build native application
         if: github.event_name != 'pull_request'
         run: cargo build --locked --release --manifest-path src-tauri/Cargo.toml

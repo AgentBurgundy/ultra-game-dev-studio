@@ -11,6 +11,7 @@ import {ProjectActions} from './ProjectActions';
 import {useDirector,carryConcept} from './useDirector';
 import {useBranding} from './branding';
 import {Connections} from './Connections';
+import {builtinNames,useProviderSetup} from './providerSetup';
 import {GameMap} from './gamemap';
 import {Playtests} from './playtest';
 import {ImportGame} from './importgame';
@@ -42,7 +43,6 @@ type Channel={
   turn?:string; policy:string; perms:{requestId:number;params:any}[]; prompt:string; error:string
 };
 const blank=():Channel=>({files:[],conn:null,current:{},log:[],connecting:false,busy:false,policy:'ask',perms:[],prompt:'',error:''});
-const builtinNames:Record<string,string>={mcode:'MiniMax Code',codex:'Codex',claude:'Claude Code'};
 const configValues=(info:ConnectInfo)=>Object.fromEntries((info.settings??[]).map(x=>[x.id,x.currentValue]));
 
 export default function App(){
@@ -54,8 +54,8 @@ export default function App(){
   const [revision,rescan]=useState(0);
   const [target,setTarget]=useState('');
   const [draft,setDraft]=useState<Draft>();
-  const [installed,setAgents]=useState<AgentStatus[]>([]);
-  const [scanning,setScanning]=useState(false);
+  const setup=useProviderSetup();
+  const {agents:installed,scanning,scan}=setup;
   const [projects,setProjects]=useState<Project[]>([]);
   const [pid,setPid]=useState<number|null>(null);
   const currentProject=useRef(pid);currentProject.current=pid;
@@ -89,20 +89,7 @@ export default function App(){
     const id=++counter.current;
     update(key,c=>({...c,log:[...c.log,{role,text,id,files}]}));
   };
-  const scanSeq=useRef(0);
-  const scan=async()=>{
-    const ticket=++scanSeq.current;
-    setScanning(true);
-    try{const a:AgentStatus[]=await invoke('detect_agents');
-      if(ticket!==scanSeq.current)return;
-      setAgents(a.map(agent=>agent.installed?{...agent,auth:'checking'}:agent));
-      await Promise.all(a.filter(agent=>agent.installed).map(async agent=>{
-        const auth=await invoke('account_status',{id:agent.id}).catch(()=> 'unknown');
-        if(ticket===scanSeq.current)setAgents(old=>old.map(item=>item.id===agent.id?{...item,auth}:item));
-      }));
-      setFocus(old=>old||a.find(x=>x.installed)?.id||a[0]?.id||'');
-    }catch(e){setError(String(e))}finally{if(ticket===scanSeq.current)setScanning(false)}
-  };
+  useEffect(()=>{setFocus(old=>old||installed.find(x=>x.installed)?.id||installed[0]?.id||'')},[installed]);
   const usage=async()=>{
     const stamp=generation.current;
     try{
@@ -170,7 +157,6 @@ export default function App(){
     }catch(e){if(generation.current===stamp)setError(String(e))}
   };
   useEffect(()=>{
-    void scan();
     invoke('list_projects').then((ps:Project[])=>{
       setProjects(ps);setPid(ps.find(p=>String(p.id)===localStorage.getItem('last-project'))?.id??ps[0]?.id??null);
     }).catch((e:unknown)=>setError(String(e))).finally(()=>setLoaded(true));
@@ -327,7 +313,7 @@ export default function App(){
     }
   };
   const send=()=>void sendTurn(focus,prompt,true);
-  const team=Object.keys(builtinNames).map(id=>{
+  const team=Object.keys(builtinNames).filter(id=>installed.some(a=>a.id===id&&a.installed)).map(id=>{
     const c=channels[id];
     return {id,name:names[id],model:c?.current.model||'Provider default',
       ready:!!c?.conn&&!c.busy&&!switching,
@@ -336,6 +322,9 @@ export default function App(){
   const show=(id:string)=>{setFocus(id);setTab('chat')};
   const catalogs:Record<string,ConnectInfo>=Object.fromEntries(online.map(a=>[a.id,{...channels[a.id].conn!,current_model:channels[a.id].current.model||channels[a.id].conn!.current_model}]));
   if(director.session&&!catalogs[director.session.agent])catalogs[director.session.agent]=director.session;
+  for(const [id,link] of Object.entries(setup.links)){
+    if(link.info&&!catalogs[id])catalogs[id]=link.info;
+  }
   const sessions=[
     {id:'director',name:'Director'+(director.session?' · '+names[director.session.agent]:''),connected:!!director.session,
       state:director.phase==='connecting'?'Connecting':director.phase==='thinking'?'Thinking':director.phase==='closing'?'Closing':director.session?'Online':director.error?'Retry':'Idle'},
@@ -344,10 +333,12 @@ export default function App(){
   ];
   const focused=sessions.find(row=>row.id===focus);
   liveModels.current=catalogs;
-  const canConnect=installed.some(a=>a.installed&&!channels[a.id]?.conn&&!channels[a.id]?.connecting);
+  const chatAgents=installed.filter(a=>a.installed&&a.auth!=='signed out'&&
+    (a.id!=='ollama'||setup.server)&&(a.id!=='deepseek'||setup.links.deepseek?.info||a.auth==='signed in'||a.auth==='configured'));
+  const canConnect=chatAgents.some(a=>!channels[a.id]?.conn&&!channels[a.id]?.connecting);
   const connectBuiltins=()=>{
     if(!active)return importGame();
-    installed.filter(a=>a.installed).forEach(a=>void connect(a.id,false));
+    chatAgents.forEach(a=>void connect(a.id,false));
   };
   const [remember,setRemember]=useState(false);
   const restored=useRef<number|null>(null);
@@ -356,10 +347,10 @@ export default function App(){
     restored.current=null;
   },[pid]);
   useEffect(()=>{
-    if(!active||!installed.length||switching||restored.current===pid)return;
+    if(!active||!installed.length||scanning||switching||restored.current===pid)return;
     restored.current=pid;
     if(localStorage.getItem('reconnect-'+pid)==='yes')connectBuiltins();
-  },[pid,installed,switching]);
+  },[pid,installed,switching,scanning]);
   function draftChange(text:string){
     if(!pid||switching)return;
     const current=director.thread.draft;
@@ -388,7 +379,10 @@ export default function App(){
           board.running.length>0||Object.values(channels).some(c=>c.busy||c.connecting||c.perms.length>0)}
           draft={director.hasDraftFiles||!!director.thread.draft.trim()||Object.values(channels).some(c=>!!c.prompt.trim()||!!c.files.length)}/>
         {conn&&tab==='chat'&&<ConnectedAgentButton probe={null} agentId={conn.agent} name={names[conn.agent]} version={agents.find(a=>a.id===focus)?.version??null} sessionId={conn.session_id} onDisconnect={disconnect}/>}
-        <Connections agents={installed} scan={scan} scanning={scanning}/>
+        <Connections setup={setup} catalogs={catalogs} first={loaded&&!projects.length}
+          locked={!!channels.ollama?.conn||director.session?.agent==='ollama'||board.running.some(j=>j.spec.agent==='ollama')}
+          busy={director.busy||switching} current={director.provider}
+          choose={async(id,model)=>{await director.choose(id,model);setTab('director')}}/>
         <UsageButton ledger={ledger} projectName={active?.name??'New concept'} totals={totals} activeProjectId={pid} models={(tab==='director'?director.session:conn)?.models??[]} currentModel={tab==='director'?director.session?.current_model??null:current.current.model??null} onSelectProject={switchProject}/>
       </div>
     </header>
@@ -425,7 +419,7 @@ export default function App(){
       <main className="stage">
         {error&&<button className="deck-error" onClick={()=>setError('')}>{error} ×</button>}
         {tab==='director'?(loaded?<DirectorChat index={index} refresh={refresh} builds={builds} key={pid??0} director={director} project={active} art={art}
-          detected={index?.profile.engine??board.profile.engine} models={catalogs} connectModels={canConnect&&!switching&&!pending?connectBuiltins:undefined} working={board.running.some(j=>j.spec.role==='branding')}
+          detected={index?.profile.engine??board.profile.engine} models={catalogs} connectModels={()=>setup.setOpen(true)} working={board.running.some(j=>j.spec.role==='branding')}
           assign={assign} create={newProject} rescan={scan} scanning={scanning}/>:<div className="previewloading">Opening Director…</div>):
           tab==='map'||tab==='verify'?(!active?<div className="game-page"><h1>Open an existing game</h1><button className="launch" onClick={importGame}>Import game</button></div>:!index?<div className="game-page">Indexing project… <button className="deck-btn" onClick={refresh}>Retry</button></div>:
           tab==='map'?<GameMap key={pid} game={index} refresh={refresh} checks={checks} jobs={board.rows} go={go} draft={assign} adapter={adapter} configure={configureAdapter} locked={!!channels.imported?.conn||!!channels.imported?.connecting||board.running.some(j=>j.spec.agent==='imported')}/>:
@@ -438,7 +432,7 @@ export default function App(){
               {active&&<TeamReview key={active.id} team={team} project={active.name} engine={board.profile.engine} send={sendTurn}/>}
             </div>
             {conn?<SessionBar conn={conn} current={current.current} policy={policy} onConfig={configure} onPolicy={p=>configure('host',p)}/>:
-            <AgentsPanel agents={agents.filter(a=>!channels[a.id]?.conn)} probes={{}} scanning={scanning} connecting={agents.filter(a=>channels[a.id]?.connecting).map(a=>a.id)} canConnect={!!active&&!switching} onConnect={connect} onRescan={scan}/>}
+            <AgentsPanel agents={agents.filter(a=>!channels[a.id]?.conn)} probes={{}} scanning={scanning} connecting={agents.filter(a=>channels[a.id]?.connecting).map(a=>a.id)} canConnect={!!active&&!switching} onConnect={connect} onSetup={setup.show} onRescan={scan}/>}
             {current.error&&<div className="deck-error provider-error"><span>{names[focus]} · {current.error}</span><button className="deck-btn" disabled={current.connecting} onClick={()=>void connect(focus)}>Retry</button></div>}
             {perms.map(p=><PermCard key={p.requestId} perm={p} onRespond={respond}/>)}
           </>}

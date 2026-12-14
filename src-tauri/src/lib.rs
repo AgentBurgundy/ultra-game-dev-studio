@@ -1,5 +1,7 @@
 pub mod acp;
 pub mod detect;
+mod ollama;
+mod provider_setup;
 pub mod files;
 mod sources;
 pub mod media;
@@ -229,7 +231,8 @@ async fn scan_agents(
     for a in &agents {
         let record = cached.iter().find(|r| r.id == a.id);
         let age = record.map(|r| now - r.probed_at).unwrap_or(-1);
-        let due = probe_is_due(a.installed, disabled, record.is_some(), age, max_age_seconds);
+        let due = matches!(a.id.as_str(),"mcode"|"codex"|"claude")
+            && probe_is_due(a.installed, disabled, record.is_some(), age, max_age_seconds);
 
         if !due {
             probes.push(ProbeState {
@@ -302,7 +305,7 @@ async fn acp_connect(
     opts.permission_mode = Some("default".into());
     opts.effort.get_or_insert_with(|| "medium".into());
     manager.set_policy("ask").await;
-    manager.connect(sink, opts).await
+    manager.connect_for(&store,sink,opts).await
 }
 
 #[tauri::command]
@@ -314,7 +317,7 @@ async fn director_connect(
     project_id: i64,
     model: Option<String>,
 ) -> Result<acp::ConnectInfo, String> {
-    if !matches!(agent_id.as_str(), "codex" | "claude" | "mcode") {
+    if !detect::BUILTINS.contains(&agent_id.as_str()) {
         return Err("Choose an installed Director provider.".into());
     }
     // Zero is the pre-project sketchbook. Project row IDs start at one.
@@ -329,12 +332,13 @@ async fn director_connect(
     let manager = providers.chat("director")?;
     manager.set_policy("deny").await;
     let sink = std::sync::Arc::new(acp::ProviderSink(app, "director".into(), project_id));
+    let mode=if matches!(agent_id.as_str(),"deepseek"|"ollama"){"plan"}else{"default"};
     let opts = acp::ConnectOptions {
         agent_id, project_id, model, cwd: dir.display().to_string(),
-        effort: Some("medium".into()), permission_mode: Some("default".into()),
+        effort: Some("medium".into()), permission_mode: Some(mode.into()),
         context_window: None, command_override: None,
     };
-    tokio::time::timeout(std::time::Duration::from_secs(60), manager.connect(sink, opts))
+    tokio::time::timeout(std::time::Duration::from_secs(60), manager.connect_for(&store,sink,opts))
         .await.map_err(|_| "Director connection timed out. Check the provider's sign-in.".to_string())?
 }
 
@@ -342,7 +346,7 @@ async fn director_connect(
 #[tauri::command]
 async fn chat_sessions(providers: tauri::State<'_, Providers>, project_id: i64) -> Result<Vec<String>, String> {
     let mut live = Vec::new();
-    for id in ["director", "codex", "claude", "mcode", "imported"] {
+    for id in ["director","imported"].into_iter().chain(detect::BUILTINS) {
         if providers.chat(id)?.connected_to(project_id).await { live.push(id.to_string()); }
     }
     Ok(live)
@@ -658,6 +662,10 @@ pub fn run() {
             cancel_job,
             answer_job,
             detect_agents,
+            provider_setup::provider_catalog,
+            provider_setup::provider_guide,
+            provider_setup::saved_ollama,
+            provider_setup::configure_ollama,
             account_status,
             scan_agents,
             probe_agent,

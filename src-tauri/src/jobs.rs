@@ -66,6 +66,7 @@ fn overlaps(a:&[String],b:&[String])->bool{
 fn advisory(id:&str)->bool{matches!(id,"orchestrator"|"review"|"import")}
 fn permission_mode(spec:&Spec,auto_review:bool)->&'static str{
     match spec.agent.as_str(){
+        "deepseek"|"ollama" if advisory(&spec.role)=>"plan",
         "codex" if !advisory(&spec.role)=>"workspace-write",
         "claude" if auto_review && !advisory(&spec.role) && !spec.scope.trim().is_empty()=>"auto",
         _=>"default",
@@ -147,7 +148,7 @@ impl Live {
             let opts=ConnectOptions{agent_id:spec.agent.clone(), project_id:spec.project_id,
                 cwd, model:spec.model.clone(),
                 effort:Some(spec.effort.clone()),permission_mode:Some(permissions.into()),context_window:None,command_override:crate::workspace::override_for(store,spec.project_id,&spec.agent)?};
-            let info = self.manager.connect(Arc::new(Feed(Arc::downgrade(self))),opts).await?;
+            let info = self.manager.connect_for(store,Arc::new(Feed(Arc::downgrade(self))),opts).await?;
             {
                 let mut j=self.job.lock().unwrap();
                 j.status="running".into();
@@ -247,6 +248,9 @@ impl EventSink for Feed {
 #[derive(Default)]
 pub struct Hub(Mutex<HashMap<i64,Arc<Live>>>);
 impl Hub {
+    pub fn using_provider(&self,id:&str)->bool{
+        self.0.lock().map_or(true,|active|active.values().any(|live|live.job.lock().unwrap().spec.agent==id))
+    }
     pub fn busy(&self)->bool{self.0.lock().map_or(true,|active|!active.is_empty())}
     pub fn remove_projects(&self,store:&Store,ids:&[i64])->Result<(),String>{
         let active=self.0.lock().map_err(|e|e.to_string())?;
@@ -270,7 +274,7 @@ impl Hub {
         if spec.inputs.len()>12||spec.inputs.iter().any(|p|p.len()>300){return Err("Invalid project attachments.".into())}
         if spec.goal.trim().is_empty() || spec.goal.len()>10000 || spec.prompt.trim().is_empty() || spec.prompt.len()>40000 ||
             spec.scope.len()>1500 || spec.role.len()>64 || spec.engine.len()>64 || spec.effort.len()>64 || spec.model.as_ref().is_some_and(|m|m.len()>250) ||
-            !matches!(spec.agent.as_str(),"mcode"|"codex"|"claude"|"imported") {
+            (spec.agent!="imported" && !crate::detect::BUILTINS.contains(&spec.agent.as_str())) {
             return Err("Check the provider, goal and brief length.".into());
         }
         crate::workspace::override_for(store,spec.project_id,&spec.agent)?;

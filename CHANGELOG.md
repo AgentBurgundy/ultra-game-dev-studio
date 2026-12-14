@@ -8,6 +8,9 @@ All notable changes to Ultra Game Dev Studio. The format follows
 
 ### Added
 
+- Connect Grok, Gemini, DeepSeek and a local or network Ollama server to the Director, individual chats and team assignments.
+- Discover installed agents on first launch, check configured connections without a prompt and choose models in **AI providers**.
+
 - Pair an iPhone or Android phone over trusted home Wi-Fi, a temporary Cloudflare tunnel or Tailscale. Chat with the Director, manage a build, handle one-time requests, review concept art and see playtest screenshots.
 
 - Attach images, audio, documents, scripts and GLBs in Director or individual agent chats. Paste screenshots or drop files directly into the message box.

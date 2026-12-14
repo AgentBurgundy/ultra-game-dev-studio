@@ -5,6 +5,9 @@ import {Mobile,PairCode,pairingLink} from '../ui/src/Mobile';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {PlanningCard} from '../ui/src/PlanningCard';
 import {TeamModels} from '../ui/src/TeamModels';
+import {Connections} from '../ui/src/Connections';
+import {builtinNames,canDiscover,hostTool,loginCommand} from '../ui/src/providerSetup';
+import {chooseModel} from '../ui/src/modelRouting';
 import {DirectorPlan} from '../ui/src/director';
 import {strict as assert} from 'node:assert';
 import {useAttachments} from '../ui/src/AttachmentTray';
@@ -18,6 +21,23 @@ import {nextSteps} from '../ui/src/iteration';
 import {rigExample} from './rig-fixture.mjs';
 
 const render=renderToStaticMarkup;
+const discovered=Object.entries(builtinNames).map(([id,name])=>({id,name,installed:id!=='deepseek',auth:'unknown'}));
+const welcome=render(<Connections setup={{open:true,agents:discovered,links:{},automatic:true}}
+  catalogs={{grok:{models:['test']}}} first current="grok"/>);
+for(const label of ['Connect your AI','1 ready','Codex','Claude Code','MiniMax','DeepSeek','Grok','Gemini','Ollama',
+  'Add server','>Choose<','>Connect<','Install OpenCode','Automatically connect configured providers'])assert.ok(welcome.includes(label),label);
+assert.equal(hostTool('gemini'),'Antigravity CLI');
+assert.equal(loginCommand('gemini',{acp:'gemini --acp'}),'gemini');
+for(const [auth,expected] of [['signed out',false],['unknown',false],['signed in',true],['configured',true]]){
+  assert.equal(canDiscover({id:'grok',installed:true,auth},null),expected);
+}
+const serverAgent={id:'ollama',auth:'unknown',installed:true};
+assert.equal(canDiscover(serverAgent,null),false);
+assert.equal(canDiscover(serverAgent,{url:'http://nas',models:['a']}),true);
+const localDirector={agent:'ollama',model:'studio-ollama/local'};
+const cloud=[{id:'cloud',models:['flagship'],connected:true,hints:{}}];
+assert.equal(chooseModel('code',{},cloud,localDirector).model,localDirector.model);
+assert.equal(chooseModel('code',{team:'best'},cloud,localDirector).agent,'cloud');
 const web=render(<PlanningCard initial={{release:'Web',engine:'Unity'}} action="Start build"/>);
 assert.ok(web.includes("Where should the web version live?") && web.includes("Play will look for a Unity Web export.")&&!web.includes("Which desktop systems"));
 const steam=render(<PlanningCard initial={{release:'Steam',engine:'Unity'}} action="Start build"/>);

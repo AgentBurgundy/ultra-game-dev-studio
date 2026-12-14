@@ -14,7 +14,7 @@ export function TeamModels({id,providers,director,connect}:{id:number;providers:
     try{writeRouting(id,next);setPolicy(next);setError('')}catch{setError('Could not save model settings.')}
   }
   function picker(key:string,label:string){
-    const value=policy[key]||(key==='team'?'best':'');
+    const value=policy[key]||(key==='team'?(director.agent==='ollama'?'director':'best'):'');
     const options=providers.flatMap(p=>[null,...p.models].map(model=>({id:optionId(p.id,model),name:p.name+' · '+(model||'Provider default')})));
     return <select aria-label={label+' model'} value={value} onChange={e=>change(key,e.target.value)}>
       {key!=='team'&&<option value="">Use team setting</option>}
@@ -26,6 +26,7 @@ export function TeamModels({id,providers,director,connect}:{id:number;providers:
   }
   return <div className="details-scroll model-settings">
     <label>Team default{picker('team','Team default')}</label>
+    {director.agent==='ollama'&&<p>New assignments follow Ollama by default. Best available and saved overrides can send project context to other providers.</p>}
     <label>Claude permissions
       <select aria-label="Claude permissions" value={policy.claudeReview||'auto'} onChange={e=>change('claudeReview',e.target.value)}>
         <option value="auto">Auto review</option>
@@ -36,7 +37,7 @@ export function TeamModels({id,providers,director,connect}:{id:number;providers:
     <p>Best available favors flagship models and a match for the assignment. It uses provider descriptions and model names. This is an estimate. Stronger models may cost more.</p>
     <p>Without a clear choice, the team follows the Director. Ranking uses connected providers and models seen in this project from signed-in providers.</p>
     <strong>{providers.filter(p=>p.connected).map(p=>p.name).join(' · ')||'Waiting for model lists'}</strong>
-    {connect&&<button className="deck-btn" onClick={connect}>Connect installed providers</button>}
+    {connect&&<button className="deck-btn" onClick={connect}>Manage AI providers</button>}
     <p>Changes apply to the next assignments, including waiting tasks. Director chat keeps its own selector.</p>
     {error&&<p role="alert">{error}</p>}
     <div><button className="deck-btn" aria-pressed={focus==='all'} onClick={()=>setFocus('all')}>All roles</button>

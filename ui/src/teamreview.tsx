@@ -9,13 +9,14 @@ const roles = {
 type Role=keyof typeof roles;
 type Member={id:string;name:string;model:string;status:string;ready:boolean};
 type Props={team:Member[];project:string;engine:string;send:(id:string,text:string)=>void};
-const initial:Record<string,Role>={claude:'world',codex:'code',mcode:'review'};
+const initial:Record<string,Role>={claude:'world',codex:'code',mcode:'review',grok:'review',gemini:'world',deepseek:'code',ollama:'review'};
 
 export function TeamReview({team,project,engine,send}:Props){
   const modal=useRef<HTMLDialogElement>(null);
   const [goal,setGoal]=useState('');
   const [assigned,setAssigned]=useState(initial);
-  const ready=team.length===3&&team.every(m=>m.ready);
+  const reviewers=team.filter(m=>m.ready);
+  const ready=reviewers.length>=2;
   function brief(id:string){
     const [label,rule]=roles[assigned[id]];
     return [
@@ -29,7 +30,7 @@ export function TeamReview({team,project,engine,send}:Props){
   function launch(){
     if(!ready||!goal.trim())return;
     modal.current?.close();
-    for(const member of team)send(member.id,brief(member.id));
+    for(const member of reviewers)send(member.id,brief(member.id));
   }
   return <>
     <button className="team-trigger" onClick={()=>modal.current?.showModal()}>Team review</button>
@@ -37,7 +38,7 @@ export function TeamReview({team,project,engine,send}:Props){
       <div className="inspector-body brief-form">
         <button className="deck-x" aria-label="Close review" onClick={()=>modal.current?.close()}>×</button>
         <h2>Team review</h2>
-        <p>{project} · Each provider gets one prompt in its current session. The replies appear in separate chat tabs. This uses model credits.</p>
+        <p>{project} · Each ready provider gets one prompt in its current session. The replies appear in separate chat tabs. This uses model credits.</p>
         <label>What should the player experience?
           <textarea rows={3} maxLength={2500} value={goal} onChange={e=>setGoal(e.target.value)}
             placeholder="A new player should hook a car and reach the yard in 90 seconds."/>
@@ -50,8 +51,8 @@ export function TeamReview({team,project,engine,send}:Props){
           </select>
         </div>)}
         <details><summary>Preview prompts</summary>{team.map(m=><div key={m.id}><strong>{m.name}</strong><pre>{brief(m.id)}</pre></div>)}</details>
-        {!ready&&<p>Connect all three providers and finish any active turns first.</p>}
-        <button className="launch" disabled={!ready||!goal.trim()} onClick={launch}>Run 3 reviews</button>
+        {!ready&&<p>Open at least two direct chats and finish any active turns first.</p>}
+        <button className="launch" disabled={!ready||!goal.trim()} onClick={launch}>Run {reviewers.length} reviews</button>
       </div>
     </dialog>
   </>;

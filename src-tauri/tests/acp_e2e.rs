@@ -156,6 +156,64 @@ async fn wait_event(rx: &mut UnboundedReceiver<(String, Value)>, name: &str) -> 
 // ---- connect ----------------------------------------------------------------
 
 #[tokio::test]
+async fn grok_and_gemini_use_their_advertised_session_controls() {
+    for (id,effort) in [("grok","reasoning_effort"),("gemini","thought_level")] {
+        let dir=workdir(&format!("session-{id}"));
+        let log=dir.join("wire.jsonl");
+        let cfg=write_config(&dir,json!({"dialect":id,"models":["basic","full"],"log":log}));
+        let mgr=AcpManager::default();
+        let (sink,_)=recorder();
+        let s=store(&dir);
+        let project=s.create_project(id,"C:/work").unwrap();
+        let mut o=opts(project.id,"C:/work",agent_command(&cfg));
+        o.agent_id=id.into();
+        o.permission_mode=Some("default".into());
+        o.effort=Some("high".into());
+        o.model=Some("full".into());
+        let info=connect_ok(&mgr,sink,o).await;
+        assert_eq!(info.models,["basic","full"]);
+        assert!(info.applied.contains(&format!("{effort}=high")));
+        assert_eq!(info.applied.contains(&"mode=default".to_string()),id=="gemini");
+        assert!(requests(&read_log(&log),"session/prompt").is_empty());
+        assert_eq!(prompt_ok(&mgr,"test",&s,&pricing()).await.model,"full");
+        mgr.disconnect().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn opencode_pins_the_provider_and_rejects_cross_provider_overrides(){
+    let dir=workdir("opencode-models");
+    let s=store(&dir);
+    let project=s.create_project("example","C:/work").unwrap();
+    let server=serde_json::from_value(json!({"url":"http://nas.local:11434","models":["code:q4","code:q8"]})).unwrap();
+    s.set_ollama(Some(&server)).unwrap();
+    for (id,prefix,role) in [("deepseek","deepseek","plan"),("ollama","studio-ollama","build")]{
+        let models=[format!("{prefix}/code:q4"),format!("{prefix}/code:q8")];
+        let log=dir.join(format!("{id}.jsonl"));
+        let cfg=write_config(&dir,json!({"dialect":"opencode","expectedProvider":prefix,"log":log,
+            "expectedServer":"http://nas.local:11434/v1","models":["unrelated/default",models[0],models[1],"other/model"]}));
+        let mgr=AcpManager::default();
+        let (sink,_)=recorder();
+        let mut o=opts(project.id,"C:/work",agent_command(&cfg));
+        o.agent_id=id.into();
+        o.permission_mode=Some(role.into());
+        o.effort=Some("medium".into());
+        let info=mgr.connect_for(&s,sink.clone(),o.clone()).await.unwrap();
+        assert_eq!(info.models,models);
+        assert_eq!(info.current_model,Some(models[0].clone()));
+        assert!(info.applied.contains(&format!("mode={role}")));
+        assert!(!info.settings.to_string().contains("unrelated"));
+        assert!(mgr.set_config("model","other/model").await.is_err());
+        mgr.set_config("model",&models[1]).await.unwrap();
+        assert_eq!(prompt_ok(&mgr,"example",&s,&pricing()).await.model,models[1]);
+        mgr.disconnect().await.unwrap();
+        o.model=Some("other/model".into());
+        assert!(mgr.connect_for(&s,sink,o).await.is_err());
+        assert_eq!(requests(&read_log(&log),"session/prompt").len(),1);
+    }
+}
+
+#[tokio::test]
 async fn claude_auto_unavailable_reverts_to_manual_no_bypass() {
     for (name,config) in [
         ("rejected", json!({"rejectConfigValues":["auto"]})),

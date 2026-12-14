@@ -10,6 +10,10 @@ export const AGENT_TINT: Record<string, string> = {
   mcode: '#7c9cff',
   claude: '#e08b5b',
   codex: '#4ec9a5',
+  grok: '#dedbf7',
+  gemini: '#8db8ff',
+  deepseek: '#779dff',
+  ollama: '#f6ca81',
 };
 export const tintFor = (id: string) => AGENT_TINT[id] ?? '#8b94a3';
 

@@ -104,6 +104,7 @@ export function AgentsPanel({
   connecting,
   canConnect,
   onConnect,
+  onSetup,
   onRescan,
 }: {
   agents: AgentStatus[];
@@ -112,6 +113,7 @@ export function AgentsPanel({
   connecting: string[];
   canConnect: boolean;
   onConnect: (id: string) => void;
+  onSetup: (id:string) => void;
   onRescan: () => void;
 }) {
   return (
@@ -135,6 +137,7 @@ export function AgentsPanel({
         const probe = probes[a.id];
         const checked = !!probe?.checked;
         const state = !a.installed ? 'bad' : checked ? (probe!.ok ? 'good' : 'warn') : 'idle';
+        const setup=!a.installed||a.auth==='signed out'||(a.id==='ollama'&&a.auth!=='configured');
         return (
           <article
             className="agentcard"
@@ -178,12 +181,12 @@ export function AgentsPanel({
             <div className="agentactions">
               <button
                 className="btn primary"
-                disabled={!a.installed || connecting.includes(a.id) || !canConnect}
-                onClick={() => onConnect(a.id)}
-                title={canConnect ? 'Start an ACP session' : 'Select a project first'}
+                disabled={connecting.includes(a.id) || !setup&&!canConnect}
+                onClick={() => setup?onSetup(a.id):onConnect(a.id)}
+                title={setup?'Open AI providers':canConnect ? 'Start a direct chat' : 'Select a project first'}
               >
                 <Icon d={ICONS.plug} size={13} />
-                {connecting.includes(a.id) ? 'Connecting…' : 'Connect'}
+                {connecting.includes(a.id) ? 'Connecting…' : setup?'Set up':'Connect'}
               </button>
             </div>
           </article>
@@ -303,10 +306,11 @@ export function SessionBar({
       {conn.settings?.filter(s=>['thinkingEffort','contextWindow','permissionMode','mode','effort','thought_level','reasoning_effort'].includes(s.id)).map(s=>{
         const options=choiceValues(s.options);
         if(!options.length)return null;
-        return <Field key={s.id} label={s.id==='thinkingEffort'?'Effort':(s.id==='permissionMode'||s.id==='mode')?'Agent permissions':s.id==='contextWindow'?'Context':s.id}>
+        const mode=s.id==='mode'&&['deepseek','ollama'].includes(conn.agent);
+        return <Field key={s.id} label={mode?'OpenCode agent':(s.id==='permissionMode'||s.id==='mode')?'Agent permissions':s.id==='contextWindow'?'Context':'Effort'}>
           <select value={current[s.id]??s.currentValue} onChange={e=>onConfig(s.id,e.target.value)}>
             {!options.includes(current[s.id]??s.currentValue)&&<option>{current[s.id]??s.currentValue}</option>}
-            {options.map(v=><option key={v} value={v}>{v}</option>)}
+            {options.filter(v=>!mode||['build','plan'].includes(v)).map(v=><option key={v} value={v}>{v}</option>)}
           </select>
         </Field>
       })}

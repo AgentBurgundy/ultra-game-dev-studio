@@ -33,6 +33,9 @@ impl Pricing {
         if let Some(p) = self.prices.get(&lower) {
             return Some(p);
         }
+        // A server's local tag can contain a cloud model's name without
+        // sharing that provider's pricing.
+        if lower.starts_with(crate::ollama::PREFIX) { return None; }
         // Match on a contained key, e.g. "anthropic/claude-opus-5-5".
         self.prices.iter().find(|(k, _)| lower.contains(k.as_str())).map(|(_, v)| v)
     }

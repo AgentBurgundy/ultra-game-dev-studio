@@ -1,0 +1,97 @@
+import {useEffect,useRef,useState} from 'react';
+import {call} from './game';
+import type {AgentStatus,ConnectInfo} from './types';
+
+export const builtinNames:Record<string,string>={codex:'Codex',claude:'Claude Code',mcode:'MiniMax',grok:'Grok',gemini:'Gemini',deepseek:'DeepSeek',ollama:'Ollama'};
+export type Server={url:string;models:string[]};
+export type Link={info?:ConnectInfo;busy?:boolean;error?:string};
+export const hostTool=(id:string,a?:AgentStatus)=>({
+  codex:'Codex CLI',claude:'Claude Code',mcode:'MiniMax Code',grok:'Grok Build',
+  gemini:a?.acp==='gemini --acp'?'Gemini CLI':'Antigravity CLI',deepseek:'OpenCode',ollama:'OpenCode'
+}[id]||id);
+export const loginCommand=(id:string,a?:AgentStatus)=>({
+  codex:'codex login',claude:'claude auth login',mcode:'mcode login',grok:'grok login',
+  gemini:a?.acp==='gemini --acp'?'gemini':'agy login',deepseek:'opencode auth login deepseek'
+}[id]||'');
+export function canDiscover(a:AgentStatus,server:Server|null){
+  return a.installed&&a.id!=='imported'&&a.auth!=='signed out'&&(
+    a.id==='ollama'?!!server:a.auth==='signed in'||a.auth==='configured');
+}
+export function accountLabel(agent?:AgentStatus){
+  if(!agent||agent.auth==='checking')return 'Checking…';
+  if(!agent.installed)return 'Not installed';
+  if(agent.id==='ollama')return agent.auth==='configured'?'Server saved':'No server';
+  if(agent.auth.startsWith('signed in'))return 'Signed in';
+  if(agent.auth==='signed out')return 'Signed out';
+  if(agent.auth==='configured')return 'Configured';
+  return 'Sign-in unknown';
+}
+const autoKey='studio-discover-providers';
+export function useProviderSetup(){
+  const [agents,setAgents]=useState<AgentStatus[]>([]);
+  const [links,setLinks]=useState<Record<string,Link>>({});
+  const [server,setServer]=useState<Server|null>(null);
+  const [scanning,setScanning]=useState(false);
+  const [error,setError]=useState('');
+  const [automatic,setAutomatic]=useState(()=>localStorage.getItem(autoKey)!=='off');
+  const [open,setOpen]=useState(false);
+  const [details,setDetails]=useState('');
+  const seq=useRef(0);
+  const checking=useRef(new Set<string>());
+  const checkingScan=useRef(false);
+  const update=(id:string,status:Link)=>setLinks(old=>({...old,[id]:status}));
+  async function check(id:string,automatic=false){
+    if(checking.current.has(id))return;
+    checking.current.add(id);
+    update(id,{busy:true});
+    try{
+      const info=await call<ConnectInfo>('provider_catalog',{id,automatic});
+      update(id,{info});
+      setAgents(old=>old.map(a=>a.id===id?{...a,catalogReady:true,auth:a.auth==='signed out'?'unknown':a.auth}:a));
+    }catch(e){update(id,{error:String(e)})}
+    finally{checking.current.delete(id)}
+  }
+  async function scan(auto=automatic){
+    if(checkingScan.current||checking.current.size)return;
+    checkingScan.current=true;
+    const ticket=++seq.current;
+    setScanning(true);setError('');
+    try{
+      const [detected,saved]=await Promise.all([call<AgentStatus[]>('detect_agents',{}),call<Server|null>('saved_ollama',{}).catch(()=>null)]);
+      if(ticket!==seq.current)return;
+      setServer(saved);
+      setLinks({});
+      setAgents(detected.map(a=>a.installed?{...a,auth:'checking'}:a));
+      await Promise.all(detected.filter(a=>a.installed).map(async a=>{
+        let auth=await call<string>('account_status',{id:a.id}).catch(()=>'unknown');
+        if(ticket!==seq.current)return;
+        if(a.id==='ollama'&&saved)auth='configured';
+        setAgents(old=>old.map(agent=>agent.id===a.id?{...a,auth}:agent));
+        if(auto&&canDiscover({...a,auth},saved)){
+          if(a.id==='ollama'&&saved){
+            try{
+              update(a.id,{busy:true});
+              setServer(await call<Server>('configure_ollama',{url:saved.url}));
+            }catch(e){update(a.id,{error:String(e)});return}
+          }
+          await check(a.id,true);
+        }
+      }));
+    }catch(e){setError(String(e))}
+    finally{checkingScan.current=false;setScanning(false)}
+  }
+  async function configure(url:string|null){
+    const saved=await call<Server|null>('configure_ollama',{url});
+    setServer(saved);update('ollama',{});
+    setAgents(old=>old.map(a=>a.id==='ollama'?{...a,catalogReady:false,auth:saved?'configured':'unknown'}:a));
+    if(saved&&agents.some(a=>a.id==='ollama'&&a.installed))await check('ollama');
+  }
+  function auto(value:boolean){
+    localStorage.setItem(autoKey,value?'on':'off');setAutomatic(value);
+    if(value)void scan(true);
+  }
+  useEffect(()=>{void scan()},[]);
+  function show(id:string){setDetails(id);setOpen(true)}
+  return {agents,links,server,error,open,setOpen,details,setDetails,show,automatic,auto,scanning,configure,check,scan:()=>void scan()};
+}
+export type ProviderSetup=ReturnType<typeof useProviderSetup>;

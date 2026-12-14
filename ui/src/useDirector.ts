@@ -121,8 +121,9 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     setThread(load(id));setProvided(loadArt(id));
     setError('');setStorageError('');setPartial('');setPending('');setSession(null);setPhase('idle');
   }
-  const available=agents.filter(a=>a.installed&&a.id!=='imported');
-  const ready=available.filter(a=>a.drivable!==false&&a.auth?.startsWith('signed in'));
+  const available=agents.filter(a=>a.installed&&a.id!=='imported'&&(a.id!=='ollama'||a.auth==='configured'||a.catalogReady));
+  const verified=available.filter(a=>a.catalogReady);
+  const ready=verified.length?verified:available.filter(a=>a.drivable!==false&&a.auth?.startsWith('signed in'));
   const fallback=ready.length?ready:available.filter(a=>a.drivable!==false&&a.auth!=='signed out');
   const provider=thread.provider||session?.agent||fallback.find(a=>a.id==='codex')?.id||fallback[0]?.id||available[0]?.id||'';
   const selected=available.find(a=>a.id===provider);

@@ -19,7 +19,8 @@ import './deck.css';
 const invoke=(cmd:string,args:object)=>window.__TAURI__.core.invoke(cmd,args);
 const tone=(c:string)=>({'--tone':c} as CSSProperties);
 const empty:Profile={engine:'Auto',markers:[],checks:[]};
-const nameOf=(id:string)=>({claude:'Claude Code',codex:'Codex',mcode:'MiniMax Code',imported:'Imported ACP'}[id]??id);
+import {builtinNames} from './providerSetup';
+const nameOf=(id:string)=>id==='imported'?'Imported ACP':builtinNames[id]??id;
 const when=(n:number)=>new Date(n*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
 const arrow='M6 12h12m-5-5 5 5-5 5';
 const settings='M4 7h10m4 0h2M4 17h2m4 0h10M14 4v6h4V4zM6 14v6h4v-6z';
@@ -227,7 +228,7 @@ function LaunchForm({git,initial,project,agents,profile,notes,models,rows,engine
  const specialist=roleOf(role==='auto'?suggest(goal):role);
  const [target,setTarget]=useState(initial.engine??engine);
  const [scope,setScope]=useState(initial.scope);
- const installed=agents.filter(a=>a.installed);
+ const installed=agents.filter(a=>a.installed&&a.auth!=='signed out'&&(a.id!=='ollama'||a.auth==='configured'));
  const last=localStorage.getItem('worker-'+project.id+'-'+specialist.id);
  const [pick,setPick]=useState(initial.agent??'');
  const agent=pick||(installed.some(a=>a.id===last)?last:installed[0]?.id) || '';
@@ -236,7 +237,7 @@ function LaunchForm({git,initial,project,agents,profile,notes,models,rows,engine
  const [override,setOverride]=useState<string|null>(null);
  const [advanced,setAdvanced]=useState(false);
  const provider=models[agent];
- const options=provider?.models??rows.find(j=>j.spec.agent===agent&&j.models.length)?.models??[];
+ const options=provider?.models??(agent==='ollama'?[]:rows.find(j=>j.spec.agent===agent&&j.models.length)?.models??[]);
  const selectedModel=options.includes(model)?model:'';
  const effortField=provider?.settings?.find(s=>['thinkingEffort','effort','reasoning_effort','thought_level'].includes(s.id));
  const choices=choiceValues(effortField?.options);
@@ -260,7 +261,7 @@ function LaunchForm({git,initial,project,agents,profile,notes,models,rows,engine
     <div className="fields"><label>Specialist<select value={role} onChange={e=>{setRole(e.target.value);setLevel('');setModel('');setOverride(null)}}>
       <option value="auto">Auto · {specialist.name}</option>{ROLES.map(r=><option value={r.id} key={r.id}>{r.name}</option>)}
     </select></label>
-    <label>Run with<select value={agent} onChange={e=>{setPick(e.target.value);setModel('');setLevel('')}}>{!installed.length&&<option value="">No CLI found</option>}{agents.map(a=><option key={a.id} value={a.id} disabled={!a.installed}>{a.name}{a.installed?'':' · missing'}</option>)}</select></label></div>
+    <label>Run with<select value={agent} onChange={e=>{setPick(e.target.value);setModel('');setLevel('')}}>{!installed.length&&<option value="">Choose a provider</option>}{agents.map(a=><option key={a.id} value={a.id} disabled={!installed.includes(a)}>{a.name}{installed.includes(a)?'':' · needs setup'}</option>)}</select></label></div>
     {writable&&<label>File scope <small>Optional · comma-separated paths</small><input placeholder="e.g. src/player, tests/jump.ts" value={specialist.id==='branding'?area:scope} readOnly={specialist.id==='branding'||specialist.id==='concept'} maxLength={500} onChange={e=>{setScope(e.target.value);setOverride(null)}}/></label>}
     <p>{writable?(area?'Overlapping task assignments will be blocked.':'Without a scope, this task reserves the whole project for edits.'):'This role is instructed to inspect only.'} Scope is guidance for the CLI. Review tool requests before approving.</p>
     {git&&writable&&<label className="inline-option"><input type="checkbox" checked={isolate} onChange={e=>setIsolate(e.target.checked)}/>Use a detached Git worktree · clean baseline required</label>}
@@ -276,7 +277,7 @@ function LaunchForm({git,initial,project,agents,profile,notes,models,rows,engine
       {override!==null&&<button className="example" onClick={()=>setOverride(null)}>Restore automatic prompt</button>}
       <p>Updating your assignment, engine, scope or role regenerates this prompt.</p>
     </details>
-    {!installed.length&&<p className="advisory">Install a supported agent CLI, sign in and rescan from Direct chat.</p>}
+    {!installed.length&&<p className="advisory">Open AI providers in the top bar to connect an agent.</p>}
     <div className="deck-actions"><small>One agent session</small><button className="launch" disabled={!valid} onClick={submit}><Icon d={send}/>{starting?'Launching…':'Launch agent'}</button></div>
  </div>
 }

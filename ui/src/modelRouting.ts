@@ -26,11 +26,12 @@ function catalogHints(options:ConfigChoice[],hints:Record<string,string>){
   }
 }
 export function providers(agents:AgentStatus[],live:Record<string,ConnectInfo>,rows:Job[],director:string):Provider[]{
-  return agents.filter(a=>a.installed&&a.id!=='imported'&&a.auth!=='signed out'&&a.drivable!==false).map(a=>{
+  return agents.filter(a=>a.installed&&a.id!=='imported'&&a.auth!=='signed out'&&a.drivable!==false&&
+    (a.id!=='ollama'||a.auth==='configured'||!!live[a.id])).map(a=>{
     const session=live[a.id];
     // A failed turn can still have a successful model handshake. Retain
     // that catalog for explicit overrides after restart. Live IDs win.
-    const known=rows.filter(j=>j.spec.agent===a.id&&j.models?.length);
+    const known=a.id==='ollama'?[]:rows.filter(j=>j.spec.agent===a.id&&j.models?.length);
     const recent=known.find(j=>j.outcome||j.status==='running'||j.session_model);
     const connected=!!session||(a.id===director||a.auth==='signed in')&&known.some(j=>j.outcome||j.status==='running');
     const hints={...(session?session.model_hints:recent?.model_hints)};
@@ -74,7 +75,8 @@ function sameFamilyOrder(a:string,b:string){
   return stem(a)===stem(b)?b.localeCompare(a,'en',{numeric:true}):0;
 }
 export function chooseModel(role:string,policy:Routing,available:Provider[],director:Selection):Route{
-  const preference=policy[role]||policy.team||'best';
+  // A private server should not silently opt a project into cloud routing.
+  const preference=policy[role]||policy.team||(director.agent==='ollama'?'director':'best');
   if(preference==='director')return {...director,reason:'Follow Director'};
   if(preference!=='best'){
     for(const p of available)for(const m of [null,...p.models]){
