@@ -35,6 +35,30 @@ export function iterationKind(input:string){
 }
 export type Iteration=ReturnType<typeof iterationKind>;
 
+// A short go-ahead often follows a long description and an agreement. Keep
+// project history out of the decision to create or replace a playable actor.
+export function existingWork(input:string,lines:{who:string;text:string;planId?:number}[]):{iteration:Iteration;reuseActors:boolean;request:string}{
+  const broad=/^(?:(?:ok(?:ay)?|please|yes|yeah|agreed|go ahead|let['’]?s go)[,!. ]+)*(?:build (?:it|this|that|the game|the build)|implement (?:it|this|that)|make it playable|continue|go ahead|do it|start building|ship it|let['’]?s go|run the team)(?:[,!. ]+(?:now|please|let['’]?s go|go ahead|do it))*['’!., ]*$/i;
+  let request=input.trim();
+  if(broad.test(request)){
+    for(const line of [...lines].reverse()){
+      if(line.planId)break;
+      if(line.who!=='you')continue;
+      const text=line.text.trim();
+      if(!text||broad.test(text)||!text.replace(/\b(?:ok(?:ay)?|yep|yeah|yes|great|sounds good|agreed|do that|please|go for it)\b|[.,!\s]/gi,''))continue;
+      if(!/^(?:why|what|how|should|could we|do we|are you)\b/i.test(text))request=text;
+      break;
+    }
+  }
+  const fresh=/\b(?:from scratch|new (?:\w+ ){0,2}(?:game|project|prototype)|start over)\b/i.test(request);
+  const preserve=/\b(?:keep|reuse|preserve|don['’]?t (?:replace|rebuild)|no new)\b[^.?!]{0,55}\b(?:model|hero|character|rig|player|mesh|avatar)\b/i.test(request);
+  const create=/\b(?:new|replace|rebuild|redo|remodel|redesign|create|generate|make|build|sculpt|model|export|draw|add)\s+(?:(?:a|an|the|my|our|3d|new|standalone|playable|main|player|hero|full[- ]body|custom|animated|rigged|different)\s+){0,6}(?:hero|protagonist|character|avatar|player model|mesh|model|rig|glb)\b|\bcharacter (?:artist|modeler)\b/i.test(request);
+  const reuseActors=preserve||!fresh&&!create;
+  const polish=/\b(?:overhaul|polish|improve|better|too rigid|more fluid|refine|smoother|tune|enhance|upgrade|revamp)\b/i.test(request);
+  const iteration:Iteration=iterationKind(request)??(reuseActors&&(broad.test(input.trim())||polish)?polish?'polish':'change':undefined);
+  return {iteration,reuseActors,request};
+}
+
 export function iterationGuide(kind:Iteration,qa=false){
   if(!kind)return '';
   const base=qa?'Verify the requested change on the updated build. Check the previous gameplay loop for regressions. Distinguish observed results from static checks.':

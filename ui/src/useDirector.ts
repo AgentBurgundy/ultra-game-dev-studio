@@ -171,13 +171,14 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
   }
   const preview=(text:string,planned:boolean,existing:boolean,discuss=false)=>directorAction(text,{
     project:!!project,active:!!builds.active,pending:!!builds.pending,paused:!!builds.paused,
-    started:existing||!!builds.lastBuild||!!builds.active||!!builds.pending,planned
+    started:existing||!!builds.lastBuild||!!builds.active||!!builds.pending,planned,
+    offer:thread.lines[thread.lines.length-1]?.stopOffer
   },discuss);
   async function send(details:Details,engine:string,queued?:string,discuss=false,remoteText?:string){
     if(remoteText&&(thread.draft.trim()||files.length||!project))throw Error('Finish the open desktop draft before sending from your phone.');
     const typed=queued||remoteText||thread.draft.trim();
     const input=typed||(files.length?fileQuestion:'');
-    if(!input||busy||!selected)return;
+    if(!input||busy)return;
     if(!project)queuedConcept=undefined;
     const lines:Line[]=queued?thread.lines.slice(0,-1):[...thread.lines,{who:'you',text:input,files:files.map(f=>f.name)}];
     function showPlan(planId:number,text:string){
@@ -185,6 +186,15 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       update({provider,draft:'',lines:[...lines,{who:'director',text,planId}]});
     }
     const {mode,approve,control}=preview(input,!!details.planning,false,discuss);
+    if(!selected&&!control)return;
+    if(!files.length&&!discuss&&project&&!control&&!approve&&mode==='chat'){
+      const proposal=builds.actorProposal(input);
+      if(proposal){
+        setError('');
+        update({draft:'',lines:[...lines,{who:'director',...proposal}]});
+        return;
+      }
+    }
     if(!files.length&&project&&mode==='chat'&&!control&&!approve){
       const report=activityReply(input,builds.board.running);
       if(report){

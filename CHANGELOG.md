@@ -6,6 +6,11 @@ All notable changes to Ultra Game Dev Studio. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Follow-up requests to polish an existing game reuse the player and rig. Runtime animation work can deliver controller scripts and native tracks. Studio no longer requires a fresh character export for those tasks.
+- Stop a specialist directly in Director chat by role, step or job number. The Director checks the job status before reporting a confirmed stop.
+
 ### Added
 
 - Optional cutscene production with six specialists, editable prompts and a timed storyboard viewer in the Director. Prototypes and first builds skip cutscenes by default.

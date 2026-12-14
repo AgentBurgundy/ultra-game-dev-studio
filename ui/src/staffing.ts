@@ -122,26 +122,28 @@ const characterGame=(s:string)=>coversHero(s)||/\b(?:humanoid|biped|parkour|wall
 
 // Work in persistent slot IDs here. Translate back to human step numbers only
 // after inserting missing specialists, so a resumed job never changes owners.
-export function withStaff(base:Assignment[],plan:Job,staff:Staff|undefined,is3d:boolean,playable:boolean,skipped:number[]=[]):Assignment[]{
+export function withStaff(base:Assignment[],plan:Job,staff:Staff|undefined,is3d:boolean,playable:boolean,skipped:number[]=[],reuseActors=false):Assignment[]{
   if(!staff||!base.length||base.every(t=>['concept','branding','review'].includes(t.role)))return base;
   const brief=plan.spec.prompt.split('Assignment\n').pop()||'';
   const prompt=brief.split('Current developer request\n')[1]?.split('\n')[0]||'';
   const context=brief.split('Current developer request\n')[0]+' '+prompt+' '+(plan.spec.prompt.split('Game direction - ')[1]?.split('Assignment\n')[0]||'');
   const character=is3d&&(base.some(t=>t.role==='character-3d')||characterGame(context+' '+plan.reply));
-  const full=staff.full||staff.automatic&&playable&&character&&!/\b(?:code only|gameplay only|no art|no models|static (?:models|characters)|no animation|no rigging)\b/i.test(prompt);
+  const full=staff.full||!reuseActors&&staff.automatic&&playable&&character&&!/\b(?:code only|gameplay only|no art|no models|static (?:models|characters)|no animation|no rigging)\b/i.test(prompt);
   const wanted=new Set(staff.roles);
   if(full&&playable){
     for(const role of ['world','audio','shaders'])wanted.add(role);
     if(is3d){
       wanted.add('environment-3d');wanted.add('materials');
-      if(character)for(const role of motionRoles)wanted.add(role);
+      if(character&&!reuseActors)for(const role of motionRoles)wanted.add(role);
     }
   }
-  if(is3d&&playable)for(const t of base)if(motionRoles.includes(t.role))wanted.add(t.role);
+  if(is3d&&playable&&!reuseActors)for(const t of base)if(motionRoles.includes(t.role))wanted.add(t.role);
   if(!is3d)for(const role of [...modelRoles,...motionRoles,'materials','post-process'])wanted.delete(role);
-  if(wanted.has('technical-art'))wanted.add('animation');
-  if(wanted.has('animation'))wanted.add('rigging');
-  if(wanted.has('rigging'))wanted.add('character-3d');
+  if(!reuseActors){
+    if(wanted.has('technical-art'))wanted.add('animation');
+    if(wanted.has('animation'))wanted.add('rigging');
+    if(wanted.has('rigging'))wanted.add('character-3d');
+  }
   if(!wanted.size)return base;
   const models=base.filter(t=>t.role==='model-3d');
   if(models.some(t=>coversHero(t.goal)&&!/\b(?:preserve|retain|keep|exclude|skip|leave) (?:the )?(?:existing )?(?:animated )?(?:hero|player|avatar|protagonist)\b/i.test(t.goal)))wanted.delete('character-3d');
@@ -162,8 +164,8 @@ export function withStaff(base:Assignment[],plan:Job,staff:Staff|undefined,is3d:
   const folder=plan.spec.engine==='three.js'?'src/game':['Unity','Unity Web'].includes(plan.spec.engine)?'Assets':plan.spec.engine==='Roblox'?'src/shared':'Production';
   for(const [role,[slot,path,summary,goal]] of Object.entries(tasks)){
     if(!wanted.has(role)||byRole(role).length||skipped.includes(slot)||base.some(t=>t.slot===slot))continue;
-    if(role==='animation'&&!byRole('rigging').length||role==='technical-art'&&!byRole('animation').length)continue;
-    if(role==='rigging'&&!byRole('character-3d').length&&!models.length)continue;
+    if(!reuseActors&&(role==='animation'&&!byRole('rigging').length||role==='technical-art'&&!byRole('animation').length))continue;
+    if(!reuseActors&&role==='rigging'&&!byRole('character-3d').length&&!models.length)continue;
     jobs.push({role,slot,scope:folder+'/'+path,summary,goal,dependsOn:[]});
     deps.set(slot,new Set(byRole('concept').map(t=>t.slot)));
   }

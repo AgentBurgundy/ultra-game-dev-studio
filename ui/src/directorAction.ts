@@ -1,9 +1,9 @@
 import {artDecision,intent} from './design.ts';
 import {shouldInterview} from './planning.ts';
-import {queueCommand} from './workflow.ts';
+import {queueCommand,type StopOffer} from './workflow.ts';
 import {iterationKind} from './iteration.ts';
 
-type State={project:boolean;active:boolean;pending:boolean;paused:boolean;started:boolean;planned:boolean};
+type State={project:boolean;active:boolean;pending:boolean;paused:boolean;started:boolean;planned:boolean;offer?:StopOffer};
 export const draftLimit=8000;
 
 export function appendDraft(draft:string,text:string){
@@ -18,7 +18,7 @@ export function directorAction(text:string,state:State,discuss=false){
   const {project,active,pending,paused,started,planned}=state;
   const follow=/^(?:continue|resume|proceed|go ahead|carry on|keep going|do it|let['’]?s go)[.!]*$/i.test(input);
   const approve=!discuss&&project&&pending&&artDecision(input);
-  const control=!discuss&&project?queueCommand(input):undefined;
+  const control=!discuss&&project?queueCommand(input,state.offer):undefined;
   const mode=discuss||follow&&!paused&&!pending&&!active?'chat':intent(input);
   const interview=!discuss&&!control&&!approve&&shouldInterview(mode,input,planned,started);
   const label=approve?'Approve art':control?control.team?'Stop team':'Remove task':

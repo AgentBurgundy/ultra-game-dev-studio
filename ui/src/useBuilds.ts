@@ -1,7 +1,7 @@
 import {providedPrefix,saveInputs} from './attachments';
 import {sceneDirective,sceneRequest,sceneBoundary} from './cinematicIntent';
 import {readShots,sceneRoot} from './cinematics';
-import {hasGame,iterationKind,iterationGuide,playtestEvidence} from './iteration';
+import {hasGame,existingWork,iterationGuide,playtestEvidence} from './iteration';
 import {unityEngine,buildEngine} from './planning';
 import {planningBoundary} from './briefContext';
 import {useEffect,useReducer,useRef} from 'react';
@@ -12,7 +12,7 @@ import type {useBoard} from './deck';
 import {direction,getDetails,planBrief,reuseCurrentBuild,type Intent,type Line} from './design';
 import {compileBrief,isActive,roleOf,type Job} from './specialists';
 import {modelRoles,motionRoles,productionRoles,staffFor,staffingOrder,validModel} from './staffing';
-import {artDirection,blockedReport,entryPoints,findLinks,finished,hudSlot,interruptedWork,timedOut,resumeWork,needsArt,playableBuild,primaryRigs,
+import {artDirection,blockedReport,entryPoints,findLinks,finished,hudSlot,interruptedWork,timedOut,resumeWork,needsArt,playableBuild,primaryRigs,runtimeMotion,actorBoundary,
   productionAssets,queueCommand,readyStep,rigFiles,rigResumeBrief,schedule,stepSpec,targetFiles,unityPlanIssue,unityProblem,type Links,type QueueOptions} from './workflow';
 
 type Run=QueueOptions&{
@@ -187,32 +187,67 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     if(enabled)run.skipped=run.skipped?.filter(slot=>slot!==hudSlot);
     save(run,plan);
   }
+  function controlPlan(){
+    return active?board.rows.find(j=>j.id===active.id):pending??paused??latest;
+  }
+  function actorProposal(input:string){
+    if(!/^(?:why (?:are|is|did|do|would)|do we (?:really )?need|what(?:'s| is) (?:the )?(?:point|reason))\b[^?!.]*\b(?:character artist|player model|character model|hero model|new character|new player|character modeler)\b/i.test(input.trim()))return;
+    const plan=controlPlan();
+    if(!plan)return;
+    const run=get(plan);
+    if(run.complete||run.deciding)return;
+    const items=steps(plan,run);
+    const candidates=items.filter(t=>t.role==='character-3d'&&(!run.links[t.slot]||
+      board.rows.some(j=>j.id===run.links[t.slot]&&isActive(j))));
+    if(candidates.length!==1)return;
+    const task=candidates[0],job=run.links[task.slot];
+    const reason=task.slot===110?'Studio added the character artist automatically when it expanded the team.':'The plan includes a separate 3D character assignment.';
+    return {text:reason+' Step '+(items.indexOf(task)+1)+(job?' is running as job #'+job:' is waiting')+'. If the existing model and rig already work, we can reuse them. Should I stop just the character artist and keep the rest of the team working?',
+      stopOffer:{plan:plan.id,slot:task.slot,role:task.role,job}};
+  }
   async function remove(plan:Job,slot:number){
     const run=get(plan);
     const step=steps(plan,run).find(t=>t.slot===slot);
     if(!step||run.complete||run.deciding)throw Error('This task is no longer available.');
     if(step.role==='concept')throw Error('Review the reference sheet or stop the team to pause art production.');
-    const child=board.rows.find(j=>j.id===run.links[slot]);
+    const linked=run.links[slot];
+    const rows=linked?await board.refresh():board.rows;
+    const child=rows?.find(j=>j.id===linked&&j.spec.project_id===run.project&&j.spec.role===step.role);
+    if((linked&&!child)||linked!==run.links[slot]||run.skipped?.includes(slot))throw Error('The assignment changed. Check the current team and try again.');
     if(finished(child)&&!run.missing?.[child!.id])throw Error('The task already finished.');
-    if(child&&isActive(child))await call('cancel_job',{projectId:run.project,id:child.id});
+    const stopping=child&&isActive(child);
+    if(stopping)await call('cancel_job',{projectId:run.project,id:child.id});
     run.skipped=[...run.skipped||[],slot];
     run.issue='';
     save(run,plan);
-    if(child)await board.refresh();
+    if(stopping){
+      for(let tries=0;tries<8;tries++){
+        const current=(await board.refresh())?.find(j=>j.id===child.id);
+        if(current?.status==='cancelled')return 'Stopped '+roleOf(step.role).name+' (job #'+child.id+').';
+        if(current&&!isActive(current))return 'Job #'+child.id+' ended before the stop was confirmed. Its assignment was removed.';
+        await new Promise(resolve=>setTimeout(resolve,125));
+      }
+      return 'Stop requested for job #'+child.id+'. Studio is still waiting for the agent to exit.';
+    }
+    return 'Removed the '+roleOf(step.role).name+' assignment.';
   }
   async function control(command:NonNullable<ReturnType<typeof queueCommand>>){
-    const plan=active?board.rows.find(j=>j.id===active.id):latest;
+    const plan=controlPlan();
     if(!plan||get(plan).complete)return 'There is no pending build to change.';
     const run=get(plan);
     if(command.team){await stop(run);return 'Stopped the team. Existing project files are still in place.'}
     const items=steps(plan,run);
-    const candidates=items.filter((t,i)=>(command.step?i+1===command.step:t.role===command.role)&&
+    const offer=command.offer;
+    if(offer&&(offer.plan!==plan.id||offer.job&&run.links[offer.slot]!==offer.job))
+      return 'That assignment changed. No task was stopped.';
+    const candidates=items.filter((t,i)=>(command.job?run.links[t.slot]===command.job:command.step?i+1===command.step:t.role===command.role)&&
+      (!offer||t.slot===offer.slot)&&
       (run.missing?.[run.links[t.slot]]||!finished(board.rows.find(j=>j.id===run.links[t.slot]))));
     if(!candidates.length)return 'No matching task is running or waiting in this plan.';
-    if(candidates.length>1)return 'More than one task matches. Say “remove step” with the step number from the plan.';
+    if(candidates.length>1)return 'More than one task matches. Which step should I stop? '+candidates.map(t=>'Step '+(items.indexOf(t)+1)+' — '+(t.summary||t.goal.slice(0,80))).join(' · ');
     const task=candidates[0];
-    await remove(plan,task.slot);
-    return 'Removed the '+roleOf(task.role).name+' task from this plan. The remaining steps keep their order.';
+    const result=await remove(plan,task.slot);
+    return result+' Other assignments and existing project files were left in place.';
   }
 
   // A single controller owns each run. It survives switching tabs and projects.
@@ -336,6 +371,13 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
             validated.add(child.id);
             continue;
           }
+          if(runtimeMotion(child.spec)){
+            const files=targetFiles(index,child.spec.scope);
+            if(!files.some(path=>/\.(cs|anim|controller|playable|[cm]?[jt]sx?|lua[u]?)$/i.test(path)))
+              rejectOutput(child.id,'No animation scripts or engine tracks found in '+child.spec.scope+'.');
+            validated.add(child.id);
+            continue;
+          }
           if(![...modelRoles,'textures','rigging','animation'].includes(role)){
             if(productionRoles.includes(role)&&child.spec.scope&&!targetFiles(index,child.spec.scope).length){
               rejectOutput(child.id,'No project files found in '+child.spec.scope+'.');
@@ -383,6 +425,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
         if(run.stopped)return;
         // Start one job per acknowledgement, then fill other free slots
         // immediately. The native hub arbitrates reservations across projects.
+        if(run.skipped?.includes(step.slot))continue;
         let child:Job;
         const autoReview=spec.agent==='claude'&&readRouting(p.id).claudeReview!=='manual';
         try{child=await board.launch(spec,false,autoReview)}
@@ -512,11 +555,14 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     }
     // A first-time instruction to start the team needs the same full game
     // staffing as "build a game", even if it never names the deliverables.
-    const briefRequest=mode==='resume'||reuse?'Build the playable game. '+input:input;
     const index=await inspect(project);
     if(engine==='Auto')engine=index.profile.engine;
     if(mode==='test'&&!entryPoints(index,engine).length)throw Error('I found no game entry point in '+project.path+'. I’ll wait for a playable build.');
     const existing=hasGame(index)||!!entryPoints(index,engine).length;
+    const work=existing&&mode!=='test'?existingWork(input,lines):undefined;
+    const reuseActors=!!work?.reuseActors;
+    const briefRequest=work&&work.request!==input?work.request+'\nGo-ahead: '+input:
+      !existing&&(mode==='resume'||reuse)?'Build the playable game. '+input:input;
     const cinematics=mode==='test'?undefined:sceneRequest(input,existing,getDetails(project.id).planning?.cinematics);
     if(cinematics?.sourcePlan){
       for(const role of ['narrative','storyboard']){
@@ -525,19 +571,20 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
       }
     }
     const iteration=mode!=='test'&&existing&&!cinematics?.boardsOnly?
-      iterationKind(briefRequest)??(cinematics&&!playableBuild(briefRequest)?'change':undefined):undefined;
+      work?.iteration??(cinematics&&!playableBuild(briefRequest)?'change':undefined):undefined;
     const goal=(mode==='test'?'Playtest':mode==='plan'?'Plan':iteration==='level'?'New level':iteration==='polish'?'Polish':iteration?'Update':'Build')+' · '+title;
     const description=notes+' '+lines.filter(l=>l.who==='you').map(l=>l.text).join(' ');
     const profile={...index.profile,engine};
     const style=artDirection(input,description,profile.engine);
     const producing=mode!=='test'&&!cinematics?.boardsOnly;
-    const assets=producing?productionAssets(briefRequest,description,{...index,profile}):[];
-    const ui=producing&&playableBuild(briefRequest);
+    const assets=producing&&!iteration?productionAssets(briefRequest,description,{...index,profile}).filter(role=>!reuseActors||role!=='model-3d'):[];
+    const ui=producing&&!iteration&&playableBuild(briefRequest);
     const references=mode==='test'?[]:provided;
-    const artwork=producing&&!references.length&&(needsArt(input,{...index,profile})||!!assets.length);
+    const artwork=producing&&!references.length&&(needsArt(work?.request??input,{...index,profile})||!!assets.length);
     const post=ui&&style.format==='3d'&&!/\b(?:skip|without|no) post[- ]?processing\b/i.test(input);
     const constraints=mode==='test'?['Return only a single read-only review task. No implementation or production work.']:[
       iterationGuide(iteration),
+      reuseActors&&actorBoundary,
       sceneBoundary(cinematics),
       iteration&&'For changes to gameplay, integrate into the existing entry point, refresh the requested build and finish with a regression playtest.',
       references.length?'The developer provided approved concept art and excluded concept generation. Skip the concept artist and use these images as the visual source of truth. Retain the originals. '+JSON.stringify(references):
@@ -545,7 +592,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
       'For parallel work give independent tasks separate, non-overlapping folders or files. Depend only on actual prerequisites. Reserve changes to shared entry points for integration.',
       post&&'Post-processing is handled by a dedicated specialist. Leave an integration point in the render loop.',
       ui&&'Include a dedicated interface task before gameplay integration. The UI designer implements the HUD, start and pause menus, player feedback and retry flow. The final gameplay task connects the UI to live game state.',
-      (artwork||references.length>0)&&style.format==='3d'&&!style.sprites&&'This is a 3D game. For a playable character use character-3d for a standalone neutral-pose GLB even if a temporary player is drawn in code. Use model-3d for enemies and props, environment-3d for scenery. The studio staffs rigging, animation, technical-art and separately requested HUD art. Do not assign textures. The 2D sheet is for reference only.',
+      !reuseActors&&(artwork||references.length>0)&&style.format==='3d'&&!style.sprites&&'This is a 3D game. For a playable character use character-3d for a standalone neutral-pose GLB even if a temporary player is drawn in code. Use model-3d for enemies and props, environment-3d for scenery. The studio staffs rigging, animation, technical-art and separately requested HUD art. Do not assign textures. The 2D sheet is for reference only.',
     ];
     const brief=planBrief(lines,briefRequest)+planningBoundary+[
       ...constraints,'Working directory: '+project.path,'Existing entries: '+JSON.stringify(entryPoints(index,engine).slice(0,5)),
@@ -556,11 +603,11 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const inputs=[...new Set([...references,...await saveInputs(project.id,files,false)])];
     const job=await board.launch({role:'orchestrator',inputs,scope:'',project_id:project.id,agent:pick.agent,model:pick.model,engine,effort:roleOf('orchestrator').effort,goal,
       prompt:compileBrief('orchestrator',engine,index.profile,notes,brief,'')});
-    begin(job,{iteration,cinematics,references,artFirst:artwork,assets,ui,post,staff:staffFor(undefined,input),pixelHud:style.pixelHud,allowSprites:style.sprites,testOnly:mode==='test',planOnly:mode==='plan'},agent,model);
+    begin(job,{iteration,reuseActors,cinematics,references,artFirst:artwork,assets,ui,post,staff:staffFor(undefined,input),pixelHud:style.pixelHud,allowSprites:style.sprites,testOnly:mode==='test',planOnly:mode==='plan'},agent,model);
     return job.id;
   }
   const working=(ids:number[])=>Array.from(runs.values()).some(r=>ids.includes(r.project)&&r.active);
   const missingOutput=(id:number)=>Array.from(runs.values()).some(run=>run.project===pid&&run.missing?.[id]);
-  return {active,pending,latest,lastBuild,paused,get,steps,route,catalog,setHud,stop,remove,control,decide,begin,request,resume,board,working,missingOutput,index};
+  return {active,pending,latest,lastBuild,paused,get,steps,route,catalog,setHud,stop,remove,control,actorProposal,decide,begin,request,resume,board,working,missingOutput,index};
 }
 export type Builds=ReturnType<typeof useBuilds>;

@@ -16,7 +16,7 @@ export const fields = {
 export type Key = keyof typeof fields;
 export const keys = Object.keys(fields) as Key[];
 export type Details = Partial<Record<Key, string>>&{planning?:Answers};
-export type Line = {files?:string[]; who:'you'|'director'; text:string; suggestions?:Details; planId?:number; activityId?:number; queued?:boolean};
+export type Line = {files?:string[]; who:'you'|'director'; text:string; suggestions?:Details; planId?:number; activityId?:number; queued?:boolean;stopOffer?:import('./workflow').StopOffer};
 
 export function validDetails(input:unknown):Details {
   const result:Details={};
@@ -84,6 +84,7 @@ export function conversation(input:string,details:Details,engine:string,prior:Li
     'Project — '+(project||'New concept')+'\nEngine — '+engine,
     'Current game details\n'+(direction(details)||'No decisions saved yet.'),
     'Cinematics are optional. Skip them for prototypes and first builds unless requested. Studio can staff a narrative designer, cinematic director, storyboard artist, cinematographer, cinematic animator and cinematic engineer. A storyboard-only request stops at timed panels. Direct developers to Cinematics in the Director sidebar for shot notes and preview. Never claim this work started without actual job evidence.',
+    'For existing games reuse working characters, rigs and assets unless the developer requests replacement. Direct stop commands go to the Studio queue. Never claim an action is pending, stopped or redirected based on conversation alone. A user can say “stop the character artist” or “stop step 9” to remove just one assignment.',
     prior.length?'Earlier discussion\n'+excerpt(prior,6000):'',
     'Developer message\n'+input,
   ].filter(Boolean).join('\n\n');

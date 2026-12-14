@@ -2,21 +2,9 @@ import {cinematicIds} from './cinematicRoles.ts';
 import type {SceneRequest} from './cinematicIntent';
 import {unityEngine} from './planning.ts';
 import type {Job} from './specialists';
-import type {Step} from './workflow';
 import type {Assignment} from './staffing';
 import type {Entry} from './game';
 
-// The queue owns cinematic assignments and their scopes. Preserve transitive
-// dependencies when a planner also proposes a scene specialist.
-export function withoutSceneRoles(steps:Step[]){
-  const result:Step[]=[], positions:number[][]=[];
-  for(const task of steps){
-    const dependsOn=[...new Set(task.dependsOn.flatMap(n=>positions[n-1]))];
-    if(cinematicIds.includes(task.role))positions.push(dependsOn);
-    else positions.push([result.push({...task,dependsOn})]);
-  }
-  return result;
-}
 export const sceneRoot=(id:number)=>'Cinematics/plan-'+id;
 export function withCinematics(base:Assignment[],plan:Job,order:SceneRequest,skipped:number[]=[]){
   const tasks=order.boardsOnly?[]:[...base];

@@ -218,7 +218,56 @@ async function rigScenario(mode){
   assert.ok(sent.at(-1).prompt.includes('Verified.'));
 }
 
-async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=[],attachments=[]){
+async function stopScenario(style){
+  storage.clear();
+  const artist={role:'character-3d',goal:'Build a separate hero.',scope:'Assets/Hero'};
+  const plan={...job,started:10,spec:{...job.spec,project_id:14,prompt:'3D project',inputs:['Art/References/Provided/hero.png']},reply:JSON.stringify({tasks:[
+    artist,{role:'shaders',goal:'Improve lighting.',scope:'Assets/Shaders'},
+    {role:'code',goal:'Integrate changes.',scope:'Assets/Main.cs',dependsOn:[1,2]}]})};
+  const rows=[plan,{id:78,status:'running',spec:{...artist,project_id:14}},{id:79,status:'running',spec:{role:'shaders',project_id:14}}];
+  const board={rows,running:rows.slice(1),refresh:async()=>rows};
+  const agents=[{id:'codex',name:'Demo',installed:true,auth:'signed in'}];
+  const calls=[];
+  globalThis.window={__TAURI__:{core:{invoke:async(cmd,args)=>{
+    calls.push([cmd,args]);
+    if(cmd==='cancel_job'&&style!=='unconfirmed')rows[1].status='cancelled';
+  }}}};
+  const key='run-plan-14-42-10';
+  storage.set(key,JSON.stringify({links:{1:78,2:79},references:[],artFirst:false,ui:false}));
+  let director,team;
+  function Context(){
+    team=useBuilds(project,board,index,agents,{current:{}});
+    director=useDirector(project,style==='offline'?[]:agents,()=>{},team,index);
+    return null;
+  }
+  const send=async text=>{
+    storage.set('director-draft-14',text);
+    render(<Context/>);
+    assert.equal(team.steps(plan,team.get(plan))[0].slot,1);
+    await director.send({},'Unity');
+    assert.ok(storage.get('director-14'),style+' '+JSON.stringify(calls));
+    return JSON.parse(storage.get('director-14')).lines.at(-1);
+  };
+  if(style==='accept'||style==='stale'){
+    const proposal=await send('why are you making a new player model?');
+    assert.equal(proposal.stopOffer.job,78);
+    assert.deepEqual(calls,[]);
+    if(style==='stale'){
+      storage.set(key,JSON.stringify({links:{1:80,2:79},references:[],artFirst:false,ui:false}));
+      assert.match((await send('yes')).text,/No task was stopped/);
+      assert.deepEqual(calls,[]);return;
+    }
+  }
+  const reply=await send(style==='accept'?'yeah do that please':'please stop the character artist?');
+  assert.deepEqual(calls,[['cancel_job',{projectId:14,id:78}]]);
+  assert.equal(rows[2].status,'running');
+  assert.match(reply.text,style==='unconfirmed'?/still waiting/:/Stopped 3D character artist/);
+  assert.deepEqual(JSON.parse(storage.get(key)).skipped,[1]);
+  const remaining=team.steps(plan,team.get(plan));
+  assert.deepEqual(remaining.map(t=>t.role),['shaders','code','review']);
+  assert.deepEqual(remaining[1].dependsOn,[1]);
+}
+async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=[],attachments=[],lines=[]){
   const local={...index,entries:[...index.entries],profile:{...index.profile,markers:['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json']}};
   const rows=[];
   const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
@@ -247,7 +296,7 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   }
   storage.clear();
   render(<Team/>);
-  const id=await team.request(mode,request,[],'3D playable hero character','Snow Day','Unity','p',null,attachments,provided);
+  const id=await team.request(mode,request,lines,'3D playable hero character','Snow Day','Unity','p',null,attachments,provided);
   const run=team.get(rows.find(j=>j.id===id));
   for(let i=0;run.active&&i<40;i++)await new Promise(resolve=>setTimeout(resolve,10));
   assert.equal(run.issue,'');
@@ -257,6 +306,19 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
 (async()=>{
   for(const mode of ['upgrade','restart','auto','stale','damaged','partial','repeat'])await rigScenario(mode);
   const tasks=[{role:'review',scope:'',goal:'Check the level.'}];
+    for(const style of ['direct','accept','stale','offline','unconfirmed'])await stopScenario(style);
+    const motion=await runScenario('build',"build it lets go'",[
+      {role:'character-3d',scope:'Assets/Characters',goal:'Make a new player model.'},
+      {role:'animation',scope:'Assets/Jump.cs',goal:'Blend attacks using existing rig and clips from Hero.glb.',dependsOn:[1]},
+      {role:'technical-art',scope:'Assets/Jump.cs',goal:'Add procedural effects.',dependsOn:[2]},
+      {role:'code',scope:'Assets/Jump.cs',goal:'Integrate the changes.',dependsOn:[3]},...tasks],
+      'Builds/Snow.exe',[],[],[{who:'you',text:'We need more fluid animations and better toon shading.'},
+        {who:'director',text:'A new hero model could be an option.'},{who:'you',text:'yes agreed'}]);
+    assert.deepEqual(motion.map(t=>t.role),['orchestrator','animation','technical-art','code','review']);
+    assert.match(motion[0].prompt,/Current developer request\nWe need more fluid/);
+    assert.match(motion[1].prompt,/scoped runtime scripts/);
+    assert.doesNotMatch(motion[1].prompt,/Deliver a self-contained .glb/);
+    assert.match(motion[3].prompt,/Keep existing actor assets/);
     globalThis.createImageBitmap=async()=>({width:512,height:288,close(){}});
     const proposed=[{role:'storyboard',scope:'art',goal:'Draw the intro.'},{role:'code',scope:'Assets/Jump.cs',goal:'Integrate the scene.'},...tasks];
     const regular=await runScenario('build','Update the first playable with cinematic lighting.',proposed);

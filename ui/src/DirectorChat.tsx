@@ -83,7 +83,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const showReview=()=>{stick.current=true;setAway(false);if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight};
   const empty=!lines.length&&!d.pending&&!current;
   const action=d.preview(draft,!!details.planning,existing,discuss);
-  const ready=!!(draft.trim()||d.files.length)&&!!d.selected&&d.selected.auth!=='signed out'&&!d.busy;
+  const ready=!!(draft.trim()||d.files.length)&&(!!action.control||!!d.selected&&d.selected.auth!=='signed out')&&!d.busy;
   const draftArt=d.files.filter(isArt);
   const media=useAttachments(d.files,d.setFiles,d.busy||!!interview,id);
   async function pinArt(){

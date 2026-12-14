@@ -13,6 +13,7 @@ import {compileBrief,parsePlan,roleOf,suggest} from '../ui/src/specialists.ts';
 import {staffFor,staffingOrder,validModel} from '../ui/src/staffing.ts';
 import {jobLabel,stepName,interruptedWork,resumeWork} from '../ui/src/workflow.ts';
 import {proceduralClues} from '../ui/src/characterEvidence.ts';
+import {existingWork} from '../ui/src/iteration.ts';
 
 test('Resume carries the latest note and only files from the same writable assignment',()=>{
   const step={role:'animation',scope:'Art/Clips',goal:'Finish the walk cycle'};
@@ -242,9 +243,31 @@ test('queue labels use the Director explanation and keep paths and technical det
 });
 test('only direct queue instructions can stop specialists',()=>{
   assert.deepEqual(queueCommand('Please stop the Pixel artist.'),{role:'textures'});
+  for(const text of ['please stop the character artist?','Can you please cancel the 3D character artist?','Stop the character modeler now','cancel the new player model']){
+    assert.deepEqual(queueCommand(text),{role:'character-3d'});
+  }
+  assert.deepEqual(queueCommand('cancel job #78'),{job:78});
+  assert.deepEqual(queueCommand('remove task 9'),{step:9});
+  assert.equal(queueCommand('yeah do that please'),undefined);
+  assert.equal(queueCommand('could you explain why we should stop the character artist?'),undefined);
+  assert.equal(queueCommand('stop the character artist if we already have a model'),undefined);
   assert.deepEqual(queueCommand('Can you remove step 4?'),{step:4});
   assert.deepEqual(queueCommand('stop the team'),{team:true});
   for(const q of ['Why a pixel artist if it’s 3D?','Do not stop the team','Tell me how to remove step 4','stop the gameplay when health runs out'])assert.equal(queueCommand(q),undefined);
+});
+test('existing game follow-ups reuse actors unless the developer asks to replace them',()=>{
+  const conversation=[{who:'you',text:'Improve the animation blending and toon shading.'},
+    {who:'director',text:'Create a new hero model.'},{who:'you',text:'yes agreed'}];
+  for(const text of ['build it','build it lets go',"build it lets go'","Build it, let's go!"]){
+    const work=existingWork(text,conversation);
+    assert.equal(work.request,conversation[0].text,text);
+    assert.equal(work.iteration,'polish');
+    assert.ok(work.reuseActors);
+  }
+  assert.ok(existingWork('Update the animator. Keep the existing hero mesh.',[]).reuseActors);
+  assert.ok(!existingWork('Create a new player model',[]).reuseActors);
+  assert.ok(!existingWork('Build a new game from scratch',[]).reuseActors);
+  assert.ok(existingWork('Build it',[{who:'you',text:'Create a new hero'},{who:'director',text:'Done',planId:1}]).reuseActors);
 });
 test('art-only work never starts a playtest and missing QA is added to game work',()=>{
   const solo=role=>({...example,reply:JSON.stringify({tasks:[{role,scope:'src',goal:'Make the hero'}]})});
