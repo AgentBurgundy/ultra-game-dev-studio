@@ -13,6 +13,8 @@ import {strict as assert} from 'node:assert';
 import {useAttachments} from '../ui/src/AttachmentTray';
 import {Composer} from '../ui/src/stage';
 import {DirectorChat} from '../ui/src/DirectorChat';
+import {ActivityPane,ActivityDetails} from '../ui/src/AgentActivity';
+import {activity,activityReply,duration,noteText} from '../ui/src/activity';
 import {DirectorAssets,ProjectFiles} from '../ui/src/DirectorAssets';
 import {QuickFind} from '../ui/src/QuickFind';
 import {useDirector} from '../ui/src/useDirector';
@@ -46,7 +48,7 @@ const ui=render(<TeamModels id={17} providers={[{id:'p',name:'StudioTest',connec
 assert.ok(ui.includes("Best available") && ui.includes("Gameplay model") && ui.includes("Integration engineer model") && ui.includes("flagship tier"));
 assert.ok(ui.includes("Claude permissions")&&ui.includes("Auto review")&&ui.includes("Manual"));
 const job={spec:{role:'orchestrator',goal:'Test',agent:'p',engine:'Unity'},id:42,status:'review',reply:'{}',approvals:[]};
-const child={spec:{role:'code',agent:'p',model:'requested'},approvals:[],id:43,status:'running',session_model:'observed',warnings:[]};
+const child={spec:{role:'code',goal:'Build gameplay',agent:'p',model:'requested'},started:100,approvals:[],id:43,status:'running',session_model:'observed',warnings:[]};
 const stub={board:{rows:[job,child]},get:()=>({active:true,links:{0:43},linked:true}),steps:()=>[{role:'code',slot:0,goal:'Build the game',scope:'Assets',dependsOn:[]}],route:()=>({agent:'p',model:'expected'})};
 const work=render(<DirectorPlan job={job} builds={stub}/>);
 assert.ok(work.includes('observed')&&work.includes('requested'));
@@ -61,6 +63,33 @@ function TestChat({project,index,files=[]}){
  return <DirectorChat project={project} builds={builds} director={{...director,files}} index={index} art={{picks:{},images:[]}} detected="Unity" models={{}}/>;
 }
 const home=render(<TestChat project={project} index={index}/>);
+const rigger={...child,id:69,spec:{...child.spec,project_id:14,role:'rigging',goal:'Check the rig'},
+  progress:{updated:150,note:'Checking the pose sheet.',note_at:140,
+    events:[{at:150,action:'Edit file',path:'Art/Hero.glb',state:'completed'}],
+    files:[{modified:162,kind:'Image',path:'Art/Poses.png',bytes:3072}],partial:false}};
+assert.equal(activity(rigger,165).summary,'File updated · Poses.png');
+assert.equal(activity(rigger,165).elapsed,'1m 5s');
+assert.equal(activity(rigger,461).quiet,false);
+assert.equal(activity(rigger,462).quiet,true);
+assert.equal(activityReply('What is the rigger doing?',[child,rigger],170).activityId,69);
+assert.ok(activityReply('Is my rigger stuck?',[rigger],500).text.includes('No update for'));
+assert.ok(activityReply('Show me task #69 progress',[rigger],175).text.includes('Poses.png'));
+assert.equal(activityReply('Stop the rigger',[rigger]),undefined);
+assert.equal(activityReply('Is the rigger stuck?',[child]),undefined);
+assert.equal(activity({...rigger,approvals:[{}]},700).quiet,false);
+assert.equal(duration(3792),'1h 3m');
+assert.equal(noteText({...job,reply:'{"tasks":[1,2]}'}),'');
+assert.equal(noteText({...child,reply:'{"tasks":[1,2]}'}),'');
+const watching=render(<ActivityPane running={[child,rigger]} rows={[child,rigger]} selected={69}/>);
+for(const text of ['Checking the pose sheet.','Preview Art/Poses.png','Recent actions','Hero.glb','Quiet','Rigger','Gameplay'])assert.ok(watching.includes(text),text);
+assert.ok(!watching.includes('NaN'));
+assert.ok(!render(<ActivityDetails job={{...rigger,tree:'detached'}}/>).includes('Preview Art/Poses.png'));
+assert.ok(render(<ActivityDetails job={{...rigger,approvals:[{}]}}/>).includes('Waiting for approval'));
+builds.board.rows=builds.board.running=[rigger];
+const unlinked=render(<TestChat project={project} index={index}/>);
+assert.ok(unlinked.includes('Show activity for Rigger task 69')&&unlinked.includes('Poses.png'));
+builds.board.rows=builds.board.running=[];
+assert.ok(!home.includes('activity-strip'));
 const draftFiles=[{name:'hero.png',size:100},{name:'mechanics.md',size:200}];
 const attached=render(<TestChat index={index} project={project} files={draftFiles}/>);
 assert.ok(attached.includes('Attach images or files')&&attached.includes('Use as concept art')&&attached.includes('Remove mechanics.md'));
@@ -253,6 +282,7 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   assert.ok(qr.includes('pair-code')&&qr.includes('h1v1h-1z')&&!qr.includes('01234567'));
   const status=snapshot(ctx);
   assert.equal(status.approvals[0].options.length,1);
+  assert.ok(status.tasks.some(t=>t.summary.includes('Waiting for approval')));
   assert.ok(!JSON.stringify(status).includes(project.path));
   await respond(ctx,{kind:'message',text:'What is next?'});
   assert.deepEqual(sent[0].slice(1),['Unity',undefined,true,'What is next?']);

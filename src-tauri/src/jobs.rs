@@ -28,6 +28,7 @@ pub struct Job {
     pub ended:Option<u64>,
     pub status:String,
     pub activity:String,
+    #[serde(default)] pub progress:crate::progress::Progress,
     pub reply:String,
     pub approvals:Vec<Value>,
     pub outcome:Option<PromptOutcome>,
@@ -106,8 +107,23 @@ impl Live {
             a.pointer("/params/options").and_then(Value::as_array).is_some_and(|opts|opts.iter().any(|o|o["optionId"]==option_id)));
         if !valid {return Err("This decision expired.".into());}
         self.manager.respond_permission(request_id,option_id).await?;
-        self.job.lock().unwrap().approvals.retain(|a|a["requestId"]!=request_id);
+        let mut j=self.job.lock().unwrap();
+        j.approvals.retain(|a|a["requestId"]!=request_id);
+        if j.ended.is_none(){j.progress.mark(now(),"Decision sent");}
         Ok(())
+    }
+    async fn watch_files(&self,root:PathBuf,scope:String,start:SystemTime){
+        if scope.trim().is_empty(){return std::future::pending().await;}
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+            let (folder,paths)=(root.clone(),scope.clone());
+            let result=tokio::task::spawn_blocking(move||crate::progress::recent(&folder,&paths,start)).await;
+            let mut job=self.job.lock().unwrap();
+            if let Ok((files,partial))=result {
+                job.progress.files=files;
+                job.progress.partial=partial;
+            }else{job.progress.partial=true;}
+        }
     }
     pub async fn execute(self:&Arc<Self>,store:&Store,pricing:&Pricing) {
         self.execute_in(store,pricing,false,false).await;
@@ -145,6 +161,7 @@ impl Live {
                 result
             }else{None};
             let permissions=permission_mode(&spec,auto_review);
+            let folder=PathBuf::from(&cwd);
             let opts=ConnectOptions{agent_id:spec.agent.clone(), project_id:spec.project_id,
                 cwd, model:spec.model.clone(),
                 effort:Some(spec.effort.clone()),permission_mode:Some(permissions.into()),context_window:None,command_override:crate::workspace::override_for(store,spec.project_id,&spec.agent)?};
@@ -153,13 +170,20 @@ impl Live {
                 let mut j=self.job.lock().unwrap();
                 j.status="running".into();
                 j.activity="Working".into();
+                j.progress.mark(now(),"Session connected");
                 j.auto_review=spec.agent=="claude" && info.applied.iter().any(|s|matches!(s.as_str(),"mode=auto"|"permissionMode=auto"));
                 j.models=info.models;
                 j.session_model=info.current_model;
                 j.model_hints=info.model_hints;
                 j.warnings=info.warnings;
             }
-            self.manager.prompt_files(&spec.prompt,store,pricing,None,files,true).await
+            let scope=if spec.role=="review"{format!("Playtests/Captures/task-{}",self.snapshot().id)}
+                else{spec.scope.clone()};
+            let start=SystemTime::now();
+            tokio::select! {
+                result=self.manager.prompt_files(&spec.prompt,store,pricing,None,files,true)=>result,
+                _=self.watch_files(folder,scope,start)=>unreachable!(),
+            }
         };
         // The same agent keeps running while progress is saved. Drop its
         // future on cancellation before disconnecting the session.
@@ -168,7 +192,7 @@ impl Live {
             _=stop.wait_for(|v|*v)=>None,
             res=run=>Some(res),
             _=async {
-                let mut saved=String::new();
+                let mut saved=Default::default();
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(10)).await;
                     if let Err(err)=self.checkpoint(store,&mut saved){
@@ -197,18 +221,21 @@ impl Live {
         j.status=state.into();
         j.activity=detail;
     }
-    fn checkpoint(&self,store:&Store,saved:&mut String)->Result<(),String>{
+    fn checkpoint(&self,store:&Store,saved:&mut (u64,u64,usize))->Result<(),String>{
         let mut snapshot={
             let j=self.job.lock().unwrap();
-            if j.reply==*saved||j.ended.is_some(){return Ok(())}
+            if checkpoint_key(&j)==*saved||j.ended.is_some(){return Ok(())}
             j.clone()
         };
         snapshot.approvals.clear();
         snapshot.activity="Working".into();
         store.save_job(&snapshot)?;
-        *saved=snapshot.reply;
+        *saved=checkpoint_key(&snapshot);
         Ok(())
     }
+}
+fn checkpoint_key(job:&Job)->(u64,u64,usize){
+    (job.progress.updated,job.progress.files.first().map_or(0,|f|f.modified),job.reply.len())
 }
 struct Feed(std::sync::Weak<Live>);
 impl EventSink for Feed {
@@ -229,9 +256,15 @@ impl EventSink for Feed {
         let Some(run)=self.0.upgrade() else{return};
         let mut j=run.job.lock().unwrap();
         if j.ended.is_some(){return;}
-        if event=="acp://permission" {j.approvals.push(p);return;}
+        let at=now();
+        if event=="acp://permission" {
+            j.progress.mark(at,"Approval requested");
+            j.approvals.push(p);return;
+        }
         match p["kind"].as_str().unwrap_or("") {
             "agent_message_chunk"=>if let Some(text)=p.pointer("/update/content/text").and_then(Value::as_str){
+                let planning=j.spec.role=="orchestrator";
+                j.progress.message(at,text,planning);
                 j.reply.push_str(text);
                 if j.reply.len()>65536 {
                     let pos=j.reply.ceil_char_boundary(j.reply.len()-60000);
@@ -239,7 +272,11 @@ impl EventSink for Feed {
                     j.reply.insert_str(0,"[Earlier output trimmed]\n");
                 }
             },
-            "tool_call"|"tool_call_update"=>if let Some(title)=p["update"]["title"].as_str(){j.activity=title.chars().take(180).collect()},
+            "tool_call"|"tool_call_update"=>{
+                let root=j.tree.as_ref().map(PathBuf::from).unwrap_or_else(||run.root.clone());
+                j.progress.tool(at,&p["update"],&root);
+            },
+            "plan"=>j.progress.plan(at,&p["update"]),
             _=>{}
         }
     }
@@ -291,7 +328,7 @@ impl Hub {
                 return Err(format!("Possible conflict with task #{}. Choose separate files or wait until it finishes.",prev.id));
             }
         }
-        let mut j=Job{id:0,started:now(),ended:None,status:"starting".into(),activity:"Connecting".into(),
+        let mut j=Job{id:0,started:now(),ended:None,status:"starting".into(),activity:"Connecting".into(),progress:Default::default(),
             spec,reply:String::new(),approvals:vec![],outcome:None,warnings:vec![],models:vec![],session_model:None,auto_review:false,model_hints:Default::default(),tree:None,applied:false,applied_patch:None};
         j.id=store.new_job(&j)?;
         let id=j.id;
@@ -439,7 +476,7 @@ mod tests {
         let run=hub.start(&store,Spec{project_id:project.id,..assignment()}).unwrap();
         let feed=Feed(Arc::downgrade(&run));
         feed.emit("acp://permission",serde_json::json!({"requestId":81,"params":{"toolCall":{"title":"current command"}}}));
-        let mut saved=String::new();
+        let mut saved=Default::default();
         for note in ["Verified the skeleton. ","Still checking elbows."] {
             feed.emit("acp://update",serde_json::json!({"kind":"agent_message_chunk","update":{"content":{"text":note}}}));
             run.checkpoint(&store,&mut saved).unwrap();
@@ -449,6 +486,27 @@ mod tests {
         assert_eq!(restarted[0].status,"interrupted");
         assert_eq!(restarted[0].reply,"Verified the skeleton. Still checking elbows.");
         assert!(restarted[0].approvals.is_empty());
+        assert_eq!(restarted[0].progress.note,"Verified the skeleton. Still checking elbows.");
+        assert!(!serde_json::to_string(&restarted[0].progress).unwrap().contains("current command"));
+    }
+    #[test]
+    fn live_progress_is_task_scoped_and_backwards_compatible(){
+        let store=Store::open(Path::new(":memory:")).unwrap();
+        let project=store.create_project("Test",env!("CARGO_MANIFEST_DIR")).unwrap();
+        let hub=Hub::default();
+        let run=hub.start(&store,Spec{project_id:project.id,..assignment()}).unwrap();
+        let feed=Feed(Arc::downgrade(&run));
+        feed.emit("acp://update",serde_json::json!({"kind":"agent_thought_chunk","update":{"content":{"text":"private"}}}));
+        feed.emit("acp://update",serde_json::json!({"kind":"tool_call","update":{"toolCallId":"1","title":"private","kind":"read","locations":[{"path":"Art/Rigs/test.glb"}]}}));
+        feed.emit("acp://update",serde_json::json!({"kind":"tool_call_update","update":{"toolCallId":"1","status":"completed"}}));
+        let jobs=hub.list(&store,project.id).unwrap();
+        let mut row=serde_json::to_value(&jobs[0]).unwrap();
+        assert_eq!(row["progress"]["events"][0]["path"],"Art/Rigs/test.glb");
+        assert_eq!(row["progress"]["events"][0]["state"],"completed");
+        assert!(!row.to_string().contains("private"));
+        assert!(hub.list(&store,project.id+1).unwrap().is_empty());
+        row.as_object_mut().unwrap().remove("progress");
+        assert!(serde_json::from_value::<Job>(row).unwrap().progress.events.is_empty());
     }
     #[test]
     fn playtester_skips_sibling_scans_and_declines_repeated_checks_only() {

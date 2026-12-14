@@ -11,6 +11,8 @@ import type {Builds} from './useBuilds';
 import {jobLabel,stepName,taskSummary,findLinks,finished,taskTitle,interruptedRig,rigFiles,primaryRigs,timedOut} from './workflow';
 import {Markdown} from './markdown';
 import {PermCard} from './panels';
+import {activity} from './activity';
+import {ActivityDetails} from './AgentActivity';
 import './production.css';
 
 type Patch={patch:string;tree:string;applied:boolean};
@@ -74,7 +76,7 @@ export function ConceptReview({job,builds}:{job:Job;builds:Builds}){
  </section>;
 }
 
-export function DirectorPlan({job,builds,inChat=false,prepare,showFrames}:{job:Job;builds:Builds;inChat?:boolean;prepare?:(text:string)=>void;showFrames?:(task:number,plan:number)=>void}){
+export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect}:{job:Job;builds:Builds;inChat?:boolean;prepare?:(text:string)=>void;showFrames?:(task:number,plan:number)=>void;inspect?:(id:number)=>void}){
  const {board}=builds;
  const run=builds.get(job);
  const planning=isActive(job);
@@ -117,7 +119,7 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames}:{job:J
      {(run.active||live)&&<button className="deck-btn stop-build" onClick={stop} disabled={run.stopped}>Stop</button>}
    </div>
    {running.length>1&&running.some(j=>!j.approvals.length)&&<p className="build-note" role="status">Working now · {running.filter(j=>!j.approvals.length).map(j=>stepName(items[tasks.indexOf(j)])).join(', ')}</p>}
-   {planning?<p className="build-note">Checking your game folder and organizing the team…</p>:
+   {planning?(inChat?<p className="build-note">{activity(job).summary}</p>:<ActivityDetails job={job}/>):
      !!items.length&&<div className="step-meter" aria-label={done+' of '+items.length+' tasks finished'}>{tasks.map((t,i)=><i key={i} className={finished(t)?'done':t&&isActive(t)?'live':''}/>)}</div>}
    {board.error&&live&&<p className="build-issue">{board.error}</p>}
    {!!items.length&&<button className="team-toggle" aria-expanded={expanded} onClick={()=>setShowTasks(!expanded)}>
@@ -137,10 +139,13 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames}:{job:J
          <summary><Portrait role={item.role} size={30}/>
            <span><b>{i+1}. {stepName(item)}{item.scope.startsWith('Art/UI/')?' · HUD only':item.role==='textures'&&items.some(t=>t.role==='model-3d')?' · Effects':''}</b><small>{checking&&t&&isActive(t)?'Checking saved rigs from task #'+checking+' and finishing the handoff.':taskSummary(item)}</small>
             <small className="model-caption" title={t?'Requested '+model!.requested:planned.reason}>{t?model!.label:'Planned'} · {t?t.spec.agent:planned.agent} · {t?model!.model:planned.blocked?'Selection unavailable':planned.model||'Provider default'}</small>
+            {t&&isActive(t)&&<small className="step-update">{activity(t).summary}</small>}
             {!t&&waiting.length>0&&!run.stopped&&!run.planOnly&&<small className="needs-steps">Waiting for {waiting.length>3?waiting.length+' tasks':waiting.map(n=>stepName(items[n-1])).join(', ')}</small>}</span>
            <em data-state={label}>{label}</em>
          </summary>
          <div className="step-info">
+           {t&&inspect&&(isActive(t)||!!t.progress?.updated)&&<button className="deck-btn" onClick={()=>inspect(t.id)}>{isActive(t)?'View live activity':'View activity'}</button>}
+           {t&&!inspect&&isActive(t)&&<ActivityDetails key={t.id} job={t}/>}
            <Markdown text={item.goal}/>
            {t&&run.missing?.[t.id]&&<p className="build-issue">{run.missing[t.id]}</p>}
            {item.role!=='concept'&&!finished(t)&&!run.complete&&<button className="deck-btn remove-step" disabled={run.deciding}

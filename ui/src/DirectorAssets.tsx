@@ -101,6 +101,15 @@ function Folder({name:folder,...props}:TreeProps&{name:string}){
 type FileProps={id:number;index:GameIndex|null;refresh:()=>void};
 type Mode='files'|'3d'|'rig'|'sprite'|'shader';
 type ExplorerProps=FileProps&{mode?:Mode;target?:string;ask?:(input:string)=>void;editor?:()=>void};
+export function FileContent({id,selected,rig=false,sheet=false}:{id:number;selected:Entry;rig?:boolean;sheet?:boolean}){
+  return <Suspense fallback={<p>Loading…</p>}>
+    {selected.kind==='Audio'?<AudioPreview id={id} path={selected.path}/>:
+     ['Shader','Script','Web','Stylesheet'].includes(selected.kind)?<Source id={id} path={selected.path}/>:
+     selected.kind==='Image'&&!sheet?<Picture id={id} path={selected.path}/>:
+     ['GLB','Image'].includes(selected.kind)?<Preview projectId={id} path={selected.path} mode={selected.kind==='Image'?'sprite':rig?'rig':'3d'}/>:
+     <p>{selected.kind} · {fileSize(selected)}<br/>{selected.kind==='Model'?'Export an embedded GLB for a 3D preview.':'Open the game folder to view this file in its editor.'}</p>}
+  </Suspense>;
+}
 export function ProjectFiles({id,index,refresh,mode,target,ask,editor}:ExplorerProps){
   const initial:Record<Mode,Filter>={files:'All art','3d':'3D models',rig:'3D models',sprite:'Sprite sheets',shader:'Shaders'};
   const [filter,pick]=useState<Filter>(target?'All files':(mode==='files'&&index&&!index.entries.some(artFile)?'All files':initial[mode||'files']));
@@ -129,13 +138,7 @@ export function ProjectFiles({id,index,refresh,mode,target,ask,editor}:ExplorerP
       {selected.kind==='Image'&&<button className="deck-btn" onClick={()=>showSheet(!sheet)}>{sheet?'Still image':'Sprite grid'}</button>}
       {!mode&&<button className="iconbtn" aria-label="Close preview" onClick={()=>dialog.current?.close()}><Icon d={ICONS.x}/></button>}
     </header>
-    <Suspense fallback={<p>Loading…</p>}>
-      {selected.kind==='Audio'?<AudioPreview id={id} path={selected.path}/>:
-       ['Shader','Script','Web','Stylesheet'].includes(selected.kind)?<Source id={id} path={selected.path}/>:
-       selected.kind==='Image'&&!sheet?<Picture id={id} path={selected.path}/>:
-       ['GLB','Image'].includes(selected.kind)?<Preview projectId={id} path={selected.path} mode={selected.kind==='Image'?'sprite':rig?'rig':'3d'}/>:
-       <p>{selected.kind} · {fileSize(selected)}<br/>{selected.kind==='Model'?'Export an embedded GLB for a 3D preview.':'Open the game folder to view this file in its editor.'}</p>}
-    </Suspense>
+    <FileContent id={id} selected={selected} rig={rig} sheet={sheet}/>
     <footer><span>{selected.path}</span><CopyText value={selected.path} label="Copy path"/>
       {ask&&<button className="deck-btn" onClick={()=>{
         dialog.current?.close();

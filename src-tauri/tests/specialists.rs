@@ -13,7 +13,7 @@ async fn concurrent_specialists_keep_approvals_and_project_history_separate() {
     let second = store.create_project("Second",other.to_str().unwrap()).unwrap().id;
     let cfg = root.join("fake.json");
     let log = root.join("wire.jsonl");
-    fs::write(&cfg,serde_json::json!({"permission":true,"log":log}).to_string()).unwrap();
+    fs::write(&cfg,serde_json::json!({"permission":true,"activity":true,"log":log}).to_string()).unwrap();
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../harness/fake-agent.mjs");
     std::env::set_var("UGDS_AGENT_CMD", format!(r#"node "{}" --config "{}""#,script.display(),cfg.display()));
     let pricing = Pricing::from_json(include_str!("../pricing.json")).unwrap();
@@ -33,6 +33,20 @@ async fn concurrent_specialists_keep_approvals_and_project_history_separate() {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         let id = a.snapshot().approvals[0]["requestId"].as_u64().unwrap();
+        let progress=serde_json::to_value(&a.snapshot().progress).unwrap();
+        assert!(progress["events"].as_array().unwrap().iter().any(|e|
+            e["action"]=="Read file" && e["path"]=="art/poses.glb" && e["state"]=="completed"));
+        assert!(!progress.to_string().contains("private tool"));
+        // A process can write a file while the provider is silent. The next
+        // background scan should report it only to the matching assignment.
+        fs::create_dir_all(root.join("src/player")).unwrap();
+        fs::write(root.join("src/player/pose.png"),"example").unwrap();
+        while a.snapshot().progress.files.is_empty(){
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+        assert_eq!(a.snapshot().progress.files[0].path,"src/player/pose.png");
+        assert!(b.snapshot().progress.files.is_empty());
+        assert!(!a.snapshot().approvals.is_empty());
         assert!(a.answer(id,"bogus".into()).await.is_err());
         a.answer(id,"reject_once".into()).await.unwrap();
         b.stop();
@@ -59,6 +73,8 @@ async fn concurrent_specialists_keep_approvals_and_project_history_separate() {
     }
     drop(store);
     let reopened = Store::open(&db).unwrap();
-    assert_eq!(hub.list(&reopened,project).unwrap().len(),3);
+    let history=hub.list(&reopened,project).unwrap();
+    assert_eq!(history.len(),3);
+    assert!(history.iter().any(|j|j.id==a.snapshot().id && !j.progress.files.is_empty()));
     assert!(hub.list(&reopened,second).unwrap().is_empty());
 }

@@ -2,7 +2,7 @@
 use std::{fs, io::Read, path::Path};
 use crate::files::MAX_FILE_BYTES;
 
-fn eligible(name: &str) -> bool {
+pub(crate) fn eligible(name: &str) -> bool {
     !name.starts_with('.') && !name.ends_with([' ', '.']) && !name.contains([':', '/', '\\'])
         && !matches!(name.to_ascii_lowercase().as_str(), "node_modules"|"target"|"library"|"temp"|"obj"|"bin"|"dist"|"build"|"builds"|"vendor"|"logs"|"packagescache")
 }

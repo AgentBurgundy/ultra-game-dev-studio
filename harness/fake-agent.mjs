@@ -201,6 +201,12 @@ async function handlePrompt(id, params) {
     log({ dir: 'in', kind: 'host-response', id: r.id, body: r.body });
   }
 
+  if(fileCfg.activity){
+    notify('session/update',{sessionId,update:{sessionUpdate:'tool_call',toolCallId:'fixture-call',kind:'read',
+      title:'private tool input',locations:[{path:'art/poses.glb'}]}});
+    notify('session/update',{sessionId,update:{sessionUpdate:'tool_call_update',toolCallId:'fixture-call',
+      status:'completed',rawOutput:'private tool output'}});
+  }
   if (wantPermission && !(role&&fileCfg.teamReplies?.[role])) {
     const r = await askHost('session/request_permission', {
       sessionId,

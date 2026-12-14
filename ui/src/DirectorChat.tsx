@@ -9,6 +9,7 @@ import {appendDraft,draftLimit} from './directorAction';
 import {TeamModels} from './TeamModels';
 import {PlanningCard} from './PlanningCard';
 import {ConceptReview,DirectorPlan} from './director';
+import {ActivityPane,ActivityStrip} from './AgentActivity';
 import type {Builds} from './useBuilds';
 import type {DirectorState} from './useDirector';
 import {DirectorAssets,frames,artFile} from './DirectorAssets';
@@ -49,6 +50,8 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const [notice,setNotice]=useState('');
   const existing=useMemo(()=>hasGame(index),[index]);
   const [pane,setPane]=useState('Details');
+  const [watch,setWatch]=useState<number>();
+  const showActivity=(task:number)=>{setWatch(task);setPane('Activity');toggle(true)};
   const [gallery,setGallery]=useState<{task:number;plan:number}>();
   const testing=builds.board.running.some(j=>j.spec.role==='review');
   const captures=useMemo(()=>frames(index),[index]);
@@ -69,8 +72,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const options=Array.from(new Set([...(d.session?.models||[]),...(models[d.provider]?.models||[]),d.thread.model].filter(Boolean)));
   const review=builds.pending;
   const current=builds.active?builds.board.rows.find(j=>j.id===builds.active!.id):review??builds.paused;
-  const workingIds=builds.active?Object.values(builds.active.links):[];
-  const specialists=builds.board.running.filter(j=>workingIds.includes(j.id));
+  const specialists=builds.board.running;
   const teamStatus=specialists.some(j=>j.approvals.length)?'Waiting for permission':
     specialists.length===1?roleOf(specialists[0].spec.role).name+' working':
     specialists.length?specialists.length+' specialists working':current?.status==='review'?'Checking the build':'Planning';
@@ -186,8 +188,8 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
         <div className="director-name"><strong>Director</strong><small role="status">{status}</small></div>
         {d.session&&<button className="iconbtn" disabled={d.busy} onClick={()=>void d.disconnect()} title="Disconnect Director" aria-label="Disconnect Director"><Icon d={ICONS.power}/></button>}
         <div className="director-actions">
-          {specialists.length>0&&<div className="on-shift" aria-hidden="true">
-            {specialists.slice(0,4).map(j=><span key={j.id} title={roleOf(j.spec.role).name} data-busy={!j.approvals.length}><Portrait role={j.spec.role} size={23}/></span>)}
+          {specialists.length>1&&<div className="on-shift">
+            {specialists.slice(0,4).map(j=><button key={j.id} className="activity-avatar" aria-label={'View '+roleOf(j.spec.role).name+' activity for task '+j.id} title={roleOf(j.spec.role).name} onClick={()=>showActivity(j.id)}><span data-busy={!j.approvals.length}><Portrait role={j.spec.role} size={23}/></span></button>)}
           </div>}
           <button className="deck-btn" onClick={()=>{toggle(true);setPane(pane==='Models'&&open?'Details':'Models')}}>Team models</button>
           {review&&<button className="deck-btn" onClick={()=>{if(interview)endInterview();showReview()}}>Review art</button>}
@@ -198,6 +200,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
           {!open&&<button className="deck-btn" onClick={()=>toggle(true)}><Icon d={panelIcon}/>Game details</button>}
         </div>
       </header>
+      {!!specialists.length&&<ActivityStrip running={specialists} selected={pane==='Activity'&&open?watch:undefined} choose={showActivity}/>}
       {confirmClear&&<div className="director-confirm">Clear this chat? Your game details will stay.
         <button className="deck-btn" onClick={()=>setConfirm(false)}>Cancel</button>
         <button className="deck-btn" onClick={()=>{setConfirm(false);void d.clear()}}>Clear chat</button>
@@ -227,7 +230,8 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
             if(line.planId&&lines.slice(i+1).some(l=>l.planId===line.planId))return null;
             return <article key={i} className={'dir-'+line.who}>
               {line.who==='director'?<><Portrait role="orchestrator" size={30}/><div>
-                {plan?<DirectorPlan job={plan} builds={builds} inChat prepare={prepare} showFrames={showFrames}/>:<Markdown text={line.planId?'This plan is in your earlier task history.':line.queued&&project?'Project selected. Your request is saved above.':line.text}/>}
+                {plan?<DirectorPlan job={plan} builds={builds} inChat prepare={prepare} showFrames={showFrames} inspect={showActivity}/>:<Markdown text={line.planId?'This plan is in your earlier task history.':line.queued&&project?'Project selected. Your request is saved above.':line.text}/>}
+                {line.activityId&&builds.board.rows.some(j=>j.id===line.activityId)&&<button className="deck-btn" onClick={()=>showActivity(line.activityId!)}>View activity</button>}
                 {!line.planId&&<div className="message-tools"><CopyText value={line.text}/></div>}
               </div></>:<>{line.text}<SentFiles names={line.files}/><div className="message-tools" aria-label="Message actions">
                 <CopyText value={line.text}/>
@@ -243,7 +247,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
           </details>}
           {d.pending&&<><article className="dir-you">{d.pending}<SentFiles names={d.files.map(f=>f.name)}/></article>
             <article className="dir-director"><Portrait role="orchestrator" size={30}/><div>{d.partial?<Markdown text={d.partial}/>:<span className="typing">{status}</span>}</div></article></>}
-          {unlisted&&<DirectorPlan job={current} builds={builds} inChat prepare={prepare} showFrames={showFrames}/>}
+          {unlisted&&<DirectorPlan job={current} builds={builds} inChat prepare={prepare} showFrames={showFrames} inspect={showActivity}/>}
           {review&&<ConceptReview key={review.id} job={review} builds={builds}/>}
         </div>}
       </div>
@@ -295,13 +299,14 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
       </>}
     </div>
     {open&&<aside className="game-details" aria-label="Game details">
-      <div className="details-heading"><Glyph name={pane==='Details'?'details':pane==='Assets'?'files':'verify'} size={20}/><h2>{pane==='Models'?'Team models':pane==='Details'?'Game details':pane==='Assets'?'Project assets':'Playtest gallery'}</h2>
+      <div className="details-heading"><Glyph name={pane==='Details'?'details':pane==='Assets'?'files':'verify'} size={20}/><h2>{pane==='Activity'?'Agent activity':pane==='Models'?'Team models':pane==='Details'?'Game details':pane==='Assets'?'Project assets':'Playtest gallery'}</h2>
         <button className="iconbtn" aria-label="Hide game details" title="Hide game details" onClick={()=>toggle(false)}><Icon d={panelIcon} size={17}/></button>
       </div>
-      <div className="director-tabs">{(project?['Details','Models','Assets','Playtests']:['Details','Models']).map(label=><button key={label} aria-pressed={pane===label} onClick={()=>{setGallery(undefined);setPane(label)}}>
+      <div className="director-tabs">{(project?['Details','Activity','Models','Assets','Playtests']:['Details','Models']).map(label=><button key={label} aria-pressed={pane===label} onClick={()=>{setGallery(undefined);setPane(label);if(label==='Activity')setWatch(undefined)}}>
         {label}{label==='Assets'&&fileCount>0&&<small>{fileCount}</small>}{label==='Playtests'&&captures.length>0&&<small>{captures.length}</small>}
       </button>)}</div>
-      {pane==='Models'?<TeamModels id={id} connect={project?connectModels:undefined} providers={builds.catalog(d.provider)} director={{agent:d.provider,model:d.thread.model||null}}/>:project&&pane!=='Details'?<DirectorAssets key={pane+(gallery?.task??'')} gallery={gallery} id={id} index={index} tests={pane==='Playtests'} testing={testing} refresh={refresh} ask={prepare}/>:<><div className="details-scroll">
+      {pane==='Activity'?<ActivityPane key={watch} running={specialists} rows={builds.board.rows} selected={watch} choose={showActivity}/>:
+       pane==='Models'?<TeamModels id={id} connect={project?connectModels:undefined} providers={builds.catalog(d.provider)} director={{agent:d.provider,model:d.thread.model||null}}/>:project&&pane!=='Details'?<DirectorAssets key={pane+(gallery?.task??'')} gallery={gallery} id={id} index={index} tests={pane==='Playtests'} testing={testing} refresh={refresh} ask={prepare}/>:<><div className="details-scroll">
         {project&&<ProvidedArt id={id} paths={d.provided} busy={d.busy} remove={d.unpin} attach={d.attach}/>}
         {project?<Artwork art={art} working={working} create={()=>assign(brandDraft(title,lines,d.provider))}/>:<div className="concept-note"><Portrait role="concept" size={31}/>Create a project to save your game files and start making concept art.</div>}
         <button className="deck-btn interview-link" disabled={d.busy||!!interview||!!builds.active} onClick={()=>startInterview('edit')}>{details.planning?'Edit game plan':'Plan with Director'}</button>

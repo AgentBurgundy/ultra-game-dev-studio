@@ -15,7 +15,7 @@ export const fields = {
 export type Key = keyof typeof fields;
 export const keys = Object.keys(fields) as Key[];
 export type Details = Partial<Record<Key, string>>&{planning?:Answers};
-export type Line = {files?:string[]; who:'you'|'director'; text:string; suggestions?:Details; planId?:number; queued?:boolean};
+export type Line = {files?:string[]; who:'you'|'director'; text:string; suggestions?:Details; planId?:number; activityId?:number; queued?:boolean};
 
 export function validDetails(input:unknown):Details {
   const result:Details={};

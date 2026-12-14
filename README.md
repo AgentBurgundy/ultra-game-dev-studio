@@ -107,6 +107,7 @@ The Director picks specialists for your game. Independent tasks can run together
 | Explore a pitch | Choose **Expand my idea** or **Design the core loop**. Edit the brief in **Game details**. |
 | Plan a game | The Director asks about release, business model, controls, art and scope. Use **Game details** → **Edit game plan** to revisit answers. CrazyGames ad options appear only for that web host. |
 | Choose the team | Open **Team models** in Director. Use **Best available**, follow the Director, or choose a provider and model for the whole project or each role. |
+| Check a specialist | Click the activity strip under the Director header or open **Activity** in the sidebar. Choose a running task to see its latest note, elapsed time, recent files and actions. |
 | Extend a game | Use **Import game** on the source folder. Start with **Local scan only** or review the optional read-only audit. Ask the Director to fix a specific interaction or add a level. |
 | Set the look | Review reference sheets in chat. Approve the art or describe what to change before modeling or sprite work starts. |
 | See what’s being built | Open **Assets** for models, images and shaders. Use **Command deck** to inspect individual assignments. |
@@ -115,6 +116,12 @@ The Director picks specialists for your game. Independent tasks can run together
 ### Unity projects
 
 Select **Unity** in the interview or in **Game details**. Studio looks for the standard project files at the root and a scene in `Assets`. **Play Unity** launches a native desktop player. **Open in Unity** opens the project with its matching installed editor when no player is available. A web-only Unity release needs an uncompressed Unity Web export with its loader, data and WebAssembly files. An unrelated HTML game cannot satisfy the Unity launch or QA checks.
+
+### Follow a running task
+
+Ask **What is the rigger doing?** or **Is task #69 stuck?** to get a local status update when the task is running. The Director can show a task even when you started it separately from the Command deck. A **Quiet** label means Studio has seen no update for five minutes. The task stays open until you stop it, the agent exits or it returns a result.
+
+While a task runs, Studio checks for recently modified game files in its assigned folders every six seconds. This scan uses filenames, sizes and timestamps. Another process can change the same files. Select a supported file to preview it, including pose sheets, GLB models, scripts and shaders. Files in separate Git worktrees are listed without previews. Providers differ in how often they report activity. The history keeps up to 24 recent actions and 12 files, with command contents and raw tool results excluded.
 
 ### How model selection works
 

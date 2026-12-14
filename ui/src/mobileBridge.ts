@@ -3,7 +3,8 @@ import {frames} from './captures';
 import {getDetails} from './design';
 import {buildEngine,readInterview,requestedEngine} from './planning';
 import {hasGame} from './iteration';
-import {roleOf} from './specialists';
+import {roleOf,isActive} from './specialists';
+import {activity} from './activity';
 import {jobLabel,stepName,taskSummary} from './workflow';
 import type {DirectorState} from './useDirector';
 import type {Builds} from './useBuilds';
@@ -31,6 +32,10 @@ function gallery(c:Context){
   return {plan:plan?.id,revision:review?.fingerprint,art:review?.references||[],
     captures:frames(c.index).slice(0,12).map(f=>f.path)};
 }
+function liveSummary(job:import('./specialists').Job){
+  const a=activity(job);
+  return clip(a.summary,145)+' · '+a.elapsed+' elapsed · Last update '+a.recency.toLowerCase();
+}
 export function snapshot(c:Context){
   const {project,director:d,builds:b}=c;
   const {rows,running}=b.board;
@@ -40,10 +45,10 @@ export function snapshot(c:Context){
   const tasks=job&&run?b.steps(job,run).map(t=>{
     const child=rows.find(j=>j.id===run.links[t.slot]);
     if(child)ids.add(child.id);
-    return {name:stepName(t),summary:taskSummary(t),status:child?jobLabel(child,t.role==='concept'&&!!b.pending):'Waiting',
+    return {name:stepName(t),summary:child&&isActive(child)?liveSummary(child):taskSummary(t),status:child?jobLabel(child,t.role==='concept'&&!!b.pending):'Waiting',
       model:child?.session_model||child?.spec.model,report:child?.spec.role==='review'?clip(child.reply,1200):''};
   }):[];
-  const extra=running.filter(j=>!ids.has(j.id)).map(j=>({name:roleOf(j.spec.role).name,summary:clip(j.spec.goal,160),status:jobLabel(j),model:j.session_model||j.spec.model}));
+  const extra=running.filter(j=>!ids.has(j.id)).map(j=>({name:roleOf(j.spec.role).name,summary:liveSummary(j),status:jobLabel(j),model:j.session_model||j.spec.model}));
   const approvals=permissions(c);
   const review=gallery(c);
   const status=approvals.length?'Approval needed':b.pending?'Review concept art':b.active?'Building':b.paused?'Build paused':

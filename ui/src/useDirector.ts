@@ -7,6 +7,7 @@ import {shorten} from './briefContext';
 import {directorAction,loadDraft,saveDraft} from './directorAction';
 import {jobLabel,stepName,taskSummary} from './workflow';
 import {characterEvidence} from './characterEvidence';
+import {activityReply} from './activity';
 import {canDelegate,cleanAdvice,conversation,direction,parseReply,resumeToken,type Details,type Line} from './design';
 import {roleOf} from './specialists';
 import type {AgentStatus,ConnectInfo,Project,PromptOutcome} from './types';
@@ -184,6 +185,14 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       update({provider,draft:'',lines:[...lines,{who:'director',text,planId}]});
     }
     const {mode,approve,control}=preview(input,!!details.planning,false,discuss);
+    if(!files.length&&project&&mode==='chat'&&!control&&!approve){
+      const report=activityReply(input,builds.board.running);
+      if(report){
+        setError('');
+        update({draft:'',lines:[...lines,{who:'director',...report}]});
+        return;
+      }
+    }
     if(files.length&&(approve||control||mode==='resume')){
       setError('Send files with a chat message or a new build request. Existing tasks keep their original inputs.');
       return;

@@ -8,6 +8,8 @@ All notable changes to Ultra Game Dev Studio. The format follows
 
 ### Added
 
+- Follow running specialists from the Director, preview recent files and see when each agent last reported progress. Ask about a specific task in chat or check the Team screen on your phone.
+
 - Connect Grok, Gemini, DeepSeek and a local or network Ollama server to the Director, individual chats and team assignments.
 - Discover installed agents on first launch, check configured connections without a prompt and choose models in **AI providers**.
 

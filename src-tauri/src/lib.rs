@@ -13,6 +13,7 @@ mod verify;
 mod updates;
 mod bridge;
 pub mod jobs;
+mod progress;
 pub mod process_tree;
 pub mod pricing;
 pub mod spawn;

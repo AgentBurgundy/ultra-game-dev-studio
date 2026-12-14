@@ -5,6 +5,7 @@ import type {Builds} from './useBuilds';
 import {jobLabel,taskTitle,testContext} from './workflow';
 import {call,type GameIndex} from './game';
 import {DirectorPlan,ChangeReview} from './director';
+import {ActivityDetails} from './AgentActivity';
 import type {Draft} from './game';
 import {useEffect, useRef, useState, type CSSProperties} from 'react';
 import {Icon, ICONS, usd} from './kit';
@@ -201,8 +202,11 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
        {!planning&&selected.approvals.map(p=><PermCard key={p.requestId} perm={p} onRespond={(requestId,optionId)=>void command('answer_job',selected.id,{requestId,optionId})}/>)}
        {!planning&&isActive(selected)&&<button className="stop" onClick={()=>void command('cancel_job',selected.id)}>Stop task</button>}
        {selected.tree&&<ChangeReview key={'patch'+selected.id} job={selected} refresh={()=>{void board.refresh();refresh()}}/>}
-       {planning?<DirectorPlan key={selected.id} job={selected} builds={builds}/>:
-        selected.reply&&<div className="deck-reply"><Markdown text={selected.reply}/></div>}
+       {planning?<DirectorPlan key={selected.id} job={selected} builds={builds}/>:isActive(selected)?
+        <ActivityDetails key={selected.id} job={selected}/>:<>
+         {selected.reply&&<div className="deck-reply"><Markdown text={selected.reply}/></div>}
+         {!!selected.progress?.updated&&<details><summary>Activity history</summary><ActivityDetails key={selected.id} job={selected}/></details>}
+       </>}
        {selected.outcome&&<p>{selected.outcome.model} · {selected.outcome.input_tokens.toLocaleString()} in / {selected.outcome.output_tokens.toLocaleString()} out · {selected.outcome.cost_usd===null?'Unpriced':usd(selected.outcome.cost_usd)+' est.'}</p>}
        <details><summary>Sent prompt</summary><pre>{selected.spec.prompt}</pre></details>
        {!planning&&!isActive(selected)&&<div className="deck-actions">
