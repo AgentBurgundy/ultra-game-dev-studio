@@ -4,6 +4,7 @@ pub mod files;
 mod sources;
 pub mod media;
 mod play;
+mod mobile;
 pub mod workspace;
 mod changes;
 mod verify;
@@ -612,9 +613,19 @@ pub fn run() {
         .manage(Providers::default())
         .manage(jobs::Hub::default())
         .manage(play::Preview::default())
+        .manage(mobile::Remote::default())
+        .on_window_event(|window,event|{
+            if window.label()=="main"&&matches!(event,tauri::WindowEvent::Destroyed){
+                tauri::async_runtime::block_on(window.state::<mobile::Remote>().shutdown());
+            }
+        })
         .manage(verify::Running::default())
         .manage(updates::Installer::default())
         .invoke_handler(tauri::generate_handler![
+            mobile::mobile_start,
+            mobile::mobile_next,
+            mobile::mobile_reply,
+            mobile::mobile_stop,
             check_studio_update,
             install_studio_update,
             open_studio_releases,

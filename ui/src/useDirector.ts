@@ -171,8 +171,9 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     project:!!project,active:!!builds.active,pending:!!builds.pending,paused:!!builds.paused,
     started:existing||!!builds.lastBuild||!!builds.active||!!builds.pending,planned
   },discuss);
-  async function send(details:Details,engine:string,queued?:string,discuss=false){
-    const typed=queued||thread.draft.trim();
+  async function send(details:Details,engine:string,queued?:string,discuss=false,remoteText?:string){
+    if(remoteText&&(thread.draft.trim()||files.length||!project))throw Error('Finish the open desktop draft before sending from your phone.');
+    const typed=queued||remoteText||thread.draft.trim();
     const input=typed||(files.length?fileQuestion:'');
     if(!input||busy||!selected)return;
     if(!project)queuedConcept=undefined;
@@ -285,7 +286,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       if(result.stop_reason!=='end_turn')setError('Reply interrupted ('+result.stop_reason+'). Ask the Director to continue.');
     } catch(e) {
       if(ticket!==turn.current)return;
-      setPhase('closing');setError(String(e));draft(typed);
+      setPhase('closing');setError(String(e));if(!remoteText)draft(typed);
       // Rebuild a failed session from completed turns on retry.
       try{await call('acp_disconnect',{agentId:'director'})}catch{ /* already closed */ }
       if(ticket===turn.current)setSession(null);

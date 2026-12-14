@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0d0c15">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon.png">
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/phone.css">
+  <title>Ultra Studio Remote</title>
+  <script src="/phone.js" defer></script>
+</head>
+<body>
+  <header><img src="/icon.svg" width="38" height="38" alt=""><div><strong>ULTRA <b>STUDIO</b></strong><h1 id="name">Mobile remote</h1></div><span id="live">Connecting</span></header>
+  <div id="alert" role="alert" hidden></div>
+  <main id="pair" hidden>
+    <h2>Pair with Studio</h2>
+    <p>Open Mobile on your desktop and enter the eight digits here.</p>
+    <form id="pairing"><input id="code" aria-label="Pairing code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" placeholder="00000000" required><button class="primary">Pair phone</button></form>
+    <p>For a home screen shortcut, add this page to your home screen first, then enter the code in that window.</p>
+  </main>
+  <main id="studio" hidden>
+    <div id="summary"></div>
+    <nav><button id="chatTab">Director</button><button id="teamTab">Team</button><button id="artTab">Gallery</button></nav>
+    <div id="scroll"><section id="chat"></section><section id="team" hidden></section><section id="art" hidden></section></div>
+    <form id="composer">
+      <textarea id="message" placeholder="Message the Director" aria-label="Message the Director" rows="2" maxlength="3000" required></textarea>
+      <div><select id="mode" aria-label="Message mode"><option value="chat">Chat only</option><option value="direct">Direct team</option></select><button class="primary" id="send">Send</button></div>
+      <small id="hint"></small>
+    </form>
+  </main>
+  <dialog id="dialog"><h2 id="title"></h2><div id="content"></div><div id="actions"></div></dialog>
+</body>
+</html>

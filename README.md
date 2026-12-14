@@ -44,6 +44,17 @@
   <br><sub>The Director workspace with a sample project and simulated provider data.</sub>
 </p>
 
+## Control Studio from your phone
+
+Open a game in desktop Studio and choose **Mobile** in the top bar. The companion is a mobile web app for iPhone and Android. Your PC does the work and uses the same agents, project files and budget.
+
+1. Install [Tailscale](https://tailscale.com/download) on both devices and connect them to the same private network. The desktop needs the Tailscale CLI and permission to run [Serve](https://tailscale.com/kb/1312/serve).
+2. Enable MagicDNS and [HTTPS certificates](https://tailscale.com/kb/1153/enabling-https) in Tailscale. The computer’s network name appears in public certificate logs. Review that name first.
+3. In Studio choose **Start pairing**. Scan the QR code with your phone. For a home screen app, open the plain address on the phone, choose **Add to Home Screen** before pairing, then open the icon and enter the eight-digit code.
+4. Leave Studio open with your computer awake. **Director** opens in Chat only. Choose **Direct team** and review the request to start work. **Team** shows assignments, build controls and one-time task approvals. **Gallery** shows concept reviews and playtest screenshots.
+
+Mobile is off by default. The QR code pairs one phone, expires in five minutes and stops working after five wrong guesses. The session ends after 12 hours, on project switch, when Studio exits or when you select **Disconnect phone**. Reconnect by starting a new pairing. Studio uses a temporary private HTTPS route to a loopback-only listener. No port forwarding or public Funnel is needed. The companion is limited to Studio, with no general desktop, shell or file browser access. New planning interviews, provider setup and broader permission grants stay on the computer.
+
 ## Bring your own artwork and files
 
 In Director or an individual agent chat, use the **paperclip**, paste an image or drop files onto the message box. Remove a file with **×** before sending. You can send files without typing a question.

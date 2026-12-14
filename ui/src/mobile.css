@@ -1,0 +1,26 @@
+.topright .mobile-open {display:flex;align-items:center;gap:5px;color:#c8b7ee;font:600 12px var(--sans);height:30px;background:#211d30;border:1px solid #443a58;border-radius:9px;padding:0 8px;flex:none}
+.topright .mobile-open:hover {background:#372a51}
+.topright .mobile-open[data-linked=true] {color:#93ffdf;border-color:#467467;background:#183930}
+@media(max-width:1280px){.topright .mobile-open span {display:none}}
+.mobile-dialog {background:linear-gradient(145deg,#261c3e,#141421 55%);color:#f9f7ff;border:1px solid #55446e;border-radius:20px;width:min(410px,93vw);padding:22px;max-height:90vh;overflow:auto;text-align:left;font:14px/1.5 var(--sans);box-shadow:0 24px 100px #080710c0}
+.mobile-dialog::backdrop {background:#07060eca;backdrop-filter:blur(6px)}
+.mobile-dialog header,.mobile-url {display:flex;gap:12px;align-items:center}
+.mobile-dialog header>div {min-width:0;flex:1;overflow-wrap:anywhere}
+.mobile-dialog h2 {font:700 19px var(--sans);margin:0}
+.mobile-dialog p,.mobile-dialog ol {color:#d0c8e1;margin:15px 0;white-space:normal}
+.mobile-dialog ol {padding-left:22px}
+.mobile-dialog li+li {margin-top:8px}
+.mobile-dialog li::marker {color:#c79bff;font-weight:bold}
+.mobile-dialog small,.mobile-dialog .mobile-tip {font-size:12px;color:#b5aacd}
+.mobile-dialog>small {display:block;text-align:center}
+.mobile-dialog .pair-code {display:block;background:white;width:185px;max-width:100%;border-radius:12px;margin:12px auto}
+.mobile-dialog .mobile-pin {font:700 24px var(--mono,monospace);letter-spacing:3px;color:#eadcff;text-align:center;user-select:all}
+.mobile-dialog>button {width:100%;border:1px solid #584d71;border-radius:10px;padding:10px;font-weight:bold}
+.mobile-dialog .mobile-start {background:#c8abff;color:#190e29}
+.mobile-dialog .mobile-end {background:#3d2435;color:#ffb6cf;border-color:#70415a}
+.mobile-dialog .mobile-url {margin-top:14px;background:#171222;color:#e3d3ff;font-size:12px;justify-content:space-between}
+.mobile-dialog .mobile-url span {user-select:all;overflow-wrap:anywhere;text-align:left;font-weight:400}
+.mobile-dialog .mobile-url b {flex:none}
+.mobile-dialog [role=alert] {color:#ffb6bf}
+.mobile-connected {margin-top:20px;text-align:center}
+.mobile-connected strong {display:block;color:#95f5d3;font-size:17px}

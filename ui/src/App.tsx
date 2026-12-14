@@ -1,3 +1,4 @@
+import {Mobile} from './Mobile';
 import {fileQuestion,readFiles} from './attachments';
 import {Mark,Wordmark,Glyph} from './PixelBrand';
 import {Motion,Portrait,useStudioMotion} from './pixel';
@@ -382,6 +383,7 @@ export default function App(){
       <QuickFind projects={projects} project={pid} index={index} disabled={!loaded||switching}
         navigate={navigate} switchTo={async id=>{if(await switchProject(id))setTab('director')}}/>
       <div className="topright">
+        {active&&<Mobile key={active.id} project={active} director={director} builds={builds} index={index} switching={switching}/>}
         <StudioUpdates version={version} busy={director.busy||switching||builds.working(projects.map(p=>p.id))||
           board.running.length>0||Object.values(channels).some(c=>c.busy||c.connecting||c.perms.length>0)}
           draft={director.hasDraftFiles||!!director.thread.draft.trim()||Object.values(channels).some(c=>!!c.prompt.trim()||!!c.files.length)}/>

@@ -1,3 +1,5 @@
+import {snapshot,respond} from '../ui/src/mobileBridge';
+import {Mobile,PairCode} from '../ui/src/Mobile';
 // Render without a desktop, real projects or agent connections. The
 // scheduler uses the regular plan parser and a simulated native bridge.
 import {renderToStaticMarkup} from 'react-dom/server';
@@ -128,5 +130,39 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
     {role:'code',scope:'Assets/Jump.cs',goal:'Integrate the new level.',dependsOn:[2]},...tasks],undefined,[art],[{name:'levels.md',size:5,content:'Hello'}]);
   assert.deepEqual(provided.map(s=>s.role),['orchestrator','world','code','review']);
   assert.ok(provided.every(s=>s.inputs[0]===art&&s.inputs[1]==='StudioInputs/levels.md'&&s.prompt.includes(art)&&!JSON.stringify(s).includes('SGVsbG8=')));
+  storage.clear();
+  const sent=[];
+  const dir={files:[],thread:{id:14,draft:'',lines:[{who:'you',text:'Check jump'}]},selected:{name:'Demo'},
+    preview:()=>({}),send:async(...args)=>sent.push(args)};
+  const approvals=[{requestId:42,params:{toolCall:{title:'Check game files'},options:[
+    {optionId:'once',kind:'allow_once',name:'Allow once'},{optionId:'always',kind:'allow_always',name:'Always'}]}}];
+  const active={...child,approvals};
+  const ctx={project,index,director:dir,builds:{board:{running:[active],rows:[active],refresh:async()=>{}},active:{id:55}}};
+  assert.ok(render(<Mobile {...ctx}/>).includes('Start pairing'));
+  const qr=render(<PairCode value="https://desktop.example.ts.net:9437/#01234567"/>);
+  assert.ok(qr.includes('pair-code')&&qr.includes('h1v1h-1z')&&!qr.includes('01234567'));
+  const status=snapshot(ctx);
+  assert.equal(status.approvals[0].options.length,1);
+  assert.ok(!JSON.stringify(status).includes(project.path));
+  await respond(ctx,{kind:'message',text:'What is next?'});
+  assert.deepEqual(sent[0].slice(1),['Unity',undefined,true,'What is next?']);
+  await respond(ctx,{kind:'message',text:'Improve the level',direct:true});
+  assert.equal(sent[1][3],false);
+  dir.thread.draft='private draft';
+  await assert.rejects(respond(ctx,{kind:'message',text:'build it'}),/draft/);
+  assert.equal(sent.length,2);
+  await assert.rejects(respond(ctx,{kind:'stop',job:56}),/no longer/);
+  await assert.rejects(respond({...ctx,switching:true},{kind:'state'}),/project changed/);
+  await assert.rejects(respond(ctx,{kind:'picture',path:'Assets/Jump.cs'}),/unavailable/);
+  await assert.rejects(respond(ctx,{kind:'permission',job:43,request:42,option:'always'}),/desktop/);
+  await assert.rejects(respond(ctx,{kind:'open_game_folder'}),/unavailable/);
+  const calls=[];
+  globalThis.window.__TAURI__.core.invoke=async(cmd,args)=>calls.push([cmd,args]);
+  await respond(ctx,{kind:'permission',job:43,request:42,option:'once'});
+  assert.deepEqual(calls,[['answer_job',{projectId:14,id:43,requestId:42,optionId:'once'}]]);
+  const reviewing={...ctx,builds:{...ctx.builds,active:undefined,pending:job,get:()=>({references:['hero.png'],fingerprint:'updated'}),decide:async(...args)=>calls.push(args)}};
+  await assert.rejects(respond(reviewing,{kind:'art',job:42,revision:'previous'}),/changed/);
+  await respond(reviewing,{kind:'art',job:42,revision:'updated',text:'Keep the purple scarf'});
+  assert.deepEqual(calls[1],[job,'Keep the purple scarf']);
   console.log('Simulated 4 complete workflows using the real Director scheduler and a fake Unity project.');
 })().catch(e=>{console.error(e);process.exitCode=1});
