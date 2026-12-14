@@ -776,7 +776,7 @@ impl AcpManager {
                         params["mcpServers"]=json!([crate::unreal::mcp::server(lease.port)]);
                         conn.editor=Some(lease);
                     }
-                    Err(e)=>editor_warning=Some(format!("Unreal editor unavailable. Continuing with project files. {e}")),
+                    Err(e)=>editor_warning=Some(format!("This task started with project files only. At startup, Studio reported “{e}”")),
                 }
             }else{
                 editor_warning=Some("This adapter did not advertise HTTP MCP. Using the Unreal project files.".into())

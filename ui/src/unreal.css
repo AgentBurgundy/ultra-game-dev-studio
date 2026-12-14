@@ -16,7 +16,7 @@
 .engine-controls>div>label{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
 .engine-controls select{width:auto;max-width:100%;margin:0;font:inherit;border-radius:6px;border:1px solid #54476e;padding:6px 9px;color:#eee9fe;background:#151323}
 .engine-controls .engine-phase{display:block;font-weight:400;margin:5px 0 0;color:#dec9ff;white-space:normal}
-.engine-controls .engine-phase:is([data-phase=retained],[data-phase=files]){color:#ffc489}
+.engine-controls .engine-phase:is([data-phase=retained],[data-phase=files],[data-phase=occupied]){color:#ffc489}
 .engine-controls .engine-qa{display:flex;flex-wrap:wrap;gap:7px;padding:10px 0;border-top:1px solid #413854}
 .engine-controls .engine-qa small{flex-basis:100%}
 .engine-controls .deck-btn{white-space:normal;height:auto;min-height:32px;padding-block:6px}

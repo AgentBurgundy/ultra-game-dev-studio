@@ -9,6 +9,7 @@ import {jobLabel,taskTitle,testContext} from './workflow';
 import {call,type GameIndex} from './game';
 import {DirectorPlan,ChangeReview} from './director';
 import {ActivityDetails} from './AgentActivity';
+import {jobWarning} from './activity';
 import {NativeChecks,QualityReview} from './QualityReview';
 import type {Draft} from './game';
 import {useEffect, useRef, useState, type CSSProperties} from 'react';
@@ -215,7 +216,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
        <div className="sheet-head"><Portrait role={selected.spec.role}/><div><small>{nameOf(selected.spec.agent)} · Task #{selected.id}</small><h2>{roleOf(selected.spec.role).name}</h2></div></div>
        {!planning&&<><div className="job-meta">{pill(selected)} <span>{selected.approvals.length?'Waiting for your decision':isActive(selected)?'Working on the assignment':selected.status==='review'?'Agent report below':selected.activity}</span></div>
        <h3>{taskTitle(selected)}</h3></>}
-       {selected.warnings.map(w=><p className="advisory" key={w}>{w}</p>)}
+       {selected.warnings.map(w=><p className="advisory" key={w}>{jobWarning(w)}</p>)}
        {!planning&&selected.approvals.map(p=><PermCard key={p.requestId} perm={p} onRespond={(requestId,optionId)=>void command('answer_job',selected.id,{requestId,optionId})}/>)}
        {!planning&&isActive(selected)&&<button className="stop" onClick={()=>void command('cancel_job',selected.id)}>Stop task</button>}
        {selected.tree&&<ChangeReview key={'patch'+selected.id} job={selected} refresh={()=>{void board.refresh();refresh()}}/>}

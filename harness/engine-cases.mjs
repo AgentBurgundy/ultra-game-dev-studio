@@ -8,6 +8,16 @@ import {installMock} from '../ui/src/mock.ts';
 import {fixRequest,playtestEvidence} from '../ui/src/iteration.ts';
 import {conversationEngine,engineBrief,layoutIssue,planEngine,recoveryDraft} from '../ui/src/buildReadiness.ts';
 import {testContext,readyStep} from '../ui/src/workflow.ts';
+import {jobWarning} from '../ui/src/activity.ts';
+
+test('saved log-lock warnings describe the old assignment without implying a live editor',()=>{
+  const old='This project already appears open in Unreal. Choose its MCP port or continue with project files.';
+  for(const warning of [old,'Unreal editor unavailable. Continuing with project files. '+old]){
+    assert.match(jobWarning(warning),/at startup/);
+    assert.doesNotMatch(jobWarning(warning),/already appears open|MCP port/);
+  }
+  assert.equal(jobWarning('Project path mismatch.'),'Project path mismatch.');
+});
 
 test('new plans carry engine choices, installation evidence and a reviewable recovery draft',()=>{
   const plan={spec:{engine:'Auto',goal:'Build · Unreal Demo'}};

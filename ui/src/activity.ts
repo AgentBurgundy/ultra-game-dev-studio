@@ -17,6 +17,15 @@ export const eventState={info:'',pending:'Queued',in_progress:'In progress',comp
 export function eventText(event:ActivityEvent){
   return event.action+(event.path?' · '+filename(event.path):'');
 }
+// Older Studios saved a guessed editor state as a permanent job warning.
+// Those jobs only established that live access was unavailable at startup.
+export function jobWarning(message:string){
+  const old="This project already appears open in Unreal. Choose its MCP port or continue with project files.";
+  if(message===old||message==='Unreal editor unavailable. Continuing with project files. '+old)
+    return 'This task started with project files only. Studio could not confirm Unreal Editor access at startup.';
+  return message;
+}
+
 export function noteText(job:Job){
   // Keep structured plans and command/code blocks out of the progress surface.
   if(job.spec.role==='orchestrator')return '';

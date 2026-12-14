@@ -15,7 +15,7 @@ import type {Builds} from './useBuilds';
 import {blockedReason,jobLabel,stepName,taskSummary,findLinks,finished,taskTitle,interruptedRig,rigFiles,primaryRigs,timedOut} from './workflow';
 import {Markdown} from './markdown';
 import {PermCard} from './panels';
-import {activity} from './activity';
+import {activity,jobWarning} from './activity';
 import {ActivityDetails} from './AgentActivity';
 import './production.css';
 
@@ -233,7 +233,7 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
            {(item.scope||waiting.length>0)&&<small>{item.scope}{waiting.length?' · Waiting for '+waiting.map(n=>stepName(items[n-1])).join(', '):''}</small>}
            {t?<small>Task #{t.id} · Requested {model!.requested} · {model!.label} {model!.model} · Effort {t.spec.effort}</small>:<small>{planned.reason} · Change in Team models</small>}
            {t?.auto_review&&<small>Claude Auto review · Change in Team models</small>}
-           {t?.warnings.map(w=><p key={w}>{w}</p>)}
+           {t?.warnings.map(w=><p key={w}>{jobWarning(w)}</p>)}
            {t&&!isActive(t)&&t.reply&&<div className="step-report"><Markdown text={t.reply}/></div>}
          </div>
        </details>

@@ -101,21 +101,48 @@ struct Managed{
     generation:u64,
 }
 impl Managed {
-    fn check_available(&mut self,root:&Path)->Result<(),String>{
+    fn tracked_editor(&mut self)->bool{
         if self.interactive.as_mut().is_some_and(|c|c.try_wait().is_ok_and(|s|s.is_some())){
             self.interactive=None;
         }
-        if self.interactive.is_some()||project_in_use(root) {
-            return Err("This project already appears open in Unreal. Choose its MCP port or continue with project files.".into())
-        }
-        Ok(())
+        self.interactive.is_some()
+    }
+    async fn check_available(&mut self,root:&Path,slot:&Slot)->Result<(),String>{
+        let reason=if self.tracked_editor(){
+            "Studio already opened this project in Unreal Editor. Check the existing window before opening another."
+        }else{
+            let mut state=project_activity(root).await;
+            // A short commandlet often exits between writing its last log and
+            // the next job asking for access. Give it time to release its files.
+            if state==Activity::Task{
+                slot.show("checking","Waiting for a background Unreal task to finish",None,false);
+                for _ in 0..20{
+                    sleep(Duration::from_millis(400)).await;
+                    if !locked_log(root){break}
+                }
+                state=project_activity(root).await;
+            }
+            match state{
+                Activity::Free=>{
+                    if slot.status.lock().unwrap()["phase"]=="checking"{
+                        slot.show("ready","The project is available again",None,false);
+                    }
+                    return Ok(())
+                },
+                Activity::Editor=>"An Unreal Editor process is using this project. Use the running editor or close it before opening another.",
+                Activity::Task=>"A background Unreal commandlet is using this project. Retry when the task finishes.",
+                Activity::Unknown=>"A project log is locked and Studio could not verify its owner. Retry when the background task finishes.",
+            }
+        };
+        slot.show("occupied",reason,None,false);
+        Err(reason.into())
     }
 }
 
-// UE holds a write handle on its project log even when the user disabled
-// MCP or chose another port. Test sharing only, without reading any log data.
+// A writer in Saved/Logs is only a clue. Standalone games, commandlets,
+// third-party tools and the editor can all hold these handles.
 #[cfg(windows)]
-fn project_in_use(root:&Path)->bool {
+fn locked_log(root:&Path)->bool {
     use std::os::windows::fs::OpenOptionsExt;
     let Ok(logs)=root.join("Saved/Logs").read_dir() else{return false};
     logs.flatten().any(|entry|{
@@ -127,7 +154,40 @@ fn project_in_use(root:&Path)->bool {
     })
 }
 #[cfg(not(windows))]
-fn project_in_use(_: &Path)->bool {false}
+fn locked_log(_: &Path)->bool {false}
+
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+#[cfg_attr(not(windows),allow(dead_code))]
+enum Activity{Free,Editor,Task,Unknown}
+
+#[cfg(windows)]
+async fn inspect_processes(project:&Path,query:&str)->Activity{
+    // No project or process text is interpolated into PowerShell. Only the
+    // classification returns to Studio. Avoid a console and bound CIM latency.
+    let Some(system)=std::env::var_os("SystemRoot") else{return Activity::Unknown};
+    let exe=PathBuf::from(system).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let mut cmd=tokio::process::Command::new(exe);
+    let script=format!("{}\n{}\nGet-UltraProjectActivity $unreal $env:ULTRA_CHECK_PROJECT",
+        include_str!("background/project_activity.ps1"),query);
+    spawn::hide_window_async(&mut cmd).kill_on_drop(true)
+        .args(["-NoLogo","-NoProfile","-NonInteractive","-Command",&script])
+        .env("ULTRA_CHECK_PROJECT",super::engine_path(project))
+        .stdin(Stdio::null()).stderr(Stdio::null());
+    let Ok(Ok(out))=tokio::time::timeout(Duration::from_secs(5),cmd.output()).await else{return Activity::Unknown};
+    if !out.status.success(){return Activity::Unknown}
+    match out.stdout.trim_ascii(){
+        b"free"=>Activity::Free,b"editor"=>Activity::Editor,b"task"=>Activity::Task,_=>Activity::Unknown
+    }
+}
+#[cfg(windows)]
+async fn project_activity(root:&Path)->Activity{
+    if !locked_log(root){return Activity::Free}
+    let Ok(project)=descriptor(root) else{return Activity::Unknown};
+    let state=inspect_processes(&project,r#"$unreal = Get-CimInstance -ClassName Win32_Process -Filter "Name LIKE 'UnrealEditor%.exe' OR Name LIKE 'UE4Editor%.exe'" -Property Name,CommandLine"#).await;
+    if state!=Activity::Free&&!locked_log(root){Activity::Free}else{state}
+}
+#[cfg(not(windows))]
+async fn project_activity(_: &Path)->Activity{Activity::Free}
 #[derive(Default)]
 struct Slot{
     gate:Arc<Gate<Managed>>,
@@ -236,7 +296,7 @@ pub async fn snapshot(root:&Path,mode:Mode)->Option<Value>{
 async fn launch(request:&Request,slot:&Slot,managed:&mut Managed)->Result<(u16,Value),String>{
     let project=descriptor(&request.root)?;
     let exe=editor(&project,true)?;
-    managed.check_available(&request.root)?;
+    managed.check_available(&request.root,slot).await?;
     if !request.current(slot){return Err("Engine settings changed before startup.".into())}
     let render=request.need==Need::Render;
     let listener=TcpListener::bind(("127.0.0.1",0)).map_err(|e|e.to_string())?;
@@ -295,7 +355,7 @@ impl Drop for Attempt{
         if let Some(guard)=self.guard.as_ref(){
             if guard.child.is_some(){
                 idle_cleanup(self.root.clone(),self.slot.clone(),guard.generation,IDLE)
-            }else if self.slot.status.lock().unwrap()["phase"]=="starting"{
+            }else if matches!(self.slot.status.lock().unwrap()["phase"].as_str(),Some("starting"|"checking")){
                 self.slot.show("ready","Editor startup cancelled",None,false);
             }
         }
@@ -314,10 +374,15 @@ pub async fn acquire(request:Request)->Result<Lease,String>{
     guard.generation=guard.generation.wrapping_add(1);
     let mut attempt=Attempt{slot:slot.clone(),root:request.root.clone(),guard:Some(guard)};
     let guard=attempt.guard.as_mut().unwrap();
+    if slot.status.lock().unwrap()["phase"]=="occupied"{
+        slot.show("checking","Checking Unreal availability",None,false);
+    }
     let (port,report)=match prepare(&request,&slot,guard).await{
         Ok(pair)=>pair,
         Err(reason)=>{
-            slot.show("files",&reason,guard.child.as_ref().map(|c|c.port),guard.child.is_some());
+            if slot.status.lock().unwrap()["phase"]!="occupied"{
+                slot.show("files",&reason,guard.child.as_ref().map(|c|c.port),guard.child.is_some());
+            }
             return Err(reason)
         }
     };
@@ -356,7 +421,7 @@ pub async fn offline(root:&Path)->Result<Offline,String>{
     let mut attempt=Attempt{slot:slot.clone(),root:root.to_owned(),guard:Some(guard)};
     let guard=attempt.guard.as_mut().unwrap();
     close(root,&slot,guard).await?;
-    guard.check_available(root)?;
+    guard.check_available(root,&slot).await?;
     if mcp::project_open(root).await?{
         return Err("This project is open in Unreal. Skipped opening a second instance.".into())
     }
@@ -389,6 +454,8 @@ async fn control(store:&Store,project_id:i64,action:&str)->Result<Value,String>{
                 if guard.child.as_mut().is_some_and(Owned::exited){
                     guard.child=None;
                     slot.show("ready","Background editor has exited",None,false);
+                }else if slot.status.lock().unwrap()["phase"]=="occupied"&&!guard.tracked_editor()&&!locked_log(&root){
+                    slot.show("ready","The project is available again",None,false);
                 }
             }
         },

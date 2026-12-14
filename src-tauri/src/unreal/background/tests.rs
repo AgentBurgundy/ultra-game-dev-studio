@@ -80,16 +80,46 @@ async fn saved_modes_are_project_scoped_and_invalidate_queued_writers() {
 }
 
 #[cfg(windows)]
-#[test]
-fn project_log_detects_an_open_editor_without_mcp(){
+#[tokio::test]
+async fn a_locked_log_alone_is_not_an_editor_and_stale_warnings_clear(){
     let root=temp_root();
     let logs=root.join("Saved/Logs");
     fs::create_dir_all(&logs).unwrap();
-    let file=fs::File::create(logs.join("Sky.log")).unwrap();
-    assert!(project_in_use(&root));
+    fs::write(root.join("Sky.uproject"),r#"{"FileVersion":3}"#).unwrap();
+    let file=fs::File::create(logs.join("CustomPlaytest.log")).unwrap();
+    assert!(locked_log(&root));
+    // Real file sharing and the Windows process query, without running UE.
+    assert_eq!(project_activity(&root).await,Activity::Free);
+    let store=Store::open(&root.join("test.db")).unwrap();
+    let id=store.create_project("Sky",root.to_str().unwrap()).unwrap().id;
+    let slot=slot(&root);
+    slot.show("occupied","Previous commandlet",None,false);
     drop(file);
-    assert!(!project_in_use(&root));
+    assert!(!locked_log(&root));
+    assert_eq!(control(&store,id,"status").await.unwrap()["editor"]["phase"],"ready");
+    slot.show("checking","Waiting for a background Unreal task to finish",None,false);
+    Managed::default().check_available(&root,&slot).await.unwrap();
+    assert_eq!(slot.status.lock().unwrap()["phase"],"ready");
+    slot.show("files","Unrelated connection failure",None,false);
+    assert_eq!(control(&store,id,"status").await.unwrap()["editor"]["phase"],"files");
+    drop(store);
     fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn unreal_game_players_commandlets_and_editors_are_distinct(){
+    let project=Path::new(r"\\?\F:\Sample project\Sky.uproject");
+    let player=r#"$unreal = @{CommandLine='"C:\Epic Games\UnrealEditor-Cmd.exe" "F:/Sample project/Sky.uproject" -GAME -unattended -stdout'}"#;
+    assert_eq!(inspect_processes(project,player).await,Activity::Free);
+    assert_eq!(inspect_processes(project,r#"$unreal = @{CommandLine='UnrealEditor.exe "F:\Other\Sky.uproject"'}"#).await,Activity::Free);
+    assert_eq!(inspect_processes(project,r#"$unreal = @{CommandLine='UnrealEditor-Cmd.exe -Project="F:\Sample project\Sky.uproject" -run=Cook -game'}"#).await,Activity::Task);
+    assert_eq!(inspect_processes(project,r#"$unreal = @{CommandLine='UnrealEditor-Cmd.exe "F:/Sample project/Sky.uproject" "-ExecCmds=Automation RunTest Project;Quit" -nullrhi'}"#).await,Activity::Task);
+    let combined=format!(r#"{player}
+$unreal = @($unreal, @{{CommandLine='UnrealEditor.exe "F:\Sample project\Sky.uproject" -ExecCmds="echo -game in text"'}})"#);
+    assert_eq!(inspect_processes(project,&combined).await,Activity::Editor);
+    assert_eq!(inspect_processes(project,r#"$unreal = @{CommandLine='UnrealEditor-Cmd.exe "F:/Sample project/Sky.uproject" -AgentMode -NullRHI'}"#).await,Activity::Editor);
+    assert_eq!(inspect_processes(project,"$unreal = @{CommandLine=$null}").await,Activity::Unknown);
 }
 
 #[tokio::test]
