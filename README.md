@@ -40,7 +40,9 @@
 
 Starting another game keeps unfinished ideas under **Projects** as local drafts, including unsent text. Unsent attachments stay in memory until you close Studio.
 
-Ask for ideas freely. If you change direction during design, earlier pitches stay in the chat while the new idea goes to the team. Check the button beside the composer before sending. **Send** continues the conversation. **Build** starts work. Use **Chat only** to keep discussing even when you mention a build command.
+Ask for ideas freely. If you change direction during design, earlier pitches stay in the chat while the new idea goes to the team. Use **Send** for questions and instructions. The Director uses your conversation, engine choice and current assignments to decide what to do. A request to build can start work and use provider credits. Ask for a plan for review first if you want to approve it before development.
+
+The Director can inspect indexed filenames, recent job reports, the latest build and the animation catalog. It can open Studio pages, save an engine choice, start or resume development and request a playtest. Launching an export or stopping work from a conversation requires confirmation. You can still use **Cancel build** directly on the build card.
 
 Try a prompt like this one.
 
@@ -64,6 +66,17 @@ Open **Game pieces → New piece**. Choose a shader, post-processing look, visua
 3. With a game open, choose **Implement in game**, describe where the piece belongs and optionally limit edits to specific files or folders. Confirm to send a single specialist the brief, saved version and placement. This leaves your Director chat and any unsent draft alone. Check the task report and verify the result in the game.
 
 **Export JSON to project** saves a copy under `Art/StudioPieces` without starting an AI task. Large shader sources also use that folder during implementation. The specialist adapts the saved look or shader to the target engine. Some renderers support only a subset of the preview effects.
+
+### Compare agents in Test lab
+
+Open a game and choose **Test lab → AI comparison**. Pick a 3D prop, character, environment, rigging, animation or concept art test. Start with an example or write a shared brief. Use a project file up to 32 MiB or browse for a local file up to 8 MiB. Rigging takes a self-contained GLB. Animation needs a skinned GLB. Other tests accept a PNG or JPEG as an optional reference.
+
+1. Choose a provider and model for A and B. The same settings on both sides let you test consistency. **Run comparison** sends the same brief and copies of the same source to two specialist sessions. Both can incur charges against the project budget. Each has its own approvals and stop control.
+2. Inspect the outputs side by side. Drag to orbit both models, zoom, show wireframes or skeletons, and choose an animation on each side. The longer clip sets the cycle time. Scrubbing compares the same percentage of both clips. **Compare files** opens two local GLBs without using an agent or a project.
+3. Compare the reported model, elapsed time, tokens and estimated cost. The file checks cover mesh structure, skinning and keyed movement as appropriate. Judge the appearance and motion yourself. Rate each result from 1 to 5, add notes and choose a winner or a tie.
+4. **Import to game** copies the selected output to a new file under `Art/Trials`. You can use an imported model for a rigging test, then test animation on the winning rig. Importing does not wire the asset into a scene. Reopen **Recent comparisons** to review scores or choose **Set up rematch** to reuse the original input snapshot.
+
+Comparison folders live under `Trials` in Studio’s local app data. Each agent starts in its own directory outside the game. These directories do not provide an operating-system sandbox. Review access requests as you would for any coding agent. Local history stores the brief, selections, notes and results. The trial folders can also contain large intermediate files.
 
 ### Free animations
 
@@ -115,7 +128,7 @@ Open a project in Studio, choose **Mobile** in the top bar and pick a connection
 
 **Keep the QR code and pairing link private.** Anyone with an unused pairing link for Anywhere can take control of this project. Mobile is off by default. Pairing is limited to one phone, five minutes and five failed attempts. Access ends after 12 hours, when you switch projects or exit Studio, or when you select **Disconnect phone**. None of these modes requires router port forwarding.
 
-**Director** opens in Chat only. Choose **Direct team** to start work using your desktop agents and budget. **Team** shows assignments, build controls and one-time approvals. **Gallery** shows concept reviews and playtest screenshots. Planning interviews, provider setup and broader permission grants stay on the computer.
+**Director** sends questions and instructions to the same desktop agent. Review each message before sending because it can start work using your desktop budget. Confirm proposed revisions on the desktop. **Team** shows assignments, build controls and one-time approvals. **Gallery** shows concept reviews and playtest screenshots. Planning interviews, provider setup and broader permission grants stay on the computer.
 
 ## Bring your own artwork and files
 
@@ -131,7 +144,7 @@ Attach up to six files, 8 MB each and 12 MB total. Studio accepts PNG, JPEG, Web
 
 Choose **Import game** and select the source folder. **Local scan only** opens the Director without starting an agent. Studio works in that folder, so keep a backup or a clean commit.
 
-- Pick **Polish gameplay**, **Add a level** or **Playtest** for an editable request. In an ongoing chat, use **+** beside the provider. The send button shows what Studio will do. Turn on **Chat only** to talk through a change without dispatching the team.
+- Pick **Polish gameplay**, **Add a level** or **Playtest** for an editable request. In an ongoing chat, use **+** beside the provider. Ask about tradeoffs to discuss a change, or tell the Director what to implement.
 - Press **Ctrl+K** or **⌘ K** to find a page, project or indexed file. Use **Draft change** in a file preview to bring its path into the Director.
 - Expand **Full report** for test evidence. Use **Screenshots** to see frames from that run. Pin one and choose another to compare. **Draft fixes** references a failed report and leaves the request open for editing.
 
@@ -139,7 +152,9 @@ For example, try *Polish the rooftop landing. Keep the jump arc and controls. Co
 
 ### Revise a build
 
-Discuss a problem in Director, then say *I want a revision*. When the discussion identifies the assignments, the composer shows who will get the feedback. If the target is unclear, Studio asks you to choose. Keep **Chat only** off for team commands.
+Send follow-ups while the Director is planning. Studio saves each change on the build card and applies it to the relevant assignments before they start. If several steps match, Studio pauses for you to choose one. A draft stays a draft until you use **Build when ready**, run it or ask the Director to start.
+
+For work already assigned, describe the problem and ask for a revision. Check the proposed change and choose **Apply** for the named specialists. You can dismiss the proposal without interrupting work.
 
 You can also name the work directly. Try *Revise the Rigger and Animator. Keep the feet planted and give the landing more weight.* For a specific assignment, say *Redo step 2* with feedback or open **View team** and choose **Edit task** or **Edit & retry**.
 

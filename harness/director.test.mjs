@@ -1,4 +1,5 @@
 // node --experimental-strip-types --test harness/director.test.mjs
+import './director-tools.mjs';
 import './crew-cases.mjs';
 import './engine-cases.mjs';
 import './revision-commands.mjs';
@@ -8,6 +9,7 @@ import './idea-chat.mjs';
 import './idea-storage.mjs';
 import './motion-cases.mjs';
 import './piece-cases.mjs';
+import './trial-cases.mjs';
 import './world-cases.mjs';
 import './quality-cases.mjs';
 import './no-prose-cases.mjs';

@@ -24,7 +24,7 @@ fn write(path:PathBuf, bytes:impl AsRef<[u8]>)->Result<(),String>{
     let mut f=fs::OpenOptions::new().create_new(true).write(true).open(path).map_err(|e|e.to_string())?;
     f.write_all(bytes.as_ref()).map_err(|e|e.to_string())
 }
-fn check_glb(bytes:&[u8])->Result<(),String>{
+pub(crate) fn check_glb(bytes:&[u8])->Result<Value,String>{
     if bytes.len()<24||bytes.len()>32*1024*1024||&bytes[..8]!=b"glTF\x02\0\0\0"||
        u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize!=bytes.len()||&bytes[16..20]!=b"JSON"{
         return Err("Invalid GLB header".into())
@@ -35,7 +35,7 @@ fn check_glb(bytes:&[u8])->Result<(),String>{
     if model["asset"]["version"]!="2.0"||["buffers","images"].iter().any(|key|model[*key].as_array().is_some_and(|arr|arr.iter().any(|x|x.get("uri").is_some()))){
         return Err("Only self-contained GLBs can be included".into())
     }
-    Ok(())
+    Ok(model)
 }
 pub fn export(root:&Path,engine:&str,world:String,models:BTreeMap<String,String>)->Result<String,String>{
     if !matches!(engine,"Unity"|"Roblox"|"Unreal"|"three.js")||world.len()>48*1024*1024||models.len()>512||

@@ -149,6 +149,13 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
      {canStop&&<button className="deck-btn stop-build" title="Stop this build and keep files already written" onClick={()=>void change(()=>builds.stop(run))} disabled={busy}>Cancel build</button>}
    </div>
    {notice&&<p className="build-note" role="status">{notice}</p>}
+   {!!run.planningEdits?.length&&<div className="build-note" role="status"><b>Changes saved for this plan</b>
+     {run.planningEdits.map((edit,i)=><div key={i}>{edit.revise}</div>)}
+   </div>}
+   {planning&&run.planOnly&&<button className="deck-btn" disabled={busy} onClick={()=>{
+     try{builds.startWhenReady(job);setNotice('The team will start when the plan is ready.')}
+     catch(e){setErr(String(e))}
+   }}>Build when ready</button>}
    {running.length>1&&running.some(j=>!j.approvals.length)&&<p className="build-note" role="status">Working now · {running.filter(j=>!j.approvals.length).map(j=>stepName(items[tasks.indexOf(j)])).join(', ')}</p>}
    {planning?(inChat?<p className="build-note">{activity(job).summary}</p>:<ActivityDetails job={job}/>):
      !!items.length&&<div className="step-meter" aria-label={done+' of '+items.length+' tasks finished'}>{tasks.map((t,i)=><i key={i} className={finished(t)?'done':t&&isActive(t)?'live':''}/>)}</div>}
@@ -180,6 +187,7 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
             <small className="model-caption" title={t?'Requested '+model!.requested:planned.reason}>{t?model!.label:'Planned'} · {t?t.spec.agent:planned.agent} · {t?model!.model:planned.blocked?'Selection unavailable':planned.model||'Provider default'}</small>
             {t&&isActive(t)&&<small className="step-update">{activity(t).summary}</small>}
              {reason&&<small className="step-update">{reason.slice(0,250)}</small>}
+            {feedback&&<small className="step-update">Updated · {feedback.slice(0,180)}</small>}
             {!t&&waiting.length>0&&!run.stopped&&!run.planOnly&&<small className="needs-steps">Waiting for {waiting.length>3?waiting.length+' tasks':waiting.map(n=>stepName(items[n-1])).join(', ')}</small>}</span>
            <span className="step-state"><em data-state={label}>{label}</em>
              {editable&&<button type="button" className="deck-btn edit-step" disabled={busy} aria-label={editLabel+' · '+stepName(item)+' · Step '+(i+1)}

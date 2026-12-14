@@ -12,8 +12,9 @@
 import { spawn, execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { rigExample } from './rig-fixture.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const repo = resolve(here, '..');
@@ -334,11 +335,11 @@ async function openProjectFolder() {
     { label: 'project folder dialog' });
 }
 
-async function discussIdea(idea, answer, details) {
+async function discussIdea(idea, answer, details, decision) {
   const original = readFileSync(agentConfig, 'utf8');
   try {
     const reply = details ? answer + '\n<<<DETAILS>>>' + JSON.stringify(details) : answer;
-    writeFileSync(agentConfig, JSON.stringify({ ...JSON.parse(original), reply }));
+    writeFileSync(agentConfig, JSON.stringify({ ...JSON.parse(original), reply,turnReplies:decision?[decision]:[] }));
     await typeInto(directorInput, idea);
     await pressEnter();
     await waitFor(`!!document.querySelector(".brief-interview, .build-card") ||
@@ -586,7 +587,8 @@ async function pivotGameIdea() {
   const pivot = 'Actually I know what I want, I want a wave survival game with glowing swords. Real simple demo but I want beautiful characters. Build destructible environments and add force powers. Also let me control the glow.';
   const question = 'I’d make the first wave react to the glow. When you switch it off, do enemies hesitate or rush you?';
   const from = readAgentLog().length;
-  await discussIdea(opening, 'One idea is GRAVEN, where a stone guardian wakes to defend a ruined city.', { title: 'GRAVEN (working concept)' });
+  await discussIdea(opening, 'One idea is GRAVEN, where a stone guardian wakes to defend a ruined city.', undefined,
+    {tool:'engine',engine:'Unreal',text:'One idea is GRAVEN, where a stone guardian wakes to defend a ruined city.'});
   check('a suggested concept does not become the game title', await evalJs(`document.querySelector(${q(gameTitle)})?.value === ""`));
 
   // The fake provider reads one reply per process. Reconnect in the same chat
@@ -609,8 +611,8 @@ async function pivotGameIdea() {
       document.querySelector(${q(gameTitle)})?.value === ""`));
   await shot('15-design-pivot');
   await typeInto(directorInput,'Build it');
-  check('an explicit go-ahead after design uses the conversation without another questionnaire',
-    (await textOf('.send-director')).trim()==='Build');
+  check('free-form input uses the Director without a keyword-based mode selector',
+    (await textOf('.send-director')).trim()==='Send' && !await evalJs('!!document.querySelector(".director-foot [title*=\\\"conversation\\\"]")'));
 }
 
 async function browseMotionLibrary() {
@@ -738,13 +740,14 @@ async function reviseLiveBuild() {
     { role: 'code', scope: 'steps.ts', goal: 'Drive footsteps from the walk cycle.', dependsOn: [1] },
   ] };
   const original = readFileSync(agentConfig, 'utf8');
-  const script = 'export const stepDuration = 0.35;';
-  writeFileSync(join(projectDir, 'motion.ts'), script);
+  const script = 'export const stepDuration = 0.45;';
+  writeFileSync(join(projectDir, 'motion.ts'), 'export const stepDuration = 0.35;');
   writeFileSync(agentConfig, JSON.stringify({
-    ...JSON.parse(original), permissionRoles: ['Director'], teamReplies: { Director: JSON.stringify(plan), Animator: 'The walk cycle uses motion.ts.' },
+    ...JSON.parse(original), permissionRoles: ['Director', 'Animator'], teamReplies: { Director: JSON.stringify(plan), Animator: 'The walk cycle uses motion.ts.' },
   }));
   const from = readAgentLog().length;
-  const prompts = () => readAgentLog().slice(from).filter(e => e.method === 'session/prompt').map(e => e.params.prompt[0].text);
+  const turns = () => readAgentLog().slice(from).filter(e => e.method === 'session/prompt').map(e => e.params.prompt[0].text);
+  const prompts = () => turns().filter(text=>text.startsWith('Role - '));
   const direct = async text => {
     await waitFor('!document.querySelector(".director-box textarea").disabled');
     await typeInto('.director-box textarea', text);
@@ -770,12 +773,21 @@ async function reviseLiveBuild() {
   };
   await direct('Implement the movement controller and audio cues. Code only.');
   await waitFor('!!document.querySelector(".build-card .permcard")',{ label: 'new plan pending approval' });
-  await direct('Edit the sound designer task. Use a soft chime.');
-  await waitFor('document.querySelector(".director-messages").textContent.includes("Saved the change for the first assignments")');
+  await direct('That arrival cue should be a soft chime instead.');
+  await waitFor('document.querySelector(".director-messages").textContent.includes("Added to the plan in progress")');
+  await direct('Also fix the animations');
+  await waitFor('Array.from(document.querySelectorAll(".build-card")).some(card=>card.querySelector(".permcard")&&card.textContent.includes("Verify at quarter speed"))');
+  await shot('05c-live-amendments');
+  check('the Director saved two amendments before the plan returned',prompts().length===1);
   await clickText('.build-card .permcard .btn','Allow once');
+  await waitFor(pending(0) + ' && ' + pending(1), { label: 'animation and audio started' });
+  // Simulate the Animator writing the updated clip during this assignment.
+  writeFileSync(join(projectDir, 'motion.ts'), script);
+  await evalJs('Array.from(document.querySelectorAll(".build-permissions")).find(f=>f.textContent.includes("Animator needs permission")).querySelector(".permcard .btn").click()');
   await waitFor([state(0, 'Complete'), pending(1), pending(2)].join(' && '), { label: 'finished Animator, independent audio and dependent gameplay' });
   check('feedback during planning reaches the matching specialist before their first attempt',
-    prompts().some(p=>p.startsWith('Role - Sound designer ') && p.includes('Use a soft chime.')));
+    prompts().some(p=>p.startsWith('Role - Sound designer ') && p.includes('Use a soft chime.')) &&
+    prompts().some(p=>p.startsWith('Role - Animator ') && p.includes('Verify at quarter speed')));
   // New agents will now wait for permission, including the next Animator.
   writeFileSync(agentConfig, original);
   const audioId = await evalJs(task(1));
@@ -784,31 +796,34 @@ async function reviseLiveBuild() {
   await direct('The walk cycle looks weightless. Keep the feet planted.');
   await waitFor('!document.querySelector(".director-box textarea").disabled && document.querySelector(".director-box textarea").value === ""',
     { label: 'Director finished discussing the feedback' });
-  await typeInto('.director-box textarea', 'I want a revision');
-  await waitFor('document.querySelector(".send-director").textContent.includes("Revise task") && document.querySelector(".director-foot").textContent.includes("Revise Animator")',
-    { label: 'revision preview names the Animator' });
-  check('discussion alone leaves the original assignments intact',prompts().length === 5 && await evalJs(state(0,'Complete')+' && '+pending(2)));
-  await pressEnter();
+  check('discussion alone leaves the original assignments intact',prompts().length === 4 && await evalJs(state(0,'Complete')+' && '+pending(2)));
+  check('the Director used a read-only inspection and got evidence in the same session',turns().some(s=>s.startsWith('Studio inspection result')&&s.includes('motion.ts')));
+  await direct('I want a revision');
+  await waitFor('document.querySelector(".director-choice button")?.textContent.includes("Animator")',{label:'revision proposal names the Animator'});
+  await click('.director-choice .launch');
   await waitFor([pending(0), pending(1), state(2, 'Waiting')].join(' && '), { label: 'Animator restarted and dependent gameplay waiting' });
   const retry = await evalJs(task(0));
   const afterChat = prompts();
   check('Director sends the feedback to the Animator without restarting audio',
-    !!retry && await evalJs(task(1)) === audioId && afterChat.length === 6 &&
+    !!retry && await evalJs(task(1)) === audioId && afterChat.length === 5 &&
     afterChat.at(-1).startsWith('Role - Animator ') && afterChat.at(-1).includes('Keep the feet planted.'));
 
   await edit(2, 'Use the heel strike for each step.');
   check('editing queued Gameplay saves feedback without launching it',
     (await textOf(step(2) + ' .step-revision'))?.includes('heel strike') && await evalJs(state(2, 'Waiting')) &&
-    await evalJs(task(0)) === retry && prompts().length === 6);
+    await evalJs(task(0)) === retry && prompts().length === 5);
   await edit(0, 'Add a longer toe lift.');
   await waitFor(pending(0) + ' && ' + task(0) + ' !== ' + q(retry), { label: 'a replacement for the running Animator' });
   const afterEdit = prompts();
   check('editing a running assignment sends one new brief and keeps dependent work queued',
-    afterEdit.length === 7 && afterEdit.at(-1).startsWith('Role - Animator ') && afterEdit.at(-1).includes('Add a longer toe lift.') &&
+    afterEdit.length === 6 && afterEdit.at(-1).startsWith('Role - Animator ') && afterEdit.at(-1).includes('Add a longer toe lift.') &&
     await evalJs(task(1)) === audioId && await evalJs(state(2, 'Waiting')) &&
     (await textOf(step(2) + ' .step-revision'))?.includes('heel strike'));
 
-  await direct('Cancel this build.');
+  await direct('Shut down this entire run and leave the files alone.');
+  await waitFor('document.querySelector(".director-choice .launch")?.textContent==="Stop build"', { label: 'Director offers to stop the team' });
+  check('cancellation waits for confirmation', await evalJs(pending(0)+' && '+pending(1)));
+  await click('.director-choice .launch');
   await waitFor('!document.querySelector(".stop-team, .build-card .permcard") && !document.querySelector(".director-box textarea").disabled',
     { label: 'build cancellation through Director chat' });
   await click('[data-page="deck"]');
@@ -817,9 +832,191 @@ async function reviseLiveBuild() {
   check('the stale Gameplay job and both Animator retries stopped, along with the independent job on cancellation',
     stopped.filter(name => name === 'Animator').length === 2 && stopped.includes('Gameplay') && stopped.includes('Sound designer'), stopped.join(', '));
   check('cancelling preserves project files and the queued Playtester never starts',
-    readFileSync(join(projectDir, 'motion.ts'), 'utf8') === script && prompts().length === 7);
+    readFileSync(join(projectDir, 'motion.ts'), 'utf8') === script && prompts().length === 6);
   await click('[data-page="director"]');
   await waitFor('!!document.querySelector(".make-brand")');
+}
+
+// A faceted crystal with distinct geometry and color for each candidate.
+// The second round rigs the chosen amber geometry with two different turns.
+function trialFixture(side, rig) {
+  const {glb} = rigExample();
+  const amber = rig || side === 'B', sides = amber ? 8 : 5, height = amber ? 1.3 : 1.8;
+  const ring = (i, y) => [Math.cos(i*2*Math.PI/sides), y, Math.sin(i*2*Math.PI/sides)];
+  const points = [];
+  for (let i=0; i<sides; i++) {
+    const a=ring(i,-.5), b=ring(i+1,-.5), c=ring(i,.5), d=ring(i+1,.5);
+    points.push([0,height,0],d,c, [0,-height,0],a,b, a,c,d, a,d,b);
+  }
+  const bufferViews=[], accessors=[], chunks=[];
+  let byteLength=0;
+  const add = (values,type,count,range={}) => {
+    const bytes=Buffer.from(values.buffer), index=chunks.length;
+    chunks.push(bytes);
+    bufferViews.push({buffer:0,byteOffset:byteLength,byteLength:bytes.length});
+    accessors.push({bufferView:index,componentType:values instanceof Uint8Array?5121:5126,type,count,...range});
+    byteLength+=bytes.length;
+    return index;
+  };
+  const count=points.length;
+  const extrema=fn=>[0,1,2].map(axis=>fn(...points.map(point=>Math.fround(point[axis]))));
+  const attributes={POSITION:add(new Float32Array(points.flat()),'VEC3',count,{min:extrema(Math.min),max:extrema(Math.max)})};
+  const color=amber?[1,.35,.04,1]:[.04,.85,.9,1];
+  const doc={asset:{version:'2.0'},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],bufferViews,accessors,
+    meshes:[{primitives:[{attributes,material:0}]}],
+    materials:[{doubleSided:true,pbrMetallicRoughness:{baseColorFactor:color,metallicFactor:.25,roughnessFactor:.35}}]};
+  if (rig) {
+    doc.nodes[0].skin=0;
+    doc.nodes.push({name:'pivot',children:[2]},{name:'tip',translation:[0,height,0]});
+    doc.scenes[0].nodes.push(1);
+    const inverseBindMatrices=add(new Float32Array([0,-height].flatMap(y=>[
+      1,0,0,0, 0,1,0,0, 0,0,1,0, 0,y,0,1,
+    ])),'MAT4',2);
+    doc.skins=[{joints:[1,2],inverseBindMatrices}];
+    attributes.JOINTS_0=add(new Uint8Array(points.flatMap(p=>[p[1]===height?1:0,0,0,0])),'VEC4',count);
+    attributes.WEIGHTS_0=add(new Float32Array(points.flatMap(()=>[1,0,0,0])),'VEC4',count);
+    const input=add(new Float32Array([0,1,2]),'SCALAR',3,{min:[0],max:[2]});
+    const angle=(side==='A' ? 1 : -1)*(rig==='animation' ? 0.52 : 0.3);
+    const output=add(new Float32Array([0,0,0,1, 0,0,Math.sin(angle),Math.cos(angle), 0,0,0,1]),'VEC4',3);
+    doc.animations=[{name:(rig==='animation'?'Lean':'Rock')+side,samplers:[{input,output}],channels:[{sampler:0,target:{node:1,path:'rotation'}}]}];
+  }
+  doc.buffers=[{byteLength}];
+  return Buffer.from(glb(doc,Buffer.concat(chunks)));
+}
+
+async function compareAssets(choose) {
+  const original = readFileSync(agentConfig,'utf8');
+  const root = join(dataDir,'Trials');
+  const kind = '.test-lab select[aria-label="Test type"]';
+  const brief = '.test-lab textarea[aria-label="Shared brief"]';
+  const source = '.test-lab select[aria-label="Source asset"]';
+  const run = '.test-lab .run-trial';
+  const winner = '.trial-lane[data-side="B"] ';
+  const rating = '.lab-rate button[aria-label="B Silhouette 5"]';
+  const notes = '.test-lab textarea[aria-label="Comparison notes"]';
+  const note = 'The shorter amber shape reads better at a distance.';
+  const has = selector => '!!document.querySelector(' + q(selector) + ')';
+  const ready = ['left','right'].map(side => has('.trial-pane[data-side="'+side+'"][data-ready="1"] canvas')).join(' && ');
+  const files = () => JSON.stringify(readdirSync(demoDir,{recursive:true}).sort());
+  const handsOff = files();
+  const opened = new Set();
+  const from = readAgentLog().length;
+  const turns = () => readAgentLog().slice(from).filter(e => e.method === 'session/prompt');
+  async function compare(text, rig=false) {
+    const trial = {root,A:trialFixture('A',rig).toString('base64'),B:trialFixture('B',rig).toString('base64')};
+    // Real jobs with their own adapters, no permission stubs or editor launches.
+    writeFileSync(agentConfig, JSON.stringify({log:agentLog,trial,reply:'Saved the embedded mesh in result.glb.'}));
+    const start = readAgentLog().length;
+    await clearAndType(brief,text);
+    await waitFor(has(run+':enabled'), {label:'comparison ready'});
+    if(!rig) await shot('17-test-lab');
+    await click(run);
+    await waitFor(ready, {label:'both ' + (rig?'rig':'model') + ' candidates rendered',timeout:30000});
+    const trace = readAgentLog().slice(start);
+    const prompts = trace.filter(e => e.method==='session/prompt').map(e=>e.params.prompt[0].text);
+    const folders = trace.filter(e => e.method==='session/new').map(e=>e.params.cwd);
+    check('both agents receive the same isolated '+ (rig?'rig':'model') +' brief',
+      prompts.length===2 && prompts[0]===prompts[1] && prompts[0].startsWith('Studio comparison') && prompts[0].includes(text) &&
+      !/GRAVEN|glowing swords|design conversation/.test(prompts[0]) && !prompts[0].includes(note));
+    const lanes = folders.map(dir=>relative(root,dir).replaceAll('\\','/'));
+    check('each fresh session writes its own result outside the game',
+      folders.length===2 && lanes.every(lane=>/^\d+\/[\da-f-]{36}\/[AB]$/.test(lane) && !opened.has(lane)) &&
+      new Set(lanes.map(l=>l.slice(0,-1))).size===1 && new Set(lanes).size===2 &&
+      folders.every((dir,i)=>readFileSync(join(dir,'result.glb')).equals(Buffer.from(trial[lanes[i].at(-1)],'base64'))));
+    lanes.forEach(lane=>opened.add(lane));
+    return folders;
+  }
+
+  try {
+    await click('[data-page="lab"]');
+    await waitFor('document.querySelector('+q(kind)+')?.value==="model"', {label:'new model comparison'});
+    await compare('Create a faceted floating crystal pickup for the platforming course.');
+    const teal = await pixels('.trial-pane[data-side="left"] canvas');
+    const amber = await pixels('.trial-pane[data-side="right"] canvas');
+    check('both distinct model previews display without importing anything', files()===handsOff &&
+      amber.colours>4 && teal.colours>4 && amber.warmth>teal.warmth+1 &&
+      await evalJs('document.querySelectorAll(".trial-stats").length >= 2 && !document.querySelector(".trial-error")'),
+      JSON.stringify({teal,amber}));
+    await shot('17a-model-comparison');
+    await click(rating);
+    await typeInto(notes, note);
+    await click(winner+'.pick-trial');
+    await waitFor(has(winner+'.import-trial:enabled'), {label:'import available after choosing B'});
+    await click('.test-lab .new-trial');
+    await waitFor(has(brief),{label:'return to comparison setup'});
+    await click('[data-page="director"]');
+    await waitFor(has(directorInput),{label:'Director outside the lab'});
+    await click('[data-page="lab"]');
+    await waitFor(has('.test-lab .trial-history button'),{label:'saved comparison'});
+    await click('.test-lab .trial-history button');
+    await waitFor(ready + ' && ' + has(winner+'.import-trial:enabled'), {label:'comparison and winner restored'});
+    check('history restores the winner, score and notes without importing files or rerunning agents',
+      files()===handsOff && turns().length===2 &&
+      await evalJs(has(rating+'[aria-pressed="true"]')+' && document.querySelector('+q(notes)+').value==='+q(note)));
+    await click(winner+'.import-trial');
+    await waitFor(has(winner+'.trial-path'), {label:'selected model imported'});
+    const path = await textOf(winner+'.trial-path');
+    const expected=trialFixture('B',false);
+    check('only the selected model was imported into the project', /^Art\/Trials\/[a-f0-9-]+-B\.glb$/.test(path) &&
+      readdirSync(join(demoDir,'Art/Trials')).length===1 && readFileSync(join(demoDir,path)).equals(expected),path);
+    const imported = files();
+    await clickText(winner+'.deck-btn','Test rigging');
+    await waitFor('document.querySelector('+q(kind)+')?.value==="rig" && document.querySelector('+q(source)+')?.value==='+q(path),
+      {label:'imported winner preselected as rigging source'});
+    const rigFolders = await compare('Rig the chosen crystal around its pivot and include a rocking motion.',true);
+    check('both riggers get an identical copy of the winner and leave it unchanged',
+      rigFolders.every(dir=>readFileSync(join(dir,'source.glb')).equals(expected)) &&
+      files()===imported && readFileSync(join(demoDir,path)).equals(expected) && turns().length===4);
+    const timeline = '.trial-controls input[aria-label="Animation progress"]';
+    await waitFor(has(timeline),{label:'animated rigs ready'});
+    await clickText('.trial-controls button','Pause');
+    await waitFor('Array.from(document.querySelectorAll(".trial-controls button")).some(b=>b.textContent.trim()==="Play")');
+    await click(timeline);
+    await clickText('.trial-controls button','Skeleton');
+    await waitFor('document.querySelectorAll(\'.trial-pane[data-skeleton="1"]\').length===2',{label:'show both skeletons'});
+    const panes = await evalJs('Array.from(document.querySelectorAll(".trial-pane"),p=>({clip:p.dataset.clip,phase:Number(p.dataset.phase)}))');
+    check('shared controls pause and scrub both different clips to the midpoint',
+      panes.length===2 && panes[0].clip==='RockA' && panes[1].clip==='RockB' &&
+      Math.abs(panes[0].phase-.5)<.05 && panes[0].phase===panes[1].phase, JSON.stringify(panes));
+    await shot('17b-rig-comparison');
+    await click(winner+'.pick-trial');
+    await waitFor(has(winner+'.import-trial:enabled'));
+    await click(winner+'.import-trial');
+    await waitFor(has(winner+'.trial-path'));
+    const rigPath=await textOf(winner+'.trial-path');
+    await clickText(winner+'.deck-btn','Test animation');
+    await waitFor('document.querySelector('+q(kind)+')?.value==="animation" && document.querySelector('+q(source)+')?.value==='+q(rigPath));
+    await choose(source,path);
+    await click(run);
+    await waitFor('document.querySelector(".test-lab .lab-problem")?.textContent.includes("skinned GLB")',{label:'reject unrigged source'});
+    check('an unrigged animation source is refused before starting either agent',turns().length===4);
+    await choose(source,rigPath);
+    const rigFiles=files();
+    const animFolders=await compare('Animate the rigged crystal with a larger lean, then return it to rest.','animation');
+    await waitFor(has(timeline));
+    await choose('.trial-controls select[aria-label="Playback speed"]','0.25');
+    check('animation comparison keeps the approved rig intact, validates motion and offers quarter speed',
+      animFolders.every(dir=>readFileSync(join(dir,'source.glb')).equals(trialFixture('B',true))) &&
+      turns().length===6 && files()===rigFiles &&
+      await evalJs('Array.from(document.querySelectorAll(".trial-lane .lab-state")).filter(el=>el.textContent.includes("Weighted motion verified")).length===2'));
+    await shot('17c-animation-comparison');
+    await click('.test-lab .new-trial');
+    await clickText('.lab-switch button','Compare files');
+    for(const side of ['A','B']){
+      const field='input[aria-label="Local model '+side+'"]';
+      await waitFor(has(field));
+      const file=trialFixture(side,true).toString('base64');
+      await evalJs('(()=>{const input=document.querySelector('+q(field)+');const transfer=new DataTransfer();'+
+        'transfer.items.add(new File([Uint8Array.from(atob('+q(file)+'),c=>c.charCodeAt(0))],"preview.glb"));'+
+        'input.files=transfer.files;input.dispatchEvent(new Event("change",{bubbles:true}));})()');
+    }
+    await waitFor(ready,{label:'side-by-side local GLB comparison'});
+    await clickText('.trial-controls button','Wireframe');
+    await waitFor('document.querySelectorAll(\'.trial-pane[data-wire="1"]\').length===2');
+    check('local comparison renders both GLBs and toggles wireframe without writes or provider turns',turns().length===6 && files()===rigFiles);
+  } finally {
+    writeFileSync(agentConfig,original);
+  }
 }
 
 const appOutput = [];
@@ -878,7 +1075,7 @@ const run = async () => {
   await shot('00-director');
   // Exercise demo viewers before a project is selected.
   const tabs = await evalJs('Array.from(document.querySelectorAll("nav [data-page]")).map((e) => e.textContent.trim())');
-  check('the stage offers the preview tabs', tabs.join('|') === 'Director|Game pieces|Command deck|Game map|Playtests|Direct chat|Prompt library|3D models|Rig & animation|Sprite sheets|Shader lab|Post-processing|Code', tabs.join(', '));
+  check('the stage offers the preview tabs', tabs.join('|') === 'Director|Game pieces|Test lab|Command deck|Game map|Playtests|Direct chat|Prompt library|3D models|Rig & animation|Sprite sheets|Shader lab|Post-processing|Code', tabs.join(', '));
 
   await click('[data-page="3d"]');
   await waitFor('!!document.querySelector(".view3dstage[data-ready=\'1\']")', { label: '3D viewport', timeout: 30000 });
@@ -1277,10 +1474,20 @@ const run = async () => {
   await shot('05b-team-replies');
   await click('[data-page="director"]');
   await typeInto('.game-details input[aria-label="Game title"]','Harbor Rush');
+  const directorSettings=readFileSync(agentConfig,'utf8');
+  writeFileSync(agentConfig,JSON.stringify({...JSON.parse(directorSettings),turnReplies:[
+    null,null,{tool:'build'},{tool:'build'},
+    {tool:'edit',roles:['audio'],brief:'Use a soft chime.'},
+    {tool:'edit',roles:['animation'],brief:'Improve the walk cycle. Verify at quarter speed.'},
+    {tool:'inspect',source:'jobs',query:'animation'},'I checked the walk cycle handoff.',
+    {tool:'edit',roles:['animation'],brief:'Keep the feet planted.'},
+    {tool:'cancel'}
+  ]}));
   await typeInto('.director-box textarea','Expand this arcade delivery idea.');
   await pressEnter();
   await waitFor('document.querySelector(".dir-director")?.textContent.includes("no changes needed")',{label:'Director answer',timeout:30000});
   await waitFor('!document.querySelector(".director-box textarea").disabled',{label:'Director ready'});
+  writeFileSync(agentConfig,directorSettings);
   check('Director has its own session',await evalJs('!!document.querySelector("[aria-label=\\"Disconnect Director\\"]")'));
   const beforeFollowup=readAgentLog().filter(e=>e.method==='session/new').length;
   await typeInto('.director-box textarea','What about multiplayer?');
@@ -1588,7 +1795,10 @@ const run = async () => {
   // 16. Browse locally by default. UGDS_LIVE_MOTION=1 also previews and adds a real CC0 pack.
   await browseMotionLibrary();
 
-  // 17. the window must be clean
+  // 17. Compare generated meshes in isolation, then import one and rig it.
+  await compareAssets(choose);
+
+  // 18. the window must be clean
   const problems = consoleErrors.concat(exceptions);
   check('no console errors or uncaught exceptions', problems.length === 0, problems.join(' | ').slice(0, 400));
 };

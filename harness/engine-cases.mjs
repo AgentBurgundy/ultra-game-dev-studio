@@ -18,10 +18,10 @@ test('new plans carry engine choices, installation evidence and a reviewable rec
   assert.equal(conversationEngine('Build in Unreal from scratch. Skip the questions.',[]),'Unreal');
   assert.equal(conversationEngine('Do not build in Unreal.',[]),undefined);
   const draft=recoveryDraft(plan,'Auto');
-  assert.equal(draft.label,'Draft Unreal plan');
+  assert.equal(draft.label,'Draft Unreal plan only');
   assert.equal(intent(draft.text),'plan');
   assert.equal(conversationEngine(draft.text,[]),'Unreal');
-  assert.equal(recoveryDraft(plan,'Unity').label,'Draft Unity plan');
+  assert.equal(recoveryDraft(plan,'Unity').label,'Draft Unity plan only');
   const tools=[{version:'5.9',editor:'C:/Dev/UE_5.9/UnrealEditor.exe',uat:'C:/Dev/UE_5.9/RunUAT.bat'}];
   for(const engine of ['Auto','Unreal']){
     const brief=engineBrief(engine,tools);

@@ -118,6 +118,9 @@ impl Store {
                 payload TEXT NOT NULL
              );
              CREATE INDEX IF NOT EXISTS studio_jobs_by_project ON studio_jobs(project_id,id);
+             CREATE INDEX IF NOT EXISTS studio_jobs_by_trial ON studio_jobs(
+                project_id, CASE WHEN json_valid(payload) THEN json_extract(payload,'$.spec.engine') IS 'Asset trial' ELSE 0 END, id
+             );
              CREATE TABLE IF NOT EXISTS probes (
                 id TEXT PRIMARY KEY,
                 ok INTEGER NOT NULL,

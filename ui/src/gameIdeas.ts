@@ -3,7 +3,7 @@ import {loadDraft} from './directorAction.ts';
 
 // Positive ids belong to the native project store. Nonpositive ids only
 // separate local design conversations. Zero is the original untitled chat.
-const fields=['director','director-draft','chat-only','no-prose','interview','design','engine','direction','routing'];
+const fields=['director','director-draft','no-prose','interview','design','engine','direction','routing'];
 export type Idea={id:number;label:string};
 
 export function listIdeas(attached:number[]=[]):Idea[]{

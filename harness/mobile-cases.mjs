@@ -6,7 +6,7 @@ import {runInNewContext} from 'node:vm';
 
 const read=file=>readFileSync(new URL('../src-tauri/phone/'+file,import.meta.url),'utf8');
 
-for(const away of [false,true])test((away?'Anywhere':'Tailscale')+' pairs once, sends chat and requires confirmation for team commands',async()=>{
+for(const away of [false,true])test((away?'Anywhere':'Tailscale')+' pairs once and confirms every message to the same Director',async()=>{
   // Run the shipped client against an in-memory desktop without controlling a browser.
   class Element {
     value='';textContent='';children=[];classList={toggle(){}};
@@ -17,7 +17,7 @@ for(const away of [false,true])test((away?'Anywhere':'Tailscale')+' pairs once, 
     close(){this.open=false}
   }
   const ids=Object.fromEntries([...read('index.html').matchAll(/id="([^"]+)"/g)].map(m=>[m[1],new Element()]));
-  ids.mode.value='chat';
+  assert.equal(ids.mode,undefined);
   const requests=[];
   const state={project:'Snow',tasks:[],approvals:[],art:[],captures:[],lines:[{who:'director',text:'<img onerror=bad>'}]};
   const secret=away?'a'.repeat(64):'87654321';
@@ -40,16 +40,19 @@ for(const away of [false,true])test((away?'Anywhere':'Tailscale')+' pairs once, 
   assert.equal(ids.chat.children[0].children[1].children[0],'<img onerror=bad>');
   ids.message.value='What is running?';
   ids.composer.onsubmit({preventDefault(){}});
+  assert.equal(ids.dialog.open,true);
+  assert.equal(requests.length,2);
+  await ids.actions.children[1].onclick();
   await tick();
-  assert.deepEqual(requests[2],{kind:'message',direct:false,text:'What is running?',nonce:'n2'});
-  ids.message.value='Build it';ids.mode.value='direct';
+  assert.deepEqual(requests[2],{kind:'message',direct:true,text:'What is running?',nonce:'n2'});
+  ids.message.value='Build it';
   ids.composer.onsubmit({preventDefault(){}});
   assert.equal(ids.dialog.open,true);
   assert.equal(requests.length,4);
   await ids.actions.children[1].onclick();
   await tick();
   assert.deepEqual(requests[4],{kind:'message',direct:true,text:'Build it',nonce:'n4'});
-  assert.equal(ids.mode.value,'chat');
+  assert.equal(ids.dialog.open,false);
 });
 const hash='ab'.repeat(32);
 const sdp='v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n'+

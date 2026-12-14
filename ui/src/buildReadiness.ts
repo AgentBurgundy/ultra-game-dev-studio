@@ -37,7 +37,7 @@ export function recoveryDraft(plan:Job,selected:string){
   const hint=plan.spec.engine==='Auto'&&/^(?:Build|Plan|Update) · (?:Unreal|UE5)\b/i.test(plan.spec.goal)?'Unreal':plan.spec.engine;
   const engine=selected!=='Auto'?selected:hint;
   const target=engine==='Auto'?'':' in '+engine;
-  return {label:'Draft '+(target?engine+' ':'')+'plan',text:'Plan a playable build'+target+'. Use the current project folder as the game root. Preserve existing files. Inspect the approved references and reuse compatible assets. Verify a minimal playable scene first, then integrate and package the game before playtesting.'};
+  return {engine,label:'Draft '+(target?engine+' ':'')+'plan only',text:'Plan a playable build'+target+' for review only. Wait for approval before starting development. Use the current project folder as the game root. Preserve existing files. Inspect the approved references and reuse compatible assets. Verify a minimal playable scene first, then integrate and package the game before playtesting.'};
 }
 
 function planPaths(items:Assignment[]){

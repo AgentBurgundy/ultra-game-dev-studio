@@ -37,6 +37,11 @@
 .dir-you {white-space:pre-wrap;padding:12px 17px;background:#352955;color:#f2edff;width:fit-content;max-width:86%;margin-left:auto;border-radius:16px 16px 3px 16px;border:1px solid #503e76}
 .dir-director {display:flex;align-items:flex-start;gap:14px}
 .dir-director>div {min-width:0;color:#e4e2f2;flex:1}
+.director-choice {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:16px 0 4px 44px;padding:14px;border:1px solid #46405d;background:#252236;border-radius:12px}
+.director-choice>div {flex:1 1 220px}
+.director-choice strong,.director-choice small {display:block}
+.director-choice small {color:#bcb7d1;font-size:12px;line-height:1.45}
+.director-choice .launch {flex:none;margin:0;min-height:34px}
 .dir-director .md-text h2,.dir-director .md-text h3 {font-size:16px}
 .typing {color:#c2acf8}
 .suggested-details {margin:18px 0 0 44px;border:1px solid #403854;background:#1d1b2d;border-radius:10px;padding:11px 15px;font-size:13px}

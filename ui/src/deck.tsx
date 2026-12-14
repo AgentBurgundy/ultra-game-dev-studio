@@ -1,3 +1,4 @@
+import {trialEngine,recordResults,type TrialRef} from './trials';
 import {Banner,type Branding} from './branding';
 import {agentInput,noProseEnabled} from './noProse';
 import {direction,getDetails,parseReply,saveDetails} from './design';
@@ -71,9 +72,9 @@ export function useBoard(pid:number|null, onDone:()=>void) {
    const handle=setTimeout(refresh,550);
    return ()=>clearTimeout(handle);
  },[jobs,pid,error]);
- const launch=async(spec:Spec,isolate=false,autoReview=false)=>{
+ const launch=async(spec:Spec,isolate=false,autoReview=false,trial?:TrialRef)=>{
     const budget=Number(localStorage.getItem('budget-'+spec.project_id)||0);
-    const job:Job=await invoke('start_job',{spec,isolate,budget,autoReview});
+    const job:Job=await invoke('start_job',{spec,isolate,budget,autoReview,trial});
     if(activeProject.current!==pid)return job;
     ++seq.current;
     setJobs(old=>{const list=[job,...old.filter(x=>x.id!==job.id)];prev.current=list;return list;});
@@ -88,7 +89,15 @@ export function useBoard(pid:number|null, onDone:()=>void) {
      await refresh();
    }catch(e){if(activeProject.current===pid){setError(String(e));void refresh();}}
  }
- return {rows, running, profile, launch, start, command, error, setError, refresh};
+ // Test results belong to the lab. The Director, game map and standard
+ // job retry controls must never treat them as project assignments.
+ const gameJob=(j:Job)=>j.spec.engine!==trialEngine;
+ const trials=rows.filter(j=>!gameJob(j));
+ useEffect(()=>{
+   if(pid)try{recordResults(pid,trials)}catch{setError('Could not save the test results locally.')}
+ },[pid,jobs]);
+ return {rows:rows.filter(gameJob),running:running.filter(gameJob),allRunning:running,trials,profile,launch,start,command,error,setError,
+   refresh:async()=>(await refresh())?.filter(gameJob)};
 }
 
 type Props={builds:Builds;art:Branding;incoming?:Draft;consumed:()=>void;git:boolean;refresh:()=>void;openImport:()=>void;project:Project|null;idea?:number;agents:AgentStatus[];board:ReturnType<typeof useBoard>;open:()=>void;models:Record<string,ConnectInfo>};

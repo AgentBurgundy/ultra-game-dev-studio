@@ -14,7 +14,8 @@
 // Every message in both directions is appended to the log as JSON lines so
 // tests can assert on the exact protocol traffic.
 
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
 
 const BT = String.fromCharCode(96);
 const FENCE = BT + BT + BT;
@@ -180,11 +181,27 @@ const askHost = (method, params) =>
 
 // ---- request handlers -------------------------------------------------------
 
+// Test lab outputs are prebuilt by the harness. A prompt never supplies the
+// destination. Only a new lane in this run's isolated data folder is writable.
+let sessionDir;
+function writeTrialFixture() {
+  const dir = realpathSync(process.cwd());
+  if (relative(dir, realpathSync(sessionDir))) throw Error('Process and ACP trial folders disagree');
+  const root = realpathSync(fileCfg.trial.root);
+  const [project, id, side, ...rest] = relative(root, dir).split(sep);
+  if (rest.length || !/^\d+$/.test(project) || !/^[a-f0-9-]{36}$/.test(id) || !/^[AB]$/.test(side))
+    throw Error('Invalid fixture lane');
+  writeFileSync(join(dir, 'result.glb'), Buffer.from(fileCfg.trial[side], 'base64'), {flag:'wx'});
+}
+
 async function handlePrompt(id, params) {
   const prompt=params.prompt?.[0]?.text||'';
   const role=prompt.split('\n')[0].match(/^Role [-—] (.+?) on a game development team/)?.[1];
   const scripted=turnReplies[promptIndex++];
-  const reply=(role&&fileCfg.teamReplies?.[role])||scripted||baseReply;
+  const context=prompt.match(/(?:Tool context |fresh tool context if needed\. )(\{"turn":"[^"]+","plan":\d+\})/);
+  const response=scripted?.tool&&context?(scripted.text||'')+'\n<<<STUDIO>>>'+JSON.stringify({...JSON.parse(context[1]),
+    ...Object.fromEntries(Object.entries(scripted).filter(([k])=>k!=='text'))}):scripted;
+  const reply=(role&&fileCfg.teamReplies?.[role])||response||baseReply;
   if (wantNoise) {
     // Plain text on stdout must be ignored by the client, and a response with
     // an id we never sent must not be mistaken for one of ours.
@@ -223,6 +240,11 @@ async function handlePrompt(id, params) {
   if (crashAfterPermission) {
     log({ dir: 'note', what: 'crashing after the permission answer' });
     process.exit(3);
+  }
+
+  if (fileCfg.trial && !wantPermission && prompt.startsWith('Studio comparison')) {
+    try { writeTrialFixture(); }
+    catch (err) { return fail(id, -32603, err.message); }
   }
 
   for (let i = 0; i < reply.length; i += replyChunk) {
@@ -301,6 +323,7 @@ function dispatch(msg) {
     }
 
     case 'session/new': {
+      sessionDir = params.cwd;
       if(fileCfg.dialect==='grok'&&(params._meta?.yoloMode!==false||params._meta?.autoMode!==false))
         return fail(id,-32602,'missing Grok approval settings');
       if(fileCfg.dialect==='opencode'){

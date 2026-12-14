@@ -31,9 +31,17 @@ The revision test discusses a walk cycle, sends *I want a revision*, and checks 
 
 Build readiness tests restore a paused plan with progress text joined to blocked reports. They check that reopening the plan starts no jobs, missing Unreal output prevents QA, and a successful retry gives the verified package path to the Playtester. The fixtures simulate engine files and packaging.
 
+## Director actions
+
+The desktop test uses scripted responses from an isolated provider. It sends two amendments while the planner waits for permission, then checks the first Animator and Sound designer prompts. It also checks that an inspection stays in the same conversation, a confirmed revision leaves unrelated work running, and stopping the team preserves the edited file. The Node tests cover invalid actions, stale turns and plan IDs, updated job links and the phone confirmation flow. These tests exercise delivery and execution. They do not measure how reliably a live provider chooses the right action.
+
 ## Game pieces and live previews
 
 The GUI pass compiles the shader presets, keeps a broken draft across navigation, saves a shader and a post-processing look, and checks rendered pixels and the comparison slider. It tests an image preview and verifies that the image, filename, unrelated piece and Director history stay out of the relevant AI requests. A fake provider proposes a parameter adjustment for preview. The harness saves it as a new version, sends one scoped specialist task and compares the exported JSON with that exact version. The provider simulates the report. This does not verify an engine-specific implementation.
+
+## Test lab
+
+The desktop harness uses two isolated specialist processes and two generated GLB fixtures. It compares their prompts, working directories and rendered pixels. It records a score, notes and a winner, reopens the comparison and checks that the only project change is an explicit import. A second comparison rigs that import, checks both input copies and exercises synchronized playback. The animation test rejects an unrigged mesh before starting agents and checks quarter-speed playback on a rigged pair. The local file comparison checks wireframe mode without another provider turn. The fixture provider supplies the files. This verifies the comparison workflow without measuring model quality or paying for inference.
 
 ## Free animation checks
 

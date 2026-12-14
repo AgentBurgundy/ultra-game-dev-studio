@@ -29,6 +29,7 @@ import type {WorldRequest} from './world/request';
 import {worldOrder} from './world/request';
 const Workshop=lazy(()=>import('./world/Workshop'));
 const MotionLibrary=lazy(()=>import('./MotionLibrary').then(m=>({default:m.MotionLibrary})));
+const TestLab=lazy(()=>import('./TestLab'));
 const Pieces=lazy(()=>import('./Pieces.tsx'));
 import { ICONS, Icon, usd } from './kit';
 import { AgentsPanel, ConnectedAgentButton, PermCard, ProjectsPanel, SessionBar } from './panels';
@@ -234,7 +235,7 @@ export default function App(){
       throw Error('Please finish or stop the current work first.');
     const remaining=projects.filter(p=>!ids.includes(p.id));
     if(pid&&ids.includes(pid)){
-      if(board.running.length)throw Error('Stop the active tasks first.');
+      if(board.allRunning.length)throw Error('Stop the active tasks first.');
       if(!await switchProject(remaining[0]?.id??null))throw Error('Could not close the active project.');
       setTab('director');
     }
@@ -242,7 +243,7 @@ export default function App(){
     director.forgetFiles(ids);
     setProjects(remaining);
     for(const id of ids)for(const key of Object.keys(localStorage)){
-      if(['provided','direction','director','director-draft','chat-only','no-prose','interview','design','engine','routing','art','budget','reconnect','shot-notes'].some(prefix=>key===prefix+'-'+id)||
+      if(['trials','provided','direction','director','director-draft','chat-only','no-prose','interview','design','engine','routing','art','budget','reconnect','shot-notes'].some(prefix=>key===prefix+'-'+id)||
           ['worker','plan','run-plan','player-notes'].some(prefix=>key.startsWith(prefix+'-'+id+'-')))localStorage.removeItem(key);
     }
     rescan(n=>n+1);void usage();
@@ -425,17 +426,17 @@ export default function App(){
       <div className="topright">
         {active&&<Mobile key={active.id} project={active} director={director} builds={builds} index={index} switching={switching}/>}
         <StudioUpdates version={version} busy={director.busy||switching||builds.working(projects.map(p=>p.id))||
-          board.running.length>0||Object.values(channels).some(c=>c.busy||c.connecting||c.perms.length>0)}
+          board.allRunning.length>0||Object.values(channels).some(c=>c.busy||c.connecting||c.perms.length>0)}
           draft={director.hasDraftFiles||!!director.thread.draft.trim()||Object.values(channels).some(c=>!!c.prompt.trim()||!!c.files.length)}/>
         {conn&&tab==='chat'&&<ConnectedAgentButton probe={null} agentId={conn.agent} name={names[conn.agent]} version={agents.find(a=>a.id===focus)?.version??null} sessionId={conn.session_id} onDisconnect={disconnect}/>}
         <Connections setup={setup} catalogs={catalogs} first={loaded&&!projects.length}
-          locked={!!channels.ollama?.conn||director.session?.agent==='ollama'||board.running.some(j=>j.spec.agent==='ollama')}
+          locked={!!channels.ollama?.conn||director.session?.agent==='ollama'||board.allRunning.some(j=>j.spec.agent==='ollama')}
           busy={director.busy||switching} current={director.provider}
           choose={async(id,model)=>{await director.choose(id,model);setTab('director')}}/>
         <UsageButton ledger={ledger} projectName={active?.name??'Design chats'} totals={totals} activeProjectId={pid} models={(tab==='director'?director.session:conn)?.models??[]} currentModel={tab==='director'?director.session?.current_model??null:current.current.model??null} onSelectProject={switchProject}/>
       </div>
     </header>
-    <ApprovalBar pid={pid} projects={projects} jobs={board.running} names={names} channels={channels} answerChat={answerChat} refresh={board.refresh}
+    <ApprovalBar pid={pid} projects={projects} jobs={board.allRunning} names={names} channels={channels} answerChat={answerChat} refresh={board.refresh}
       reviewArt={builds.pending&&tab!=='director'?()=>setTab('director'):undefined}/>
     <div className="workspace" style={switching?{pointerEvents:'none'}:undefined}>
       <aside className="panel side">
@@ -445,6 +446,7 @@ export default function App(){
         <nav>{pages(!!active).map(([id,label],i)=><div key={id}>
           {(i===0||id==='3d'||id==='files')&&<div className="nav-section">{i===0?'Workspace':'Workbench'}</div>}
           <button data-page={id} aria-current={id===tab?'page':undefined} onClick={()=>navigate(id)} className={'nav-link'+(id===tab?' nav-selected':'')}><Glyph name={id}/>{label}
+            {id==='lab'&&board.allRunning.length>board.running.length&&<span className="small-count">{board.allRunning.length-board.running.length}</span>}
             {id==='deck'&&board.running.length>0&&<span className="small-count">{board.running.length}</span>}
             {id==='chat'&&requesting&&<i className="lamp"/>}
             {id==='director'&&director.session&&<i className="lamp"/>}
@@ -469,7 +471,11 @@ export default function App(){
         {error&&<button className="deck-error" onClick={()=>setError('')}>{error} ×</button>}
         {tab==='director'?(loaded?<DirectorChat index={index} refresh={refresh} builds={builds} key={pid??ideaId} director={director} project={active} art={art}
           detected={active?index?.profile.engine??board.profile.engine:'Auto'} models={catalogs} connectModels={()=>setup.setOpen(true)} working={board.running.some(j=>j.spec.role==='branding')}
-          assign={assign} create={chooseFolder} rescan={scan} scanning={scanning} openMotion={setMotionSearch}/>:<div className="previewloading">Opening Director…</div>):
+          assign={assign} navigate={navigate} create={chooseFolder} rescan={scan} scanning={scanning} openMotion={setMotionSearch}/>:<div className="previewloading">Opening Director…</div>):
+          tab==='lab'?<Suspense fallback={<div className="previewloading">Opening Test lab…</div>}>
+            <TestLab key={pid??'local'} project={active} board={board} game={index} agents={installed} catalogs={catalogs}
+              director={director.provider} setup={()=>setup.setOpen(true)} refresh={refresh} openProject={importGame} create={chooseFolder}/>
+          </Suspense>:
           tab==='pieces'||tab==='shader'||tab==='post'?<Suspense fallback={<div className="previewloading">Opening workbench…</div>}>
             <Pieces key={pid??ideaId} page={tab} navigate={navigate} project={active} game={index} chat={pieceChat}
               builds={builds} agent={director.provider} model={director.thread.model||null} connected={!!director.selected&&director.selected.auth!=='signed out'}

@@ -108,7 +108,7 @@ export function productionAssets(input:string,description:string,index:GameIndex
 }
 // Preserve original slot numbers for persisted job links, including legacy
 // runs that inserted both production artists and a second integration task.
-export type QueueOptions={world?:WorldOrder;install?:Install;clips?:ClipOrder;reuseActors?:boolean;cinematics?:SceneRequest;iteration?:Iteration;staff?:Staff;skipped?:number[]; allowSprites?:boolean; revision?:number; ui?:boolean;pixelHud?:boolean; deliveredSprites?:number[];post?:boolean;nativeReview?:string};
+export type QueueOptions={world?:WorldOrder;install?:Install;clips?:ClipOrder;reuseActors?:boolean;cinematics?:SceneRequest;iteration?:Iteration;staff?:Staff;skipped?:number[]; allowSprites?:boolean; revision?:number; ui?:boolean;pixelHud?:boolean; deliveredSprites?:number[];post?:boolean;nativeReview?:string;approvedReferences?:boolean;requestedRoles?:string[]};
 // Reserve slots outside the original five-task plan and its generated steps.
 export const hudSlot=100;
 const uiSlot=101,wireSlot=102,postSlot=103;
@@ -166,7 +166,7 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
   const omit=new Set(options.skipped);
   // Retain the virtual slot until dependency numbers have been remapped,
   // even when a planner explicitly assigns an unnecessary concept artist.
-  if(art&&plan.spec.inputs?.some(path=>path.startsWith(providedPrefix)))omit.add(0);
+  if(art&&(options.approvedReferences||plan.spec.inputs?.some(path=>path.startsWith(providedPrefix))))omit.add(0);
   const prompt=plan.spec.prompt||'';
   const input=prompt.split('Current developer request\n')[1]?.split('\n')[0]||'';
   const style=artDirection(input,prompt.split('Game direction').pop()!.split('Earlier discussion')[0],plan.spec.engine);
@@ -234,7 +234,13 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
   });
   // Connecting a level to an existing character must not order a new rig and world.
   const staff=options.install?undefined:options.iteration&&options.staff?{...options.staff,automatic:false}:options.staff;
-  const ordered=withStaff(visible,plan,staff,is3d,implementation&&(needsUI||!!assets.length||!!wired),options.skipped,options.reuseActors);
+  let ordered=withStaff(visible,plan,staff,is3d,implementation&&(needsUI||!!assets.length||!!wired),options.skipped,options.reuseActors);
+  // A live amendment can name a specialist before any tasks exist. Resolve
+  // against the returned schedule first. Add only the missing assignment,
+  // keeping the original slots, approved assets and dependency ordering.
+  const extraRoles=options.requestedRoles?.filter(role=>!ordered.some(t=>t.role===role));
+  if(extraRoles?.length&&!options.install&&!options.clips)
+    ordered=withStaff(ordered,plan,{roles:extraRoles},is3d||plan.spec.engine==='Unreal',implementation,options.skipped,true);
   if(!scene||!ordered.length&&visible.length)return ordered;
   const skipped=[...omit];
   // Respect a removed final task even when its original slot came from the planner.

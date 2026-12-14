@@ -144,6 +144,9 @@ async function rigCheckpoint(job:Job,index:GameIndex,manual:boolean){
 export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,agents:AgentStatus[],live:{current:Record<string,ConnectInfo>}){
   const runs=useRef(new Map<number,Run>()).current;
   const controllers=useRef(new WeakMap<Run,Promise<void>>()).current;
+  const considering=useRef(new Set<number>()).current;
+  const latestBoard=useRef(board);
+  latestBoard.current=board;
   const [,render]=useReducer((n:number)=>n+1,0);
   const pid=project?.id;
   const detected=index?.profile.engine||'Auto';
@@ -198,6 +201,59 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
   }
   const lastBuild=milestone(board.rows);
   const paused=lastBuild&&!get(lastBuild).complete&&!pending&&!active?lastBuild:undefined;
+  // The planner can finish during a Director turn. Hold only the handoff to
+  // specialists, never the planner itself, and release even on disconnect.
+  function holdPlan(id:number){
+    const run=currentRun();
+    if(run?.id!==id||Object.keys(run.links).length)return;
+    considering.add(id);
+    return ()=>considering.delete(id);
+  }
+  function currentPlanId(){
+    return currentRun()?.id??milestone(latestBoard.current.rows)?.id??0;
+  }
+  function startWhenReady(plan:Job){
+    const run=get(plan);
+    if(run!==currentRun()||!run.planOnly||run.changing||run.stopped||run.project!==pid)throw Error('This plan is no longer being drafted.');
+    run.planOnly=false;
+    save(run,plan);
+  }
+  // Re-check the specific jobs an approval would replace. Unrelated work
+  // may continue between displaying a proposal and accepting it.
+  function revisionState(plan:Job,roles:string[]){
+    const run=get(plan);
+    const items=steps(plan,run);
+    const targets=revisionTargets(items,run.links,latestBoard.current.rows,{roles},!!run.clips);
+    if(!exactRevision(targets,{roles}))throw Error('I couldn’t match each specialist to one assignment. Choose a step in View team to edit.');
+    const slots=new Set(targets.flatMap(t=>[...revisionSlots(items,t.slot)]));
+    return JSON.stringify([...slots].map(slot=>[slot,run.links[slot],run.revisions?.[slot]]));
+  }
+  function amendPlan(plan:Job,roles:string[],feedback:string){
+    const run=get(plan);
+    if(plan.id!==currentPlanId()||run.changing||run.stopped||run.deciding||run.testOnly||run.project!==pid)
+      throw Error('The plan changed during this message. Review the current assignments before editing.');
+    const command={roles,revise:feedback};
+    if(run.active&&!Object.keys(run.links).length){
+      run.planningEdits=[...run.planningEdits||[],command];
+      save(run,plan);
+      return 'pending';
+    }
+    if(!run.planOnly)return {expected:revisionState(plan,roles)};
+    const next={...run,requestedRoles:[...new Set([...run.requestedRoles||[],...roles])]};
+    const items=steps(plan,next);
+    const targets=revisionTargets(items,run.links,latestBoard.current.rows,command,!!run.clips);
+    if(!exactRevision(targets,command))throw Error('I couldn’t identify a unique assignment. Choose a step in the plan to edit.');
+    const revisions={...run.revisions};
+    for(const target of targets){
+      const note=shortenRequest([revisions[target.slot],feedback].filter(Boolean).join('\n'),1950);
+      revisionGoal(target,note);
+      revisions[target.slot]=note;
+    }
+    run.requestedRoles=next.requestedRoles;
+    run.revisions=revisions;
+    save(run,plan);
+    return 'saved';
+  }
   function save(run:Run,plan:Job){
     runs.set(run.id,run);
     try{localStorage.setItem('run-'+key(plan),JSON.stringify(run))}catch{ /* live links remain usable */ }
@@ -317,21 +373,6 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
   function controlPlan(){
     return active?board.rows.find(j=>j.id===active.id):pending??paused??latest;
   }
-  function actorProposal(input:string){
-    if(!/^(?:why (?:are|is|did|do|would)|do we (?:really )?need|what(?:'s| is) (?:the )?(?:point|reason))\b[^?!.]*\b(?:character artist|player model|character model|hero model|new character|new player|character modeler)\b/i.test(input.trim()))return;
-    const plan=controlPlan();
-    if(!plan)return;
-    const run=get(plan);
-    if(run.complete||run.deciding)return;
-    const items=steps(plan,run);
-    const candidates=items.filter(t=>t.role==='character-3d'&&(!run.links[t.slot]||
-      board.rows.some(j=>j.id===run.links[t.slot]&&isActive(j))));
-    if(candidates.length!==1)return;
-    const task=candidates[0],job=run.links[task.slot];
-    const reason=task.slot===110?'Studio added the character artist automatically when it expanded the team.':'The plan includes a separate 3D character assignment.';
-    return {text:reason+' Step '+(items.indexOf(task)+1)+(job?' is running as job #'+job:' is waiting')+'. If the existing model and rig already work, we can reuse them. Should I stop just the character artist and keep the rest of the team working?',
-      stopOffer:{plan:plan.id,slot:task.slot,role:task.role,job}};
-  }
   async function remove(plan:Job,slot:number){
     const run=get(plan);
     const step=steps(plan,run).find(t=>t.slot===slot);
@@ -411,10 +452,15 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
         const parent=rows.find(j=>j.id===plan.id);
         if(!parent)throw Error('The original plan is unavailable.');
         if(isActive(parent)){await delay();continue;}
+        if(considering.has(run.id)){await delay();continue}
         if(parent.status!=='review')throw Error(parent.activity);
         if(blockedReport(parent))throw Error('The Director could not plan this build. '+blockedReason(parent).slice(0,420));
         const skipped=run.skipped;
         const staff=run.staff;
+        if(run.planningEdits?.length){
+          const roles=run.planningEdits.flatMap(edit=>edit.roles??[]);
+          run.requestedRoles=[...new Set([...run.requestedRoles||[],...roles])];
+        }
         const items=steps(parent,run);
         if(!items.length)throw Error(planProblem(parent.reply));
         const mismatch=layoutIssue(planEngine(parent,items,detected),items);
@@ -432,8 +478,13 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
               unresolved.push(edit.revise!);
               continue;
             }
-            for(const target of targets)revisionGoal(target,edit.revise!);
-            for(const target of targets)run.revisions={...run.revisions,[target.slot]:edit.revise!};
+            const revisions={...run.revisions};
+            for(const target of targets){
+              const note=shortenRequest([revisions[target.slot],edit.revise].filter(Boolean).join('\n'),1950);
+              revisionGoal(target,note);
+              revisions[target.slot]=note;
+            }
+            run.revisions=revisions;
             run.priority=targets[0].slot;
           }
           save(run,parent);
@@ -628,6 +679,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
           }
         }
         if(run.stopped||run.changing)return;
+        if(considering.has(run.id)||run.planningEdits?.length)continue;
         // Start one job per acknowledgement, then fill other free slots
         // immediately. The native hub arbitrates reservations across projects.
         if(run.skipped?.includes(step.slot))continue;
@@ -722,7 +774,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     begin(plan,{assets},agent,model);
     return plan.id;
   }
-  async function request(mode:Intent,input:string,lines:Line[],notes:string,title:string,engine:string,agent:string,model:string|null,files:File[]=[],provided:string[]=[]){
+  async function request(mode:Intent,input:string,lines:Line[],notes:string,title:string,engine:string,agent:string,model:string|null,files:File[]=[],provided:string[]=[],recoveryPlanId?:number){
     if(!project)throw Error('Choose a game folder first.');
     if(files.length&&mode==='resume')throw Error('Start a new build to use new files.');
     const install=mode==='build'?assetOrder(input):undefined;
@@ -762,17 +814,21 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
       if(reuse)return pending.id;
       throw Error('Review the current concept art before starting another build.');
     }
-    if(reuse){
+    let replacement:Job|undefined;
+    if(reuse||recoveryPlanId){
       const rows=await board.refresh();
       if(!rows)throw Error('I could not check the existing team. No new build was started.');
       const previous=milestone(rows);
+      if(recoveryPlanId&&(!previous||previous.id!==recoveryPlanId||get(previous).complete||currentRun()))
+        throw Error('That plan changed. Check the current team before starting a replacement.');
       const priorEngine=previous&&planEngine(previous,steps(previous,get(previous)),detected);
       const changed=priorEngine&&engine!=='Auto'&&priorEngine!==engine&&(unityEngine(engine)||unityEngine(priorEngine)||engine==='Unreal'||priorEngine==='Unreal');
       const priorArt=previous?.spec.inputs?.filter(p=>p.startsWith(providedPrefix))??[];
       const sameArt=mode==='resume'||JSON.stringify(priorArt)===JSON.stringify(provided);
-      if(previous&&sameArt&&!changed&&!get(previous).complete)return resume(previous,agent,model);
-      if(mode==='resume'&&previous&&!changed)throw Error('The last build is finished. Tell me what to add or change next.');
-      if(mode==='resume'&&/^(?:continue|resume|proceed|carry on|keep going|go ahead|do it)[.!]*$/i.test(input)&&!lines.length)
+      if(previous&&!get(previous).complete&&(changed||recoveryPlanId))replacement=previous;
+      if(previous&&!replacement&&sameArt&&!changed&&!get(previous).complete)return resume(previous,agent,model);
+      if(mode==='resume'&&previous&&!changed&&!replacement)throw Error('The last build is finished. Tell me what to add or change next.');
+      if(!replacement&&mode==='resume'&&/^(?:continue|resume|proceed|carry on|keep going|go ahead|do it)[.!]*$/i.test(input)&&!lines.length)
         throw Error('There is no build to resume here. Describe the game you want to build.');
     }
     // A first-time instruction to start the team needs the same full game
@@ -780,7 +836,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const index=await inspect(project);
     if(engine==='Auto')engine=index.profile.engine;
     if(mode==='test'&&!entryPoints(index,engine).length)throw Error('I found no game entry point in '+project.path+'. I’ll wait for a playable build.');
-    const existing=hasGame(index)||!!entryPoints(index,engine).length;
+    const existing=!replacement&&(hasGame(index)||!!entryPoints(index,engine).length);
     if(install){
       if(!existing)throw Error('Build the first playable scene before adding an asset to it.');
       checkInstall(install,index,files);
@@ -788,7 +844,8 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const work=existing&&mode!=='test'&&!install&&!world?existingWork(input,lines):undefined;
     const compact=noProseEnabled(project.id);
     const reuseActors=!!work?.reuseActors;
-    const briefRequest=work&&work.request!==input?work.request+'\nGo-ahead: '+input:
+    const briefRequest=replacement?'Build the first playable game in '+engine+' in the current project root. Preserve existing files and approved artwork. Reuse compatible assets. Prioritize a working desktop executable and test it before visual polish.\nDeveloper direction: '+input:
+      work&&work.request!==input?work.request+'\nGo-ahead: '+input:
       !existing&&(mode==='resume'||reuse)?'Build the playable game. '+input:input;
     const cinematics=mode==='test'||install||world?undefined:sceneRequest(input,existing,getDetails(project.id).planning?.cinematics);
     const source=mode==='build'&&!world&&!cinematics?motionForBuild(input,install):undefined;
@@ -812,7 +869,16 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const producing=!world&&mode!=='test'&&!cinematics?.boardsOnly;
     const assets=producing&&!iteration?productionAssets(briefRequest,description,{...index,profile}).filter(role=>!reuseActors||role!=='model-3d'):[];
     const ui=producing&&!iteration&&playableBuild(briefRequest);
-    const references=mode==='test'||install&&install.source!=='Create'?[]:provided;
+    const supplied=mode==='test'||install&&install.source!=='Create'?[]:provided;
+    let references=supplied;
+    if(replacement&&!supplied.length){
+      const prior=get(replacement);
+      const folder='Art/References/plan-'+replacement.id+'/';
+      if(prior.review==='approved'&&prior.references.length&&prior.references.every(path=>path.startsWith(folder)&&index.entries.some(f=>f.path===path&&f.bytes>0))){
+        if(!prior.fingerprint||(await checkSheets(project.id,index,folder,prior.references)).fingerprint===prior.fingerprint)
+          references=prior.references.slice();
+      }
+    }
     const artwork=producing&&!clips&&!references.length&&(install?install.source==='Create'&&[...modelRoles,'textures'].includes(assetRole(install.recipe)!):needsArt(work?.request??input,{...index,profile})||!!assets.length);
     const post=ui&&style.format==='3d'&&!/\b(?:skip|without|no) post[- ]?processing\b/i.test(input);
     const constraints=mode==='test'?['Return only a single read-only review task. No implementation or production work.']:install?[
@@ -843,16 +909,17 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
       const copy=await call<MotionCopy>('install_motion',{projectId:project.id,packId:source.pack.id});
       if(copy.path!==motionPath(source.pack))throw Error('The animation source changed. Choose it again from Free animations.');
     }
-    const inputs=[...new Set([...references,...await saveInputs(project.id,files,false)])];
+    const inputs=[...new Set([...supplied,...await saveInputs(project.id,files,false)])];
+    if(replacement&&(currentRun()||milestone(await board.refresh()||[])?.id!==replacement.id))throw Error('The active plan changed. Check the current team.');
     if(install?.source==='Attachment'&&inputs.length!==1)throw Error('Studio could not save the asset. Reattach the original and try again.');
     const job=await board.launch({role:'orchestrator',inputs,scope:'',project_id:project.id,agent:pick.agent,model:pick.model,engine,effort:roleOf('orchestrator').effort,goal,
       prompt:compileBrief('orchestrator',engine,index.profile,notes,brief,'')});
     const nativeReview=mode==='test'&&managedEngine(engine)?shortenRequest(input,9500):undefined;
-    begin(job,{world,install,iteration,reuseActors,clips,cinematics,references,artFirst:artwork,assets,ui,post,staff:install||world?undefined:staffFor(undefined,input),pixelHud:!install&&style.pixelHud,allowSprites:!!install||style.sprites,testOnly:mode==='test',planOnly:mode==='plan',nativeReview},agent,model);
+    begin(job,{world,install,iteration,reuseActors,clips,cinematics,references,approvedReferences:references!==supplied,artFirst:artwork,assets,ui,post,staff:install||world?undefined:staffFor(undefined,input),pixelHud:!install&&style.pixelHud,allowSprites:!!install||style.sprites,testOnly:mode==='test',planOnly:mode==='plan',nativeReview},agent,model);
     return job.id;
   }
   const working=(ids:number[])=>Array.from(runs.values()).some(r=>ids.includes(r.project)&&(r.active||r.changing));
   const missingOutput=(id:number)=>Array.from(runs.values()).some(run=>run.project===pid&&run.missing?.[id]);
-  return {active,pending,latest,lastBuild,paused,get,steps,route,catalog,setHud,stop,revise,remove,control,actorProposal,decide,begin,request,resume,board,working,missingOutput,index};
+  return {active,pending,latest,lastBuild,paused,get,steps,route,catalog,setHud,stop,revise,remove,control,decide,begin,request,resume,board,working,missingOutput,index,holdPlan,currentPlanId,amendPlan,revisionState,startWhenReady};
 }
 export type Builds=ReturnType<typeof useBuilds>;

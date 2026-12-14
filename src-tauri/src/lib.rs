@@ -11,6 +11,7 @@ mod play;
 mod mobile;
 pub mod workspace;
 mod changes;
+mod trials;
 mod verify;
 mod world;
 mod unreal;
@@ -518,14 +519,18 @@ async fn project_profile(store:tauri::State<'_,Store>,project_id:i64)->Result<jo
 }
 
 #[tauri::command]
-async fn start_job(app:tauri::AppHandle,store:tauri::State<'_,Store>,hub:tauri::State<'_,jobs::Hub>,spec:jobs::Spec,isolate:Option<bool>,budget:Option<f64>,auto_review:Option<bool>)->Result<jobs::Job,String>{
+async fn start_job(app:tauri::AppHandle,store:tauri::State<'_,Store>,hub:tauri::State<'_,jobs::Hub>,spec:jobs::Spec,isolate:Option<bool>,budget:Option<f64>,auto_review:Option<bool>,trial:Option<trials::Trial>)->Result<jobs::Job,String>{
     if let Some(cap)=budget {
         let ledger=store.ledger(spec.project_id)?;
         if cap>0.0 && (ledger.total_cost_usd>=cap || ledger.unpriced_turns>0) {
             return Err("Project limit reached or unpriced usage exists. Review spending in the game brief.".into());
         }
     }
-    let live=hub.start(&store,spec)?;
+    let live=if let Some(trial)=trial {
+        let folders=app.state::<trials::Storage>().folders(&store,spec.project_id)?;
+        let work=tauri::async_runtime::spawn_blocking(move||folders.side(trial)).await.map_err(|e|e.to_string())??;
+        hub.start_with_trial(&store,spec,Some(work))?
+    }else{hub.start(&store,spec)?};
     let snapshot=live.snapshot();
     tauri::async_runtime::spawn(async move {
         let store=app.state::<Store>();
@@ -683,6 +688,7 @@ pub fn run() {
                         .unwrap_or_else(|_| std::path::PathBuf::from("."))
                 });
             let store = Store::open(&dir.join("ugds.sqlite3"))?;
+            app.manage(trials::Storage(dir));
             app.manage(store);
             let pricing = Pricing::from_json(include_str!("../pricing.json"))?;
             app.manage(pricing);
@@ -782,6 +788,9 @@ pub fn run() {
             read_source,
             project_profile,
             start_job,
+            trials::prepare_trial,
+            trials::read_trial,
+            trials::import_trial,
             list_jobs,
             background_approvals,
             cancel_job,

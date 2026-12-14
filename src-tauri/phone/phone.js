@@ -104,7 +104,7 @@ async function act(action){
     while(polling)await sleep(60);
     const reply=await api({...action,nonce});
     nonce=reply.nonce;
-    if(action.kind==='message'){$('message').value='';$('mode').value='chat'}
+    if(action.kind==='message')$('message').value='';
     if(['art','resume','stop'].includes(action.kind))select('team');
   }catch(e){
     notice(e.status?e.message:'Response lost. Check the team before sending again.');
@@ -119,21 +119,18 @@ function confirmAction(title,detail,buttons){
 function updateComposer(){
   const blocked=!online?'Waiting for the desktop…':busy?'Sending…':data?.blocked;
   $('send').disabled=!!blocked||!$('message').value.trim();
-  $('mode').disabled=busy;$('message').readOnly=busy;
-  $('hint').textContent=blocked||($('mode').value==='direct'?'May start work using your desktop budget.':[data?.provider,data?.model].filter(Boolean).join(' · '));
-  $('send').textContent=$('mode').value==='direct'?'Review':'Send';
+  $('message').readOnly=busy;
+  $('hint').textContent=blocked||'The Director can start work using your desktop budget.';
 }
-$('mode').onchange=$('message').oninput=updateComposer;
+$('message').oninput=updateComposer;
 $('composer').onsubmit=e=>{
   e.preventDefault();
   const text=$('message').value.trim();
   if(!text||busy||!online||data.blocked)return;
-  const direct=$('mode').value==='direct';
-  const send=()=>act({kind:'message',text,direct});
-  if(!direct)return void send();
+  const send=()=>act({kind:'message',text,direct:true});
   const detail=el('div');
   detail.append(el('p',text),el('small','The desktop Director can start or stop tasks, edit game files and use paid model credits.'));
-  confirmAction('Direct the team?',detail,[button('Send request',send,'primary')]);
+  confirmAction('Send to the Director?',detail,[button('Send message',send,'primary')]);
 };
 
 function addMessage(who,text,stream=false){
@@ -147,7 +144,7 @@ function addMessage(who,text,stream=false){
 }
 function renderChat(){
   const chat=$('chat');chat.replaceChildren();
-  if(!data.lines.length&&!data.pending)addMessage('director','What should we work on in '+data.project+'? Ask about the current build or choose Direct team to send an instruction.');
+  if(!data.lines.length&&!data.pending)addMessage('director','What should we work on in '+data.project+'? Ask a question or tell me what you’d like changed.');
   for(const line of data.lines)addMessage(line.who,line.text);
   if(data.pending){
     addMessage('you',data.pending);

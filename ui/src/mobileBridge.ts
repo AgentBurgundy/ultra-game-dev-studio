@@ -3,7 +3,6 @@ import {previewRequest} from './noProse';
 import {frames} from './captures';
 import {getDetails} from './design';
 import {buildEngine,readInterview,requestedEngine} from './planning';
-import {hasGame} from './iteration';
 import {roleOf,isActive} from './specialists';
 import {activity} from './activity';
 import {jobLabel,stepName,taskSummary} from './workflow';
@@ -95,17 +94,13 @@ export async function respond(c:Context,a:Action){
       if(!text||text.length>3000)throw Error('Enter up to 3,000 characters.');
       if(previewRequest(text)!==undefined)throw Error('Open /no-prose in the desktop Director for a local preview. No message sent.');
       const details=getDetails(project.id);
-      const chat=a.direct!==true;
+      if(a.direct!==true)throw Error('Reload the phone page and confirm the message before sending.');
       const engine=localStorage.getItem('engine-'+project.id)||'Auto';
-      const intent=d.preview(text,!!details.planning,hasGame(c.index),chat);
-      if(!chat&&localStorage.getItem('chat-only-'+project.id)==='yes')throw Error('Chat only is enabled on the desktop.');
-      if(intent.approve)throw Error('Review the images in Gallery to approve the concept.');
-      if(intent.interview)throw Error('Complete the planning questions on your desktop first.');
       const choice=requestedEngine(text);
-      if(!chat&&choice&&choice!==(engine==='Auto'?c.index?.profile.engine??b.board.profile.engine:engine))throw Error('Change the game engine on desktop first.');
+      if(choice&&choice!==(engine==='Auto'?c.index?.profile.engine??b.board.profile.engine:engine))throw Error('Change the game engine on desktop first.');
       // The live Director owns streaming, errors and persistence. Do not hold
       // the network request open for an entire agent turn.
-      void d.send(details,buildEngine(engine,details.planning,c.index?.profile.engine??b.board.profile.engine),undefined,chat,text);
+      void d.send(details,buildEngine(engine,details.planning,c.index?.profile.engine??b.board.profile.engine),{remoteText:text});
       break;
     }
     case 'permission':{

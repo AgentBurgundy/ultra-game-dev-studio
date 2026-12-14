@@ -97,6 +97,7 @@ pub struct Live {
     checks: Mutex<CheckRequests>,
     job: Mutex<Job>,
     root:PathBuf,
+    trial:Option<crate::trials::Work>,
     paths:Vec<String>,
     manager:AcpManager,
     cancel:watch::Sender<bool>,
@@ -152,7 +153,13 @@ impl Live {
     pub(crate) async fn execute_managed(self:&Arc<Self>,store:&Store,pricing:&Pricing,isolate:bool,auto_review:bool,checks:&crate::verify::Running){
         let mut stop=self.cancel.subscribe();
         let mut spec=self.snapshot().spec;
+        let isolate=isolate&&self.trial.is_none();
         let prepared=async {
+            if let Some(work)=&self.trial {
+                let dir=work.cwd()?;
+                if dir.canonicalize().ok().as_ref()!=Some(&self.root) {return Err("The trial directory changed.".into())}
+                return dir.into_os_string().into_string().map_err(|_|"The trial directory is unavailable.".into());
+            }
             let mut cwd=store.project(spec.project_id)?.path;
             if isolate && !*stop.borrow() {
                 let id=self.snapshot().id;
@@ -355,13 +362,18 @@ impl ReportStream {
 struct Feed {
     live:std::sync::Weak<Live>,
     stream:Mutex<ReportStream>,
+    isolated:Option<String>,
 }
 impl Feed {
     fn new(run:&Arc<Live>)->Self {
-        Self{live:Arc::downgrade(run),stream:Mutex::default()}
+        // Trial adapters must start in the side's directory even if they
+        // ignore the working directory supplied by session/new.
+        let isolated=run.trial.as_ref().map(|_|format!("trial-job-{}",run.job.lock().unwrap().id));
+        Self{live:Arc::downgrade(run),stream:Mutex::default(),isolated}
     }
 }
 impl EventSink for Feed {
+    fn isolated_session(&self)->Option<&str>{self.isolated.as_deref()}
     fn decline_request(&self, params:&Value)->bool {
         let Some(run)=self.live.upgrade() else{return true};
         let mut job=run.job.lock().unwrap();
@@ -442,7 +454,10 @@ impl Hub {
         }
         tx.commit().map_err(|e|e.to_string())
     }
-    pub fn start(&self,store:&Store, mut spec:Spec)->Result<Arc<Live>,String>{
+    pub fn start(&self,store:&Store,spec:Spec)->Result<Arc<Live>,String>{
+        self.start_with_trial(store,spec,None)
+    }
+    pub(crate) fn start_with_trial(&self,store:&Store,mut spec:Spec,trial:Option<crate::trials::Work>)->Result<Arc<Live>,String>{
         if spec.inputs.len()>12||spec.inputs.iter().any(|p|p.len()>300){return Err("Invalid project attachments.".into())}
         if spec.goal.trim().is_empty() || spec.goal.len()>10000 || spec.prompt.trim().is_empty() || spec.prompt.len()>40000 ||
             spec.scope.len()>1500 || spec.role.len()>64 || spec.engine.len()>64 || spec.effort.len()>64 || spec.model.as_ref().is_some_and(|m|m.len()>250) ||
@@ -450,7 +465,14 @@ impl Hub {
             return Err("Check the provider, goal and brief length.".into());
         }
         crate::workspace::override_for(store,spec.project_id,&spec.agent)?;
-        let root=std::fs::canonicalize(store.project(spec.project_id)?.path).map_err(|_|"Project folder is unavailable.")?;
+        let directory=if let Some(work)=&trial{
+            work.check(&spec)?;
+            work.cwd()?
+        }else{
+            if spec.engine==crate::trials::ENGINE {return Err("Choose a prepared trial side first.".into())}
+            PathBuf::from(store.project(spec.project_id)?.path)
+        };
+        let root=directory.canonicalize().map_err(|_|"Project folder is unavailable.")?;
         if spec.engine=="Auto"{spec.engine=inspect(&root).engine;}
         let files=paths(&spec.scope)?;
         let mut active=self.0.lock().unwrap();
@@ -468,7 +490,7 @@ impl Hub {
             spec,evidence:vec![],native_checks:vec![],reply:String::new(),approvals:vec![],outcome:None,warnings:vec![],models:vec![],session_model:None,auto_review:false,model_hints:Default::default(),tree:None,applied:false,applied_patch:None};
         j.id=store.new_job(&j)?;
         let id=j.id;
-        let live=Arc::new(Live{job:Mutex::new(j),root,paths:files,manager:AcpManager::default(),cancel:watch::channel(false).0,checks:Mutex::default()});
+        let live=Arc::new(Live{job:Mutex::new(j),root,trial,paths:files,manager:AcpManager::default(),cancel:watch::channel(false).0,checks:Mutex::default()});
         active.insert(id,live.clone());
         Ok(live)
     }
@@ -529,9 +551,20 @@ impl Store {
         let db=self.conn.lock().map_err(|e|e.to_string())?;
         // Each revision adds new job IDs. Keep the most recent plan and its
         // assignments together, bounding the extra history read on every poll.
-        let mut s=db.prepare("SELECT id,payload FROM studio_jobs WHERE project_id=?1 ORDER BY id DESC LIMIT ?2").map_err(|e|e.to_string())?;
-        let rows=s.query_map(rusqlite::params![project_id,PLAN_HISTORY_LIMIT],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).map_err(|e|e.to_string())?;
-        let mut list=vec![];
+        // The two indexed windows keep comparison runs from evicting game
+        // assignments and avoid scanning every report on each UI poll.
+        let mut s=db.prepare("SELECT id,payload FROM studio_jobs WHERE project_id=?1 AND
+            (CASE WHEN json_valid(payload) THEN json_extract(payload,'$.spec.engine') IS 'Asset trial' ELSE 0 END)=?2
+            ORDER BY id DESC LIMIT ?3").map_err(|e|e.to_string())?;
+        let mut list=Self::job_window(&mut s,project_id,false)?;
+        list.extend(Self::job_window(&mut s,project_id,true)?);
+        list.sort_by_key(|j|std::cmp::Reverse(j.id));
+        Ok(list)
+    }
+    fn job_window(s:&mut rusqlite::Statement<'_>,project_id:i64,trial:bool)->Result<Vec<Job>,String>{
+        let limit=if trial{RECENT_JOBS as i64}else{PLAN_HISTORY_LIMIT};
+        let rows=s.query_map(rusqlite::params![project_id,trial,limit],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).map_err(|e|e.to_string())?;
+        let mut list=Vec::new();
         let mut found_plan=false;
         for row in rows {
             let (id,json)=row.map_err(|e|e.to_string())?;
@@ -656,12 +689,19 @@ mod tests {
         assert_eq!(list.last().unwrap().status,"starting");
         assert!(list.iter().all(|j|j.spec.project_id==id));
 
+        let mut trial=job.clone();
+        trial.spec.engine=crate::trials::ENGINE.into();
+        for _ in 0..=PLAN_HISTORY_LIMIT {store.new_job(&trial).unwrap();}
+        let history=store.history(id).unwrap();
+        assert_eq!(history.iter().filter(|j|j.spec.engine==crate::trials::ENGINE).count(),RECENT_JOBS);
+        assert_eq!(history.last().unwrap().id,plan);
+        assert!(history.windows(2).all(|pair|pair[0].id>pair[1].id));
         for _ in 0..PLAN_HISTORY_LIMIT{append("animation",id);}
         let list=hub.list(&store,id).unwrap();
-        assert_eq!(list.len(),RECENT_JOBS+1);
+        assert_eq!(list.len(),RECENT_JOBS*2+1);
         assert_eq!(list.last().unwrap().id,live.snapshot().id);
         append("orchestrator",id);
-        assert_eq!(store.history(id).unwrap().len(),RECENT_JOBS);
+        assert_eq!(store.history(id).unwrap().len(),RECENT_JOBS*2);
     }
     #[test]
     fn interrupted_job_restores_notes_without_replaying_permissions(){

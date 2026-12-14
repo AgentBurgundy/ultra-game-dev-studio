@@ -2,9 +2,9 @@ import type {GameIndex} from './game';
 import type {Project} from './types';
 import type {PreviewTab} from './previews';
 
-export type Screen=PreviewTab|'director'|'deck'|'map'|'verify'|'pieces'|'post'|'shader';
+export type Screen=PreviewTab|'director'|'deck'|'map'|'verify'|'pieces'|'lab'|'post'|'shader';
 export const screens:[Screen,string][]=[
-  ['director','Director'],['pieces','Game pieces'],['deck','Command deck'],['map','Game map'],['verify','Playtests'],
+  ['director','Director'],['pieces','Game pieces'],['lab','Test lab'],['deck','Command deck'],['map','Game map'],['verify','Playtests'],
   ['chat','Direct chat'],['prompts','Prompt library'],['files','Project files'],
   ['3d','3D models'],['rig','Rig & animation'],['sprite','Sprite sheets'],['shader','Shader lab'],['post','Post-processing'],['code','Code']
 ];
@@ -12,6 +12,7 @@ export const pages=(project:boolean)=>screens.filter(([id])=>project?!['3d','spr
 export type Destination={page:Screen;title:string;hint:string;category:string;file?:string;project?:number};
 const aliases:Partial<Record<Screen,string>>={
   director:'game details team models planning',deck:'agents tasks approvals queue',
+  lab:'compare benchmark test suite side by side generation models rigging animations concept art',
   pieces:'effects components workshop features library vfx individual parts',post:'postprocessing post processing studio grade color grading bloom vignette effects',
   shader:'glsl material vertex fragment effects',
   verify:'QA checks tests',files:'assets artwork references shaders sprites models',

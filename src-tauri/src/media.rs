@@ -23,6 +23,9 @@ pub struct File {
     mime: &'static str,
     bytes: Vec<u8>,
 }
+impl File {
+    pub(crate) fn into_bytes(self)->Vec<u8>{self.bytes}
+}
 
 fn extension(name: &str) -> Result<String, String> {
     if name.starts_with('.') || name.len()>240 || name.contains(['/', '\\', ':'])

@@ -156,9 +156,10 @@ const newGameChat=render(<TestChat project={null} index={null}/>);
 assert.ok(newGameChat.includes('What should players do in your game?')&&newGameChat.includes('Guide me'));
 assert.ok(newGameChat.includes('Choose folder')&&!newGameChat.includes('Create project'));
 storage.set('director-draft-14','Fix the landing animation');
-assert.ok(render(<TestChat project={project} index={index}/>).includes('Update game'));
+const composer=render(<TestChat project={project} index={index}/>);
+assert.ok(composer.includes('send-director')&&!composer.includes('Discussion only'));
 storage.set('chat-only-14','yes');
-assert.ok(!render(<TestChat project={project} index={index}/>).includes('Update game'));
+assert.equal(render(<TestChat project={project} index={index}/>),composer,'an obsolete chat-only flag cannot disable the Director');
 const qa={...child,id:44,spec:{...child.spec,role:'review'},status:'review',reply:'FAIL: jump stalls\nMore details'};
 const finished={...stub,board:{rows:[job,qa]},get:()=>({complete:true,links:{0:44},linked:true}),steps:()=>[{role:'review',slot:0,goal:'Test jump',scope:'',dependsOn:[]}]};
 const review=render(<DirectorPlan inChat prepare={()=>{}} showFrames={()=>{}} job={job} builds={finished}/>);
@@ -325,6 +326,14 @@ async function revisionScenario(complete){
   const request=directorAction('I want a revision',{project:true,active:false,paused:!complete,pending:false,started:true,planned:false,
     revisable:!!team.lastBuild,history:[{who:'you',text:revise},{who:'director',text:'Improve the hand deformation and full-body animation. Verify at normal speed.'}]});
   assert.equal(request.label,'Revise tasks');
+  const proposal=team.amendPlan(plan,['rigging','animation'],revise);
+  assert.equal(typeof proposal.expected,'string','active and completed assignments offer a revision');
+  run.links[items[3].slot]++;
+  assert.equal(team.revisionState(plan,['rigging','animation']),proposal.expected,'unrelated job may continue');
+  run.links[items[3].slot]--;
+  run.links[items[2].slot]++;
+  assert.notEqual(team.revisionState(plan,['rigging','animation']),proposal.expected,'approval cannot replace a newer attempt');
+  run.links[items[2].slot]--;
   const original=rows.find(j=>j.id===saved[items[2].slot]);
   original.tree='unapplied';
   await assert.rejects(team.control(request.control),/pending patch/i);
@@ -347,28 +356,78 @@ async function revisionScenario(complete){
   for(const i of [0,3])assert.equal(next.links[items[i].slot],saved[items[i].slot]);
 }
 
-async function readinessScenario(restored){
+async function draftAmendmentScenario(){
+  storage.clear();
+  const local={...index,entries:[],profile:{engine:'Unreal',markers:[],checks:[]}};
+  const plan={...job,started:8,status:'running',spec:{...job.spec,project_id:14,engine:'Unreal',prompt:'Draft for review.'},reply:''};
+  const rows=[plan],sent=[];
+  const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{sent.push(spec);throw Error('Unexpected specialist')}};
+  const agents=[{id:'p',name:'Demo',installed:true,auth:'signed in'}];
+  globalThis.window={__TAURI__:{core:{invoke:async()=>{throw Error('Unexpected native command')}}}};
+  let team;
+  function Test(){
+    team=useBuilds(project,board,local,agents,{current:{}});
+    return null;
+  }
+  render(<Test/>);
+  team.begin(plan,{planOnly:true,staff:{automatic:false,roles:[]}});
+  const run=team.get(plan);
+  const release=team.holdPlan(plan.id);
+  assert.equal(typeof release,'function');
+  plan.reply=JSON.stringify({tasks:[{role:'code',goal:'Integrate the game.',scope:'Source, Builds, Demo.uproject'}]});
+  plan.status='review';
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(run.active,true,'the draft waits for the outstanding Director turn');
+  assert.equal(team.amendPlan(plan,['animation'],'Check landings.'),'pending');
+  release();
+  for(let i=0;run.active&&i<60;i++)await new Promise(resolve=>setTimeout(resolve,25));
+  assert.equal(run.active,false);
+  assert.equal(run.issue,'');
+  assert.equal(run.planOnly,true);
+  const animator=team.steps(plan,run).find(t=>t.role==='animation');
+  assert.equal(run.revisions[animator.slot],'Check landings.');
+  assert.equal(team.amendPlan(plan,['animation'],'Check takeoff too.'),'saved');
+  render(<Test/>);
+  const restored=team.get(plan);
+  assert.equal(restored.revisions[animator.slot],'Check landings.\nCheck takeoff too.');
+  assert.equal(restored.planOnly,true);
+  assert.equal(sent.length,0);
+  assert.throws(()=>team.startWhenReady(plan),/no longer being drafted/);
+}
+
+async function readinessScenario(recovery){
   storage.clear();
   const demo={...project,name:'Demo',path:'/games/demo'};
   const local={...index,entries:[],profile:{engine:'Auto',markers:[],checks:[]}};
-  const tasks=restored?[
-    {role:'code',goal:'Create gameplay.',scope:'RiftCourt/Assets/Scripts/Player.cs'},
-    {role:'code',goal:'Integrate gameplay and export the game.',scope:'RiftCourt/Assets/Scenes/Demo.unity',dependsOn:[1]},
+  const tasks=recovery?[
+    {role:'concept',goal:'Draw the hero and the court.',scope:'Art/References'},
+    {role:'code',goal:'Create gameplay.',scope:'RiftCourt/Assets/Scripts/Player.cs',dependsOn:[1]},
+    {role:'code',goal:'Integrate gameplay and export the game.',scope:'RiftCourt/Assets/Scenes/Demo.unity',dependsOn:[2]},
   ]:[{role:'code',goal:'Integrate gameplay and package the game.',scope:'Demo.uproject, Source, Builds'}];
   const plan={...job,started:5,models:[],spec:{...job.spec,project_id:demo.id,prompt:'Build the demo.',engine:'Auto',model:null},reply:JSON.stringify({tasks})};
   const rows=[plan],sent=[];
   const result=(id,spec,reply)=>({id,spec,reply,status:'review',started:10,ended:20,models:[],warnings:[],approvals:[]});
   const options={staff:{automatic:false,roles:[]},ui:false,post:false};
-  if(restored){
+  const references=['Art/References/plan-42/hero.png','Art/References/plan-42/court.png'];
+  const links={0:43,1:44,2:45};
+  const install={version:'5.9',editor:'D:/VerifiedUE/Engine/Binaries/Win64/UnrealEditor.exe',uat:'D:/VerifiedUE/Engine/Build/BatchFiles/RunUAT.bat'};
+  if(recovery){
+    local.entries=references.map(path=>({path,kind:'Image',bytes:1234}));
     // Older providers joined progress and the final blocker without a newline.
-    rows.push(result(43,{...plan.spec,...tasks[0]},'Checked the scripts.BLOCKED: Missing runtime scripts.'),
-      result(44,{...plan.spec,...tasks[1]},'Inspected the scene.BLOCKED: Missing runtime player.'));
-    storage.set('run-plan-14-42-5',JSON.stringify({...options,linked:true,links:{0:43,1:44},complete:true,
+    rows.push(result(43,{...plan.spec,...tasks[0],scope:'Art/References/plan-42'},'Art delivered.'),
+      result(44,{...plan.spec,...tasks[1]},'Checked the scripts.BLOCKED: Missing runtime scripts.'),
+      result(45,{...plan.spec,...tasks[2]},'Inspected the scene.BLOCKED: Missing runtime player.'));
+    storage.set('run-plan-14-42-5',JSON.stringify({...options,linked:true,links,complete:true,references,review:'approved',
       issue:'QA is waiting. I found no game entry point under the project root.'}));
   }
   const target={kind:'Windows',path:'Builds/Windows/Demo.exe'};
   const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
     sent.push(spec);
+    if(recovery){
+      // Stop at dispatch so a new planner cannot start specialists in this fixture.
+      const planner={...result(46,spec,''),status:'failed',activity:'Fixture stopped at planner.'};
+      rows.unshift(planner);return planner;
+    }
     assert.ok(sent.length<=3,'missing output must not cause an automatic retry');
     if(spec.role==='code'&&sent.length===2)local.entries.push({path:'Demo.uproject',kind:'Project',bytes:125});
     const child=result(42+sent.length,spec,'Done.');
@@ -376,7 +435,7 @@ async function readinessScenario(restored){
   }};
   globalThis.window={__TAURI__:{core:{invoke:async(cmd,args)=>{
     if(cmd==='inspect_game')return local;
-    if(cmd==='unreal_installations')return [];
+    if(cmd==='unreal_installations')return recovery?[install]:[];
     if(cmd==='latest_build'){
       assert.equal(args.engine,'Unreal');
       return local.entries.length?target:null;
@@ -389,7 +448,13 @@ async function readinessScenario(restored){
     return null;
   }
   render(<Team/>);
-  if(restored){
+  async function settled(job=plan){
+    const run=team.get(job);
+    for(let i=0;run.active&&i<100;i++)await new Promise(resolve=>setTimeout(resolve,5));
+    assert.equal(run.active,false);
+    return run;
+  }
+  if(recovery){
     const run=team.get(plan);
     assert.equal(run.complete,false);
     for(const part of ['Missing runtime scripts','Missing runtime player','Unity','RiftCourt','root'])assert.ok(run.issue.includes(part),run.issue);
@@ -397,13 +462,23 @@ async function readinessScenario(restored){
     assert.equal(sent.length,0);
     await assert.rejects(team.resume(plan,'p',null),/RiftCourt/);
     assert.equal(sent.length,0);
+    const history=[{who:'you',text:"It's Unreal"}];
+    // The Director has already confirmed and saved the engine selection.
+    if(recovery==='build')storage.set('engine-14','Unreal');
+    const id=await team.request(recovery,recovery==='build'?'Build it':'Go ahead',history,'',demo.name,'Unreal','p',null);
+    assert.equal(id,46);
+    const next=await settled(rows.find(row=>row.id===id));
+    assert.deepEqual(sent.map(s=>[s.role,s.engine]),[['orchestrator','Unreal']]);
+    for(const path of [install.editor,install.uat,...references])assert.ok(sent[0].prompt.includes(path),path);
+    // The native attachment loader rejects generated art outside the Provided folder.
+    assert.ok(!sent[0].inputs?.some(path=>references.includes(path)));
+    assert.equal(next.issue,'Fixture stopped at planner.');
+    assert.equal(next.planOnly,false);
+    assert.equal(next.artFirst,false);
+    assert.deepEqual(next.references,references);
+    assert.deepEqual(team.get(plan).links,links);
+    assert.deepEqual(JSON.parse(storage.get('run-plan-14-42-5')).links,links);
     return;
-  }
-  async function settled(){
-    const run=team.get(plan);
-    for(let i=0;run.active&&i<100;i++)await new Promise(resolve=>setTimeout(resolve,5));
-    assert.equal(run.active,false);
-    return run;
   }
   team.begin(plan,options);
   const failed=await settled();
@@ -421,6 +496,22 @@ async function readinessScenario(restored){
   assert.ok(sent.at(-1).prompt.includes(target.path));
 }
 
+// Exercise the public Director entry point, including the live turn token.
+// The provider decides on the action. The harness never routes by wording.
+function scriptedDirector(action){
+  let listener;
+  const api=window.__TAURI__;
+  const invoke=api.core.invoke;
+  api.event={listen:async(_,fn)=>{listener=fn;return()=>{}}};
+  api.core.invoke=async(cmd,args)=>{
+    if(cmd==='director_connect')return {session_id:'s'};
+    if(cmd!=='acp_prompt')return invoke(cmd,args);
+    const context=JSON.parse(args.text.match(/Tool context (.+)\n/)[1]);
+    const text=typeof action==='string'?action:'<<<STUDIO>>>'+JSON.stringify({...context,...action});
+    listener({payload:{agentId:'director',projectId:14,kind:'agent_message_chunk',update:{content:{text}}}});
+    return {stop_reason:'end_turn'};
+  };
+}
 async function stopScenario(style){
   storage.clear();
   const artist={role:'character-3d',goal:'Build a separate hero.',scope:'Assets/Hero'};
@@ -443,28 +534,34 @@ async function stopScenario(style){
     director=useDirector(project,style==='offline'?[]:agents,()=>{},team,index);
     return null;
   }
-  const send=async text=>{
-    storage.set('director-draft-14',text);
-    render(<Context/>);
-    assert.equal(team.steps(plan,team.get(plan))[0].slot,1);
-    await director.send({},'Unity');
-    assert.ok(storage.get('director-14'),style+' '+JSON.stringify(calls));
-    return JSON.parse(storage.get('director-14')).lines.at(-1);
-  };
-  if(style==='accept'||style==='stale'){
-    const proposal=await send('why are you making a new player model?');
-    assert.equal(proposal.stopOffer.job,78);
-    assert.deepEqual(calls,[]);
+  render(<Context/>);
+  assert.equal(team.steps(plan,team.get(plan))[0].slot,1);
+  const offer={plan:plan.id,role:artist.role,slot:1,job:78};
+  if(style!=='offline'){
+    const ask=async(text,reply)=>{
+      storage.set('director-draft-14',text);
+      scriptedDirector(reply);
+      render(<Context/>);
+      await director.send({},'Unity');
+      assert.deepEqual(calls,[]);
+      return JSON.parse(storage.get('director-14')).lines.at(-1).text;
+    };
+    if(style==='accept'||style==='stale'){
+      assert.match(await ask('why are you making a new player model?','We could use the existing rig.'),/existing rig/);
+    }
+    assert.match(await ask(style==='accept'?'yeah do that please':'please stop the character artist?',
+      {tool:'remove',step:1,role:artist.role}),/Stop step 1/);
     if(style==='stale'){
       storage.set(key,JSON.stringify({links:{1:80,2:79},references:[],artFirst:false,ui:false}));
-      assert.match((await send('yes')).text,/No task was stopped/);
+      render(<Context/>);
+      assert.match(await team.control({offer,role:artist.role}),/No task was stopped/);
       assert.deepEqual(calls,[]);return;
     }
   }
-  const reply=await send(style==='accept'?'yeah do that please':'please stop the character artist?');
+  const reply=await team.control({offer,role:artist.role});
   assert.deepEqual(calls,[['cancel_job',{projectId:14,id:78}]]);
   assert.equal(rows[2].status,'running');
-  assert.match(reply.text,style==='unconfirmed'?/still waiting/:/Stopped 3D character artist/);
+  assert.match(reply,style==='unconfirmed'?/still waiting/:/Stopped 3D character artist/);
   assert.deepEqual(JSON.parse(storage.get(key)).skipped,[1]);
   const remaining=team.steps(plan,team.get(plan));
   assert.deepEqual(remaining.map(t=>t.role),['shaders','code','review']);
@@ -514,7 +611,7 @@ async function designScenario(){
   assert.equal(storage.get('director-14'),undefined);
   storage.set('director-draft-14','Hey Director, please make our game an icy fair. Thanks!');
   render(<Team/>);
-  await director.send({},'Unity',undefined,true);
+  await director.send({},'Unity');
   assert.equal(JSON.parse(storage.get('director-14')).lines[0].text,'Hey Director, please make our game an icy fair. Thanks!');
   assert.equal(getDetails(14).title,'Ice Fair');
   const id=await team.request('build','Draw concept art for the market.',[],'','Ice Fair','Unity','p',null);
@@ -603,6 +700,7 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
       assert.equal(team.get(rows[0]).active,false);
       assert.equal(team.get(rows[0]).issue,'');
     }
+    scriptedDirector({tool:mode==='recover'?'resume':'build'});
     await director.send({title:'Snow Day',art:'3D'},'Unity');
     id=JSON.parse(storage.get('director-14')).lines.at(-1).planId;
     assert.equal(id,mode==='recover'?42:1);
@@ -615,9 +713,10 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
 }
 (async()=>{
   await designScenario();
+  await draftAmendmentScenario();
   for(const mode of ['upgrade','restart','auto','stale','damaged','partial','repeat'])await rigScenario(mode);
   for(const complete of [false,true])await revisionScenario(complete);
-  for(const restored of [true,false])await readinessScenario(restored);
+  for(const recovery of ['build','resume',undefined])await readinessScenario(recovery);
   const tasks=[{role:'review',scope:'',goal:'Check the level.'}];
   const library=motionPacks[0];
   for(const input of [motionDraft(library,'Sprint_Loop',motionPath(library)),'Add free online sprint animations to the character.']){
@@ -718,7 +817,7 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   storage.clear();
   const sent=[];
   const dir={files:[],thread:{id:14,draft:'',lines:[{who:'you',text:'Check jump'}]},selected:{name:'Demo'},
-    preview:()=>({}),send:async(...args)=>sent.push(args)};
+    send:async(...args)=>sent.push(args)};
   const approvals=[{requestId:42,params:{toolCall:{title:'Check game files'},options:[
     {optionId:'once',kind:'allow_once',name:'Allow once'},{optionId:'always',kind:'allow_always',name:'Always'}]}}];
   const active={...child,approvals};
@@ -734,10 +833,11 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   assert.equal(status.approvals[0].options.length,1);
   assert.ok(status.tasks.some(t=>t.summary.includes('Waiting for approval')));
   assert.ok(!JSON.stringify(status).includes(project.path));
-  await respond(ctx,{kind:'message',text:'What is next?'});
-  assert.deepEqual(sent[0].slice(1),['Unity',undefined,true,'What is next?']);
+  await assert.rejects(respond(ctx,{kind:'message',text:'What is next?'}),/confirm/);
+  await respond(ctx,{kind:'message',text:'What is next?',direct:true});
+  assert.deepEqual(sent[0].slice(1),['Unity',{remoteText:'What is next?'}]);
   await respond(ctx,{kind:'message',text:'Improve the level',direct:true});
-  assert.equal(sent[1][3],false);
+  assert.deepEqual(sent[1].slice(1),['Unity',{remoteText:'Improve the level'}]);
   dir.thread.draft='private draft';
   await assert.rejects(respond(ctx,{kind:'message',text:'build it'}),/draft/);
   assert.equal(sent.length,2);
