@@ -622,6 +622,8 @@ pub fn run() {
         .manage(verify::Running::default())
         .manage(updates::Installer::default())
         .invoke_handler(tauri::generate_handler![
+            mobile::mobile_addresses,
+            mobile::mobile_lan_pair,
             mobile::mobile_start,
             mobile::mobile_next,
             mobile::mobile_reply,

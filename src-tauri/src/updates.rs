@@ -138,6 +138,38 @@ pub fn open_package(expected:&str) -> Result<(),String> {
     crate::play::open(std::ffi::OsStr::new(&url))
 }
 
+// Portable helper only for an explicitly requested Anywhere session.
+// Pinned to the checksum published at github.com/cloudflare/cloudflared/releases/tag/2026.12.0.
+#[cfg(windows)]
+pub(crate) fn tunnel_helper(dir:&Path)->Result<std::path::PathBuf,String>{
+    const EXPECTED:&str="d0e5ea55d46d0d28e5b55029f5a960b08751594634eb75e43652aeeb0082bcba";
+    const SIZE:usize=55_584_112;
+    const DOWNLOAD:&str="/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-windows-amd64.exe";
+    let path=dir.join("cloudflared-2026.12.0.exe");
+    let invalid="The Cloudflare helper did not match its published checksum. Nothing started.";
+    if let Ok(meta)=path.symlink_metadata(){
+        if !meta.is_file()||!crate::sources::regular(&meta)||meta.len()!=SIZE as u64{return Err(invalid.into())}
+        if sha256(&fs::read(&path).map_err(|_|invalid)?)!=EXPECTED{return Err(invalid.into())}
+        return Ok(path)
+    }
+    let bytes=http::get("github.com",DOWNLOAD,SIZE)?.ok_or("The Cloudflare download was unavailable.")?;
+    if bytes.len()!=SIZE||sha256(&bytes)!=EXPECTED{return Err(invalid.into())}
+    let tmp=dir.join(format!(".cloudflare-{}-{}.tmp",std::process::id(),getrandom::u64().map_err(|_|invalid)?));
+    let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&tmp)
+        .map_err(|_|"Cannot create a temporary file for the Cloudflare helper.")?;
+    let save=||->std::io::Result<()>{
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp,&path)
+    };
+    if save().is_err(){
+        let _=fs::remove_file(tmp);
+        return Err("Could not save the Cloudflare helper in Studio's app data folder.".into())
+    }
+    Ok(path)
+}
+
 #[cfg(windows)]
 pub fn download(expected:&str)->Result<Verified,String>{
     let offer=check()?.filter(|offer|offer.version==expected)

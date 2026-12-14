@@ -10,6 +10,7 @@
   <link rel="icon" href="/icon.svg">
   <link rel="stylesheet" href="/phone.css">
   <title>Ultra Studio Remote</title>
+  <script src="/lan.js" defer></script>
   <script src="/phone.js" defer></script>
 </head>
 <body>
@@ -17,9 +18,9 @@
   <div id="alert" role="alert" hidden></div>
   <main id="pair" hidden>
     <h2>Pair with Studio</h2>
-    <p>Open Mobile on your desktop and enter the eight digits here.</p>
+    <p id="pairHelp">Open Mobile on your desktop and enter the eight digits here.</p>
     <form id="pairing"><input id="code" aria-label="Pairing code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" placeholder="00000000" required><button class="primary">Pair phone</button></form>
-    <p>For a home screen shortcut, add this page to your home screen first, then enter the code in that window.</p>
+    <p id="installHelp">For a home screen shortcut, add this page to your home screen first, then enter the code in that window.</p>
   </main>
   <main id="studio" hidden>
     <div id="summary"></div>

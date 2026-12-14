@@ -24,3 +24,11 @@
 .mobile-dialog [role=alert] {color:#ffb6bf}
 .mobile-connected {margin-top:20px;text-align:center}
 .mobile-connected strong {display:block;color:#95f5d3;font-size:17px}
+.mobile-dialog .mobile-modes,.mobile-dialog .mobile-interface {display:flex;align-items:center;gap:5px;margin-top:18px}
+.mobile-dialog .mobile-modes {padding:4px;background:#130f21;border-radius:12px}
+.mobile-dialog .mobile-modes button {flex:1;border:none;border-radius:9px;background:transparent;color:#cfc7e1;font:600 12px var(--sans);padding:9px 3px}
+.mobile-dialog .mobile-modes [aria-pressed=true] {background:#46345f;color:#efddff;box-shadow:inset 0 0 0 1px #705595}
+.mobile-dialog .mobile-interface select {flex:1;background:#151322;color:#e1d8ff;border:1px solid #56496e;border-radius:9px;padding:8px;font-size:13px}
+.mobile-dialog .mobile-scope {padding:10px 12px;border:1px solid #483757;border-radius:10px;font-size:12px;color:#e5cff8}
+.mobile-dialog .pair-code {width:min(250px,35vh);height:auto}
+.mobile-dialog .mobile-url span {min-width:0}

@@ -3,6 +3,16 @@
 const $=id=>document.getElementById(id);
 const code=location.hash.slice(1);
 if(location.hash)history.replaceState(null,'','/');
+const local=location.protocol==='http:';
+const anywhere=location.hostname?.endsWith('.trycloudflare.com');
+const wifi=local&&code.match(/^wifi\.([a-f0-9]{32})\.([a-f0-9]{64})\.([a-f0-9]{64})$/);
+const lan=wifi?localClient(wifi[1],wifi[2],wifi[3]):null;
+const trouble=local?'Check that both devices are on the same trusted network. If the browser blocks local connections, choose Anywhere.':
+  anywhere?'Check your internet connection and keep Studio open. Scan a new QR code if pairing ended.':'Check Tailscale and the desktop app.';
+if(local||anywhere){
+  $('pairing').hidden=true;$('installHelp').hidden=true;
+  $('pairHelp').textContent='Start a new pairing in Studio and scan the QR code. '+trouble;
+}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let lostAt=0;
 let data,nonce,tab='chat',online=false,busy=false,polling=false,timer,last='',view=0;
@@ -26,6 +36,10 @@ function connection(ok,label){
   updateComposer();
 }
 async function api(action){
+  if(local){
+    if(!lan)throw Object.assign(Error('Scan the QR code in Studio.'),{status:401});
+    return lan(action);
+  }
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),18000);
   try{
@@ -51,7 +65,7 @@ async function pair(pin){
     await api({kind:'pair',code:pin});
     $('code').value='';
     busy=false;await poll();
-  }catch(e){forget();notice(e.status?e.message:'Could not reach Studio. Check Tailscale and the desktop app.')}
+  }catch(e){forget();notice(e.status?e.message:trouble)}
   finally{busy=false}
 }
 $('pairing').onsubmit=e=>{e.preventDefault();void pair($('code').value.trim())};
@@ -76,7 +90,7 @@ async function poll(){
     lostAt=lostAt||Date.now();
     if(Date.now()-lostAt>=15000)forget();
     connection(false,'Offline');
-    notice('Reconnecting… Check that Studio is open and Tailscale is connected.');
+    notice('Reconnecting… '+trouble);
   }finally{
     polling=false;
     if($('pair').hidden||lostAt)schedule(online?2100:4000);
@@ -240,4 +254,6 @@ for(const page of ['chat','team','art'])$(page+'Tab').onclick=()=>select(page);
 select('chat');
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(timer);else void poll()});
 window.addEventListener('online',()=>void poll());
-if(/^\d{8}$/.test(code))void pair(code);else void poll();
+if(!local&&(/^\d{8}$/.test(code)||/^[0-9a-f]{64}$/.test(code)))void pair(code);
+else if(local&&!lan)forget();
+else void poll();

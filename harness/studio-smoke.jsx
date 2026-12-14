@@ -1,5 +1,5 @@
 import {snapshot,respond} from '../ui/src/mobileBridge';
-import {Mobile,PairCode} from '../ui/src/Mobile';
+import {Mobile,PairCode,pairingLink} from '../ui/src/Mobile';
 // Render without a desktop, real projects or agent connections. The
 // scheduler uses the regular plan parser and a simulated native bridge.
 import {renderToStaticMarkup} from 'react-dom/server';
@@ -138,7 +138,11 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
     {optionId:'once',kind:'allow_once',name:'Allow once'},{optionId:'always',kind:'allow_always',name:'Always'}]}}];
   const active={...child,approvals};
   const ctx={project,index,director:dir,builds:{board:{running:[active],rows:[active],refresh:async()=>{}},active:{id:55}}};
-  assert.ok(render(<Mobile {...ctx}/>).includes('Start pairing'));
+  const mobile=render(<Mobile {...ctx}/>);
+  assert.ok(mobile.includes('Start pairing')&&mobile.includes('Home Wi-Fi')&&mobile.includes('Anywhere')&&mobile.includes('Tailscale'));
+  const local=pairingLink({url:'http://192.168.1.10:55000/',mode:'wifi',ticket:'a'.repeat(32),identity:{hash:'b'.repeat(64)},code:'c'.repeat(64)});
+  assert.ok(local.includes('/#wifi.')&&render(<PairCode value={local}/>).includes('h1v1h-1z'));
+  assert.equal(pairingLink({url:'https://example.trycloudflare.com/',mode:'anywhere',code:'key'}),'https://example.trycloudflare.com/#key');
   const qr=render(<PairCode value="https://desktop.example.ts.net:9437/#01234567"/>);
   assert.ok(qr.includes('pair-code')&&qr.includes('h1v1h-1z')&&!qr.includes('01234567'));
   const status=snapshot(ctx);

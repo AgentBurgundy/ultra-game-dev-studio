@@ -46,14 +46,15 @@
 
 ## Control Studio from your phone
 
-Open a game in desktop Studio and choose **Mobile** in the top bar. The companion is a mobile web app for iPhone and Android. Your PC does the work and uses the same agents, project files and budget.
+Open a project in Studio, choose **Mobile** in the top bar and pick a connection. Scan the QR code with your iPhone or Android camera. The phone opens the companion in its browser. Keep Studio open and the computer awake.
 
-1. Install [Tailscale](https://tailscale.com/download) on both devices and connect them to the same private network. The desktop needs the Tailscale CLI and permission to run [Serve](https://tailscale.com/kb/1312/serve).
-2. Enable MagicDNS and [HTTPS certificates](https://tailscale.com/kb/1153/enabling-https) in Tailscale. The computer’s network name appears in public certificate logs. Review that name first.
-3. In Studio choose **Start pairing**. Scan the QR code with your phone. For a home screen app, open the plain address on the phone, choose **Add to Home Screen** before pairing, then open the icon and enter the eight-digit code.
-4. Leave Studio open with your computer awake. **Director** opens in Chat only. Choose **Direct team** and review the request to start work. **Team** shows assignments, build controls and one-time task approvals. **Gallery** shows concept reviews and playtest screenshots.
+- **Anywhere** works at home and on cellular. Before leaving, choose **Start temporary tunnel** and pair your phone. On Windows, the first use downloads a 53 MB Cloudflare helper and checks its SHA-256 against the pinned release checksum. On macOS and Linux, [install cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/) first. [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) provide a temporary public HTTPS address and handle the traffic. Each session gets a new address. This service is intended for testing and has no uptime guarantee.
+- **Home Wi-Fi** connects directly on your trusted home network. Choose the computer's private Wi-Fi or Ethernet address, then **Start pairing**. The setup page loads over HTTP, so use a network you trust. Studio sends messages and controls over an encrypted WebRTC channel. Keep the page open. If you reload, pair again. If the firewall prompts, allow Studio only on your private network. If your network blocks connections between devices, try **Anywhere**.
+- **Tailscale** is optional. Connect both devices to the same [Tailscale network](https://tailscale.com/download), enable MagicDNS and [HTTPS certificates](https://tailscale.com/kb/1153/enabling-https), and allow the desktop CLI to use [Serve](https://tailscale.com/kb/1312/serve). The computer's network name appears in public certificate logs. Choose **Start pairing**. For a home screen shortcut, open the plain address, choose **Add to Home Screen**, then open the icon and enter the eight-digit code.
 
-Mobile is off by default. The QR code pairs one phone, expires in five minutes and stops working after five wrong guesses. The session ends after 12 hours, on project switch, when Studio exits or when you select **Disconnect phone**. Reconnect by starting a new pairing. Studio uses a temporary private HTTPS route to a loopback-only listener. No port forwarding or public Funnel is needed. The companion is limited to Studio, with no general desktop, shell or file browser access. New planning interviews, provider setup and broader permission grants stay on the computer.
+**Keep the QR code and pairing link private.** Anyone with an unused pairing link for Anywhere can take control of this project. Mobile is off by default. Pairing is limited to one phone, five minutes and five failed attempts. Access ends after 12 hours, when you switch projects or exit Studio, or when you select **Disconnect phone**. None of these modes requires router port forwarding.
+
+**Director** opens in Chat only. Choose **Direct team** to start work using your desktop agents and budget. **Team** shows assignments, build controls and one-time approvals. **Gallery** shows concept reviews and playtest screenshots. Planning interviews, provider setup and broader permission grants stay on the computer.
 
 ## Bring your own artwork and files
 

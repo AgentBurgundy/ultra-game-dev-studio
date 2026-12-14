@@ -1,5 +1,9 @@
-//! A temporary remote for ONE running project. Only Tailscale Serve fronts
-//! the loopback socket. No general IPC, filesystem or shell endpoint.
+//! A temporary remote for ONE running project. HTTPS proxies use loopback.
+//! The LAN HTTP listener only bootstraps WebRTC and never carries control data.
+mod network;
+mod tunnel;
+use tauri::Manager;
+use std::net::Ipv4Addr;
 use crate::{spawn, store::Store};
 use serde_json::{json,Value};
 use std::{process::Stdio,sync::{Arc,Mutex},time::{Duration,Instant}};
@@ -78,15 +82,37 @@ struct Request {
     action:Value,
     reply:oneshot::Sender<Value>,
 }
+#[derive(Clone,Copy,PartialEq,serde::Deserialize,serde::Serialize)]
+#[serde(rename_all="lowercase")]
+pub enum Mode { Wifi, Anywhere, Tailscale }
+
 struct Gate {
+    ticket:Option<String>,
     code:String, token:String, nonce:String, attempts:u8, paired:bool,
     created:Instant, last_poll:Instant, last_seen:Option<Instant>,
 }
 impl Gate {
-    fn new()->Result<Self,String>{
-        Ok(Self{code:format!("{:08}",u32::from_le_bytes(random()?)%100_000_000),
+    fn new(mode:Mode)->Result<Self,String>{
+        let code=if mode==Mode::Tailscale{format!("{:08}",u32::from_le_bytes(random()?)%100_000_000)}else{secret()?};
+        let ticket=if mode==Mode::Wifi{Some(secret()?[..32].to_owned())}else{None};
+        Ok(Self{ticket,code,
             token:secret()?,nonce:secret()?,attempts:0,paired:false,
             created:Instant::now(),last_poll:Instant::now(),last_seen:None})
+    }
+    // This is called from the desktop webview only, after DTLS opens.
+    // The initial QR secret is single-use. A page resuming from sleep can
+    // reconnect with its in-memory token until Studio revokes the session.
+    fn pair_lan(&mut self,key:&str)->Result<String,String>{
+        if self.ticket.is_none()||!self.alive(){return Err("Pairing ended.".into())}
+        let expected=if self.paired{&self.token}else{&self.code};
+        if expected!=key{
+            if !self.paired{self.attempts+=1;}
+            return Err("Scan the current QR code in Studio.".into())
+        }
+        self.paired=true;
+        self.code.clear();
+        self.last_seen=Some(Instant::now());
+        Ok(self.token.clone())
     }
     fn alive(&self)->bool{
         self.attempts<5&&self.last_poll.elapsed().as_secs()<45&&
@@ -103,7 +129,7 @@ struct Host {
 }
 impl Drop for Host {fn drop(&mut self){self.task.abort()}}
 #[derive(Default)]
-pub struct Remote(AsyncMutex<Option<Host>>);
+pub struct Remote(AsyncMutex<Option<Host>>,AsyncMutex<()>);
 impl Remote {
     // Tauri can terminate the process before asynchronous destructors run.
     // Wait for the foreground Serve task to release its process group.
@@ -116,33 +142,60 @@ impl Remote {
 }
 
 #[tauri::command]
-pub async fn mobile_start(remote:tauri::State<'_,Remote>,store:tauri::State<'_,Store>,project_id:i64)->Result<Value,String>{
-    store.project(project_id)?;
+pub fn mobile_addresses()->Vec<Ipv4Addr>{network::addresses()}
+
+#[tauri::command]
+pub async fn mobile_lan_pair(remote:tauri::State<'_,Remote>,session:String,project_id:i64,key:String)->Result<String,String>{
     let mut slot=remote.0.lock().await;
-    if slot.as_ref().is_some_and(|s|!s.task.is_finished()){return Err("Stop the current phone session first.".into())}
+    let host=current(&mut slot,&session,project_id)?;
+    let answer=host.gate.lock().unwrap().pair_lan(&key);
+    answer
+}
+
+#[tauri::command]
+pub async fn mobile_start(app:tauri::AppHandle,remote:tauri::State<'_,Remote>,store:tauri::State<'_,Store>,
+    project_id:i64,mode:Mode,address:Option<String>)->Result<Value,String>{
+    store.project(project_id)?;
+    // Serialize setup separately. Quitting Studio must not wait for the helper download.
+    let _setup=remote.1.try_lock().map_err(|_|"Mobile is busy. Try again in a moment.")?;
+    if remote.0.lock().await.as_ref().is_some_and(|s|!s.task.is_finished()){return Err("Stop the current phone session first.".into())}
     let session=secret()?;
-    let listener=TcpListener::bind(("127.0.0.1",0)).await.map_err(|_|"Cannot start the local companion.")?;
+    let ip=if mode==Mode::Wifi{network::address(address.as_deref(),&network::addresses())?}else{Ipv4Addr::LOCALHOST};
+    let listener=TcpListener::bind((ip,0)).await.map_err(|_|"Cannot open this interface. Check your network and try again.")?;
     let local=listener.local_addr().map_err(|_|"Cannot open the local port.")?.to_string();
-    let (child,group,host)=proxy(&local).await?;
-    let auth=Gate::new()?;
-    let answer=json!({"url":format!("https://{host}/"),"session":session,"code":auth.code,"seconds":PAIR_FOR});
+    let route=match mode{
+        Mode::Tailscale=>Some(proxy(&local).await?),
+        Mode::Anywhere=>{
+            let dir=app.path().app_local_data_dir().map_err(|_|"Studio data folder unavailable.")?.join("phone");
+            Some(tunnel::start(&local,dir).await?)
+        }
+        Mode::Wifi=>None,
+    };
+    let host=route.as_ref().map(|(_,_,name)|name.clone()).unwrap_or_else(||local.clone());
+    let scheme=if mode==Mode::Wifi{"http"}else{"https"};
+    let auth=Gate::new(mode)?;
+    let answer=json!({"mode":mode,"url":format!("{scheme}://{host}/"),"session":session,"code":auth.code,"ticket":auth.ticket,"seconds":PAIR_FOR});
     let gate=Arc::new(Mutex::new(auth));
     let (tx,rx)=mpsc::channel(4);
     let server=Arc::new(Server{host,local,gate:gate.clone(),tx});
-    let task=tokio::spawn(async move{let _group=group;listen(listener,child,server).await;});
-    *slot=Some(Host{project:project_id,session,task,gate,rx:Arc::new(AsyncMutex::new(rx)),next:0,pending:None});
+    let task=tokio::spawn(async move{
+        if let Some((mut child,_group,_))=route{
+            tokio::select!{_=child.wait()=>{},_=listen(listener,server)=>{}}
+        }else{listen(listener,server).await}
+    });
+    *remote.0.lock().await=Some(Host{project:project_id,session,task,gate,rx:Arc::new(AsyncMutex::new(rx)),next:0,pending:None});
     Ok(answer)
 }
-async fn listen(listener:TcpListener,mut child:Child,server:Arc<Server>){
+async fn listen(listener:TcpListener,server:Arc<Server>){
     let mut tasks=JoinSet::new();
     let mut tick=tokio::time::interval(Duration::from_secs(1));
     loop {
         tokio::select!{
-            _=child.wait()=>break,
             _=tick.tick()=>if !server.gate.lock().unwrap().alive(){break},
             Some(_)=tasks.join_next()=>{},
             result=listener.accept()=>{
-                let Ok((socket,_))=result else{break};
+                let Ok((socket,peer))=result else{break};
+                if server.local==server.host&&!matches!(peer.ip(),std::net::IpAddr::V4(ip) if ip.is_private()){continue}
                 if tasks.len()<12{
                     let server=server.clone();
                     tasks.spawn(async move{let _=timeout(Duration::from_secs(22),serve(socket,&server)).await;});
@@ -219,6 +272,7 @@ impl Response {
         let (mime,data):(&str,&[u8])=match path{
             "/"=>("text/html; charset=utf-8",include_bytes!("../phone/index.html")),
             "/phone.css"=>("text/css",include_bytes!("../phone/phone.css")),
+            "/lan.js"=>("text/javascript",include_bytes!("../phone/lan.js")),
             "/phone.js"=>("text/javascript",include_bytes!("../phone/phone.js")),
             "/icon.svg"=>("image/svg+xml",include_bytes!("../phone/icon.svg")),
             "/icon.png"=>("image/png",include_bytes!("../icons/icon.png")),
@@ -261,7 +315,9 @@ async fn request<S:tokio::io::AsyncRead+Unpin>(socket:&mut S,server:&Server)->Op
     let header=|k:&str|headers.get(k).copied().unwrap_or("");
     if (header("host")!=server.host&&header("host")!=server.local)||headers.contains_key("transfer-encoding"){return None}
     if method=="GET"{return Some(Response::page(path))}
-    if method!="POST"||path!="/api"||header("origin")!=format!("https://{}",server.host)
+    let lan=server.local==server.host;
+    let (endpoint,scheme)=if lan{("/signal","http")}else{("/api","https")};
+    if method!="POST"||path!=endpoint||header("origin")!=format!("{scheme}://{}",server.host)
         ||header("content-type")!="application/json"||header("x-studio")!="mobile"{
         return Some(Response::error(403,"Open Studio from your pairing link."));
     }
@@ -271,6 +327,18 @@ async fn request<S:tokio::io::AsyncRead+Unpin>(socket:&mut S,server:&Server)->Op
     body[..n-end].copy_from_slice(&buf[end..n]);
     socket.read_exact(&mut body[n-end..]).await.ok()?;
     let action:Value=serde_json::from_slice(&body).ok()?;
+    if lan{
+        let offer=action["offer"].as_str()?;
+        {
+            let gate=server.gate.lock().unwrap();
+            if !gate.alive()||gate.ticket.as_deref()!=Some(action["ticket"].as_str()?){
+                return Some(Response::error(403,"Scan the current code."))
+            }
+        }
+        if offer.len()>16000||!offer.starts_with("v=0\r\n"){return None}
+        // Discard all other fields. No LAN HTTP action can reach the regular API.
+        return Some(dispatch(server,json!({"kind":"signal","offer":offer}),String::new()).await)
+    }
     let cookie=header("cookie").split(';').find_map(|c|c.trim().strip_prefix("__Host-ultra=")).unwrap_or("");
     Some(api(server,cookie,action).await)
 }
@@ -280,6 +348,7 @@ async fn api(server:&Server,cookie:&str,action:Value)->Response{
     let nonce={
         let mut gate=server.gate.lock().unwrap();
         if !gate.alive(){return Response::error(410,"Session ended. Pair again in Studio.")}
+        if gate.ticket.is_some(){return Response::error(403,"Use the local data channel.")}
         if kind=="pair"{
             if gate.paired{return Response::error(409,"A phone is already paired. Disconnect it on the desktop first.")}
             if action["code"]!=gate.code {
@@ -305,6 +374,10 @@ async fn api(server:&Server,cookie:&str,action:Value)->Response{
         }
         gate.nonce.clone()
     };
+    dispatch(server,action,nonce).await
+}
+
+async fn dispatch(server:&Server,action:Value,nonce:String)->Response{
     let (reply,rx)=oneshot::channel();
     if server.tx.try_send(Request{action,reply}).is_err(){return Response::error(503,"Studio is busy.")}
     match timeout(Duration::from_secs(14),rx).await{
@@ -317,7 +390,57 @@ mod tests{
     use super::*;
     fn fixture()->(Server,mpsc::Receiver<Request>){
         let (tx,rx)=mpsc::channel(4);
-        (Server{host:"desk.demo.ts.net:9437".into(),local:"127.0.0.1:5555".into(),tx,gate:Arc::new(Mutex::new(Gate::new().unwrap()))},rx)
+        (Server{host:"desk.demo.ts.net:9437".into(),local:"127.0.0.1:5555".into(),tx,gate:Arc::new(Mutex::new(Gate::new(Mode::Tailscale).unwrap()))},rx)
+    }
+    #[test]
+    fn only_a_selected_private_adapter_can_host_local_pairing(){
+        let ip=Ipv4Addr::new(192,168,1,7);
+        assert_eq!(network::address(None,&[ip]),Ok(ip));
+        for blocked in ["0.0.0.0","8.8.8.8","127.0.0.1","100.81.2.2","169.254.1.2","192.168.1.8"]{
+            assert!(network::address(Some(blocked),&[ip]).is_err());
+        }
+        assert!(network::address(None,&[Ipv4Addr::UNSPECIFIED]).is_err());
+    }
+    #[tokio::test]
+    async fn private_network_http_cannot_control_or_pair(){
+        let (mut s,mut rx)=fixture();
+        s.host="192.168.1.2:5555".into();
+        s.local=s.host.clone();
+        let auth=Gate::new(Mode::Wifi).unwrap();
+        let ticket=auth.ticket.clone().unwrap();
+        let key=auth.code.clone();
+        *s.gate.lock().unwrap()=auth;
+        let req=|path:&str,body:Value|{
+            let raw=body.to_string();
+            format!("POST {path} HTTP/1.1\r\nHost: {}\r\nOrigin: http://{}\r\nX-Studio: mobile\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{raw}",s.host,s.host,raw.len())
+        };
+        assert!(exchange(&s,&req("/api",json!({"kind":"pair","code":key}))).await.contains("403 Error"));
+        let offer="v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n";
+        assert!(exchange(&s,&req("/signal",json!({"offer":offer,"ticket":"invalid"}))).await.contains("403 Error"));
+        let signal=req("/signal",json!({"kind":"stop","ticket":ticket,"offer":offer,"job":34}));
+        let (response,())=tokio::join!(exchange(&s,&signal),async{
+            let request=rx.recv().await.unwrap();
+            assert_eq!(request.action,json!({"kind":"signal","offer":offer}));
+            request.reply.send(json!({"answer":"example"})).unwrap();
+        });
+        assert!(!response.contains(&key)&&!response.contains("Set-Cookie")&&response.contains("example"));
+        let token=s.gate.lock().unwrap().pair_lan(&key).unwrap();
+        // Rescanning the used QR cannot evict the paired phone.
+        for _ in 0..6{assert!(s.gate.lock().unwrap().pair_lan(&key).is_err());}
+        assert!(s.gate.lock().unwrap().pair_lan(&token).is_ok());
+        assert_eq!(api(&s,&token,json!({"kind":"state"})).await.status,403);
+    }
+    #[tokio::test]
+    async fn public_route_requires_the_full_qr_secret(){
+        let (s,_)=fixture();
+        let auth=Gate::new(Mode::Anywhere).unwrap();
+        let secret=auth.code.clone();
+        assert_eq!(secret.len(),64);
+        *s.gate.lock().unwrap()=auth;
+        assert_eq!(api(&s,"",json!({"kind":"pair","code":&secret[..8]})).await.status,401);
+        assert!(api(&s,"",json!({"kind":"pair","code":secret})).await.cookie.is_some());
+        assert_eq!(api(&s,"",json!({"kind":"pair","code":secret})).await.status,409);
+        assert!(s.gate.lock().unwrap().pair_lan(&secret).is_err());
     }
     #[test]
     fn protect_existing_routes_and_require_exact_proxy(){

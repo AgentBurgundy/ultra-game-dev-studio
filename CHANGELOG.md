@@ -8,7 +8,7 @@ All notable changes to Ultra Game Dev Studio. The format follows
 
 ### Added
 
-- Pair an iPhone or Android phone over Tailscale to chat with the Director, manage a build, handle one-time task requests, review concept art and see playtest screenshots.
+- Pair an iPhone or Android phone over trusted home Wi-Fi, a temporary Cloudflare tunnel or Tailscale. Chat with the Director, manage a build, handle one-time requests, review concept art and see playtest screenshots.
 
 - Attach images, audio, documents, scripts and GLBs in Director or individual agent chats. Paste screenshots or drop files directly into the message box.
 - Pin your own concept art for new builds. The team uses the supplied images and skips the concept generation step.
