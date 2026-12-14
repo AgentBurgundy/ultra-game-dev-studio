@@ -12,7 +12,7 @@ export function withCinematics(base:Assignment[],plan:Job,order:SceneRequest,ski
   const review=tasks[tasks.length-1]?.role==='review'?tasks.pop():undefined;
   const wire=tasks[tasks.length-1]?.integration?tasks.pop():undefined;
   const folder=sceneRoot(order.sourcePlan??plan.id), engine=plan.spec.engine;
-  const runtime=(unityEngine(engine)?'Assets/':engine==='Roblox'?'src/client/':'src/game/')+sceneRoot(plan.id);
+  const runtime=(unityEngine(engine)?'Assets/':engine==='Roblox'?'src/client/':engine==='Unreal'?'Content/':'src/game/')+sceneRoot(plan.id);
   const all=()=>tasks.map((_,i)=>i+1);
   const needs=(...roles:string[])=>tasks.flatMap((task,i)=>roles.includes(task.role)?[i+1]:[]);
   function add(slot:number,role:string,scope:string,summary:string,goal:string,dependsOn:number[]){

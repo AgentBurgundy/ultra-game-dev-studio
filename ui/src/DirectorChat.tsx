@@ -26,6 +26,7 @@ import {Markdown} from './markdown';
 import type {ConnectInfo,Project} from './types';
 import './director-chat.css';
 import {Cinematics} from './SceneRoom';
+import {UnrealTools} from './UnrealTools';
 
 function AssetRequest({text}:{text:string}){
   const order=assetOrder(text);
@@ -228,6 +229,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
           {specialists.length>1&&<div className="on-shift">
             {specialists.slice(0,4).map(j=><button key={j.id} className="activity-avatar" aria-label={'View '+roleOf(j.spec.role).name+' activity for task '+j.id} title={roleOf(j.spec.role).name} onClick={()=>showActivity(j.id)}><span data-busy={!j.approvals.length}><Portrait role={j.spec.role} size={23}/></span></button>)}
           </div>}
+          {project&&<button className="deck-btn" title="World Workshop · modular kits, layouts and motion" onClick={()=>window.dispatchEvent(new CustomEvent('ultra-world'))}>Worlds</button>}
           <button className="deck-btn" onClick={()=>{toggle(true);setPane(pane==='Models'&&open?'Details':'Models')}}>Team models</button>
           {review&&<button className="deck-btn" onClick={()=>{if(interview)endInterview();showReview()}}>Review art</button>}
           {current&&!review&&!interview&&<button className="deck-btn" onClick={showTeam}>View team</button>}
@@ -351,6 +353,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
       <div className={project?'director-tabs project-tabs':'director-tabs'}>{(project?['Details','Activity','Models','Assets','Cinematics','Playtests']:['Details','Models']).map(label=><button key={label} aria-pressed={pane===label} onClick={()=>{setGallery(undefined);setPane(label);if(label==='Activity')setWatch(undefined)}}>
         {label}{label==='Assets'&&fileCount>0&&<small>{fileCount}</small>}{label==='Playtests'&&captures.length>0&&<small>{captures.length}</small>}
       </button>)}</div>
+      {pane==='Details'&&project&&(detected==='Unreal'||engine==='Unreal')&&<UnrealTools key={id} projectId={id} ask={prepare}/>}
       {pane==='Cinematics'&&project?<Cinematics key={id} id={id} index={index} refresh={refresh} ask={prepare}/>:
        pane==='Activity'?<ActivityPane key={watch} running={specialists} rows={builds.board.rows} selected={watch} choose={showActivity}/>:
        pane==='Models'?<TeamModels id={id} connect={project?connectModels:undefined} providers={builds.catalog(d.provider)} director={{agent:d.provider,model:d.thread.model||null}}/>:project&&pane!=='Details'?<DirectorAssets key={pane+(gallery?.task??'')} gallery={gallery} id={id} index={index} tests={pane==='Playtests'} testing={testing} refresh={refresh} ask={prepare}/>:<><div className="details-scroll">

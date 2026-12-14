@@ -10,6 +10,8 @@ mod mobile;
 pub mod workspace;
 mod changes;
 mod verify;
+mod world;
+mod unreal;
 mod updates;
 mod bridge;
 pub mod jobs;
@@ -471,6 +473,12 @@ async fn inspect_game(path:String)->Result<workspace::Index,String>{
 }
 
 #[tauri::command]
+async fn export_world(store:tauri::State<'_,Store>,project_id:i64,engine:String,world:String,models:std::collections::BTreeMap<String,String>)->Result<String,String>{
+    let root=store.project(project_id)?.path;
+    tauri::async_runtime::spawn_blocking(move||world::export(std::path::Path::new(&root),&engine,world,models)).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
 async fn read_asset(store:tauri::State<'_,Store>,project_id:i64,path:String)->Result<tauri::ipc::Response,String>{
     let root=store.project(project_id)?.path;
     let bytes=tauri::async_runtime::spawn_blocking(move || workspace::asset(std::path::Path::new(&root),&path)).await.map_err(|e|e.to_string())??;
@@ -652,6 +660,8 @@ pub fn run() {
             play::open_game_folder,
             play::launch_latest,
             read_asset,
+            export_world,
+            unreal::unreal_status,
             save_inputs,
             project_adapter,
             choose_adapter,

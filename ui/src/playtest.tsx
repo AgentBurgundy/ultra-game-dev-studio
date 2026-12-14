@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {call,type GameIndex,type Draft,type Check} from './game';
 import {platform} from './platform';
 import {StudioBridge} from './studioBridge';
+import {UnrealTools} from './UnrealTools';
 
 function Replay(){
  const [clips,setClips]=useState(['','']);
@@ -58,6 +59,7 @@ export function Playtests({game,checks,projectId,draft,refresh,storeRun}:{game:G
     <p>Only run trusted projects. Checks can execute project code and produce build files. The runner passes UGDS_SEED. The game must consume it for repeatability.</p>
     {problem&&<p className="deck-error">{problem}</p>}
    </section>
+   {game.profile.engine==='Unreal'&&<UnrealTools key={projectId} projectId={projectId}/>}
    {game.profile.engine==='Roblox'&&platform==='windows'&&<StudioBridge/>}
    <div className="game-grid">
     <section className="glass"><header><strong>Evidence</strong><small>{last?.revision??'No runs'}</small></header>

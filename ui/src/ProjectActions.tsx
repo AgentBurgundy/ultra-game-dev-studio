@@ -16,8 +16,8 @@ export function ProjectActions({project,revision,report,detected}:{project:Proje
   const [scanning,setScanning]=useState(true);
   const projectId=project.id;
   const engine=useSyncExternalStore(subscribe,()=>buildEngine(localStorage.getItem('engine-'+projectId)||'Auto',getDetails(projectId).planning,detected));
-  const editor=target?.kind==='Unity project';
-  const caption=scanning?'Checking build…':!target?'Find build':editor?'Open in Unity':engine==='Unity'?'Play Unity':engine==='Unity Web'?'Play Unity Web':'Play latest';
+  const editor=target?.kind==='Unity project'?'Unity':target?.kind==='Unreal project'?'Unreal':'';
+  const caption=scanning?'Checking build…':!target?'Find build':editor?'Open in '+editor:engine==='Unity'?'Play Unity':engine==='Unity Web'?'Play Unity Web':'Play latest';
   useEffect(()=>{
     let live=true,ticket=0;
     setScanning(true);
@@ -48,13 +48,13 @@ export function ProjectActions({project,revision,report,detected}:{project:Proje
   }
   return <div className="launcher">
     <div className="project-actions">
-    <button className="deck-btn play-build" title={editor?'Open the source project with its matching Unity Editor. No native player is available.':target?target.kind+' · '+target.path:'Check for a playable build'} disabled={busy||scanning} onClick={play}>
+    <button className="deck-btn play-build" title={editor?'Open the source project with its matching '+editor+' Editor. No native player is available.':target?target.kind+' · '+target.path:'Check for a playable build'} disabled={busy||scanning} onClick={play}>
       <Icon d="M6 4l13 8-13 8z" size={15}/>{busy?'Opening…':caption}
     </button>
     <button className="deck-btn open-folder" aria-label="Open game folder" title={'Open folder · '+project.path}
       onClick={()=>call('open_game_folder',{projectId}).catch(e=>report(String(e)))}><Icon d={ICONS.folder} size={16}/></button>
     </div>
     <small title={target?.path}>{scanning?'Scanning game folder…':target?
-      editor?'Unity source · no player yet':target.kind+' · '+target.path.split(/[\\/]/).pop():'No playable build found'}</small>
+      editor?editor+' source · no player yet':target.kind+' · '+target.path.split(/[\\/]/).pop():'No playable build found'}</small>
   </div>;
 }

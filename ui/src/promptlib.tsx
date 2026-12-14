@@ -374,6 +374,11 @@ export function PromptStudio({
           <div className="pactions">
             <button type="button" className="btn primary" onClick={()=>addAsset(true)}>Add to game</button>
             <button type="button" className="btn subtle" onClick={()=>addAsset(false)}>Review in Director</button>
+            {projectId!==null&&/3d|mesh|model|modular|avatar|prop|environment|character|glb|rig|animation/i.test(recipe.id)&&
+              <button type="button" className="btn subtle" onClick={()=>{
+                if(source==='file'&&!file){setAssetError('Choose the GLB to add first.');return}
+                window.dispatchEvent(new CustomEvent('ultra-world',{detail:{source,file:source==='file'?file:undefined,prompt:fullText()}}));
+              }}>Add to asset kit</button>}
           </div>
           {assetError&&<small role="alert">{assetError}</small>}
         </section>}

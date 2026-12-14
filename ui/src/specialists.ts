@@ -1,5 +1,6 @@
 import {qualityBrief,qaReport,integrationCheck,craftCheck} from './quality.ts';
 import {unityEngine} from './planning.ts';
+import {unrealAdvice} from './unreal.ts';
 import {pixelBrief} from './pixelArt.ts';
 import {cinematicRoles} from './cinematicRoles.ts';
 import {animatorRule,motionPlayback} from './motionDirection.ts';
@@ -11,8 +12,9 @@ export type Job = {evidence?:string[];tree?:string;applied?:boolean;id:number;sp
   progress?:import('./activity').Progress;
   approvals:{requestId:number;params:any}[];outcome:{model:string;input_tokens:number;output_tokens:number;cost_usd:number|null}|null};
 
-export const ENGINES = ['Auto', 'Roblox', 'Unity', 'three.js'];
+export const ENGINES = ['Auto', 'Roblox', 'Unity', 'Unreal', 'three.js'];
 const guidelines:Record<string,string> = {
+  'Unreal':'Keep the .uproject EngineAssociation. Inspect enabled plugins and DefaultEngine.ini. Preserve asset references. Use Unreal APIs for .uasset and .umap, never edit binary packages as text. Keep generated files out of source. Verify the actual editor instance and project before a write.',
   'Auto':'Identify the existing engine and conventions from manifests before proposing changes. For a blank project state necessary assumptions.',
   'Roblox':'Use typed Luau and the existing service layout. Respect Rojo mappings or Script Sync, never both on one path. Server owns rewards and outcomes. Validate remote payloads and rate limits. Only use a Studio tool if actually connected and authorized for the right place. Never start sync or publish by default.',
   'Browser':'Deliver a working browser game. Use HTML, CSS and the existing web stack. Verify the actual game page and asset loading.',
@@ -110,6 +112,7 @@ export function suggest(goal:string){
 const integrationRule = 'Trace the actual launch path to the playable scene. Load the delivered files and bind their named APIs, events, transforms, clips, feedback, menus and reset to live state. Check the served URLs or engine imports. Replace temporary shapes where production assets exist. Preserve working code and saves. Play the signature action, deliberately fail and retry. Inspect visible output and console, fix the largest in-scope mismatch, then repeat the same check. State which files were actually loaded and what remains unverified.';
 
 function engineAdvice(engine:string,role:string) {
+  if(engine==='Unreal')return unrealAdvice(role);
   if(['narrative','cinematic-director','storyboard'].includes(role))return 'Preproduction only. Preserve runtime and project settings. Work in the assigned folder.';
   if(unityEngine(engine)){
     const output=engine==='Unity Web'?

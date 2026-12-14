@@ -4,12 +4,12 @@ use crate::files::MAX_FILE_BYTES;
 
 pub(crate) fn eligible(name: &str) -> bool {
     !name.starts_with('.') && !name.ends_with([' ', '.']) && !name.contains([':', '/', '\\'])
-        && !matches!(name.to_ascii_lowercase().as_str(), "node_modules"|"target"|"library"|"temp"|"obj"|"bin"|"dist"|"build"|"builds"|"vendor"|"logs"|"packagescache")
+        && !matches!(name.to_ascii_lowercase().as_str(), "node_modules"|"target"|"library"|"temp"|"obj"|"bin"|"dist"|"build"|"builds"|"vendor"|"logs"|"packagescache"|"intermediate"|"deriveddatacache"|"binaries")
 }
 
 pub(crate) fn source(path: &Path) -> bool {
     matches!(path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase().as_str(),
-        "lua"|"luau"|"cs"|"js"|"jsx"|"ts"|"tsx"|"mjs"|"glsl"|"vert"|"frag"|"shader"|"hlsl"|"wgsl"|"rs")
+        "lua"|"luau"|"cs"|"js"|"jsx"|"ts"|"tsx"|"mjs"|"glsl"|"vert"|"frag"|"shader"|"hlsl"|"wgsl"|"rs"|"h"|"cpp"|"ush"|"usf")
 }
 
 // Only the two project-relative handoffs produced by the scene team are

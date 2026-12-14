@@ -48,6 +48,7 @@ export function craftCheck(role:string,engine:string,goal:string,design:string){
   const platform=visual&&(
     engine.startsWith('Unity')?'Confirm the project’s scale, import axes and avatar mode. Match the prefab hierarchy and existing GUIDs. Verify bindings against the imported asset. A preview in the authoring tool cannot prove Unity playback.':
     engine==='three.js'?'Test with the installed loader. Check world bounds and node names after loading. For animation use the actual skinned root and sample the mixer at start, contact and recovery. Check clip names and dispose temporary resources.':
+    engine==='Unreal'?'Check centimeter scale and Z up, Interchange orientation, pivots and skeleton bindings in the actual Unreal level. Verify asset paths and playback in PIE and the packaged game.':
     engine==='Roblox'?'Check part scale in studs and attachment orientation. Verify compatibility with the actual Motor6D or Bone hierarchy. Keep local exports distinct from published asset IDs.':'');
   const experiments:string[]=[];
   if(['code','animation','technical-art','review','world'].includes(role)){

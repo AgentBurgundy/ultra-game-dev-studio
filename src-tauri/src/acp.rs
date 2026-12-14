@@ -544,17 +544,21 @@ impl AcpManager {
         sink: Arc<dyn EventSink>,
         opts: ConnectOptions,
     ) -> Result<ConnectInfo, String> {
-        self.connect_inner(sink,opts,None).await
+        self.connect_inner(sink,opts,None,None).await
     }
 
     pub async fn connect_for(&self,store:&Store,sink:Arc<dyn EventSink>,opts:ConnectOptions)->Result<ConnectInfo,String>{
+        self.connect_specialist(store,sink,opts,None).await
+    }
+
+    pub async fn connect_specialist(&self,store:&Store,sink:Arc<dyn EventSink>,opts:ConnectOptions,unreal:Option<u16>)->Result<ConnectInfo,String>{
         let server=if opts.agent_id=="ollama" {
             Some(store.ollama()?.ok_or("Add your Ollama server in AI providers first.")?)
         }else{None};
-        self.connect_inner(sink,opts,server).await
+        self.connect_inner(sink,opts,server,unreal).await
     }
 
-    async fn connect_inner(&self,sink:Arc<dyn EventSink>,mut opts:ConnectOptions,server:Option<crate::ollama::Server>)->Result<ConnectInfo,String>{
+    async fn connect_inner(&self,sink:Arc<dyn EventSink>,mut opts:ConnectOptions,server:Option<crate::ollama::Server>,unreal:Option<u16>)->Result<ConnectInfo,String>{
         let (cmd, args) = resolve_command(&opts)?;
 
         let mut command = if opts.agent_id=="imported" {
@@ -733,6 +737,8 @@ impl AcpManager {
         conn.agent_info = init.get("agentInfo").cloned().unwrap_or(Value::Null);
 
         let mut params=json!({ "cwd": opts.cwd, "mcpServers": [] });
+        let mcp=unreal.filter(|_|init.pointer("/agentCapabilities/mcpCapabilities/http")==Some(&Value::Bool(true)));
+        if let Some(port)=mcp{params["mcpServers"]=json!([crate::unreal::mcp::server(port)]);}
         if opts.agent_id=="grok"{
             params["_meta"]=json!({"yoloMode":false,"autoMode":false});
         }
@@ -779,6 +785,8 @@ impl AcpManager {
         // that model's defaults, so model must be applied first.
         let mut applied = Vec::new();
         let mut warnings = Vec::new();
+        if mcp.is_some(){applied.push("unreal-mcp".into())}
+        else if unreal.is_some(){warnings.push("This adapter did not advertise HTTP MCP. Using the Unreal project files.".into())}
         // Codex reports grouped permission profiles. "default" is a host
         // preference, not necessarily an ID accepted by the adapter.
         let mut permission = opts.permission_mode.clone();

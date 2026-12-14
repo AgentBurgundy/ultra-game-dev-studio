@@ -8,6 +8,7 @@ import {directorAction,loadDraft,saveDraft} from './directorAction';
 import {jobLabel,stepName,taskSummary} from './workflow';
 import {characterEvidence} from './characterEvidence';
 import {assetOrder} from './assetInstall';
+import {worldOrder} from './world/request';
 import {noProseEnabled,previewRequest} from './noProse';
 import {buildEngine} from './planning';
 import {activityReply} from './activity';
@@ -180,7 +181,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
   // React has not committed the new draft or attachment when the library button
   // is clicked. Dispatch that exact pair once and leave both available on error.
   async function startAsset(text:string,file:File|undefined,detected:string){
-    if(!project||busy||!assetOrder(text)||!selected||selected.auth==='signed out'||localStorage.getItem('chat-only-'+id)==='yes')return;
+    if(!project||busy||(!assetOrder(text)&&!worldOrder(text))||!selected||selected.auth==='signed out'||localStorage.getItem('chat-only-'+id)==='yes')return;
     const details=getDetails(id);
     const engine=buildEngine(localStorage.getItem('engine-'+id)||'Auto',details.planning,detected);
     await send(details,engine,undefined,false,undefined,{text,files:file?[file]:[]});

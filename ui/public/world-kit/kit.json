@@ -1,0 +1,1708 @@
+{
+  "source": "https://github.com/iamnbutler/world-kit",
+  "license": "CC0-1.0",
+  "pieces": {
+    "crate_a": {
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "prop": "crate",
+      "state": "closed",
+      "attach": [
+        "wall_base",
+        "beside_door",
+        "street",
+        "yard"
+      ],
+      "cluster": [
+        "cellar",
+        "yard",
+        "market"
+      ],
+      "states": [
+        "crate_a",
+        "crate_small_a",
+        "crate_long_a",
+        "crate_open_a",
+        "crate_apples_a",
+        "crate_shallow_a",
+        "crate_shallow_apples_a",
+        "crate_shallow_cabbages_a"
+      ],
+      "top": 0.595,
+      "stack": {
+        "on": [
+          "crate_a",
+          "crate_long_a"
+        ]
+      },
+      "size": [
+        0.74,
+        0.6
+      ],
+      "footprint": [
+        0.74,
+        0.74
+      ],
+      "layer": "ground",
+      "file": "props/crate_a.glb"
+    },
+    "barrel_a": {
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "prop": "barrel",
+      "state": "closed",
+      "attach": [
+        "wall_base",
+        "beside_door",
+        "street",
+        "yard"
+      ],
+      "cluster": [
+        "cellar",
+        "yard",
+        "market"
+      ],
+      "states": [
+        "barrel_a",
+        "barrel_open_a",
+        "barrel_apples_a",
+        "barrel_small_a",
+        "barrel_lying_a",
+        "barrel_broken_a"
+      ],
+      "top": 0.8,
+      "size": [
+        0.61,
+        0.84
+      ],
+      "footprint": [
+        0.61,
+        0.61
+      ],
+      "layer": "ground",
+      "file": "props/barrel_a.glb"
+    },
+    "lamppost_a": {
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "prop": "lamppost",
+      "state": "iron",
+      "attach": [
+        "street"
+      ],
+      "cluster": [
+        "street"
+      ],
+      "states": [
+        "lamppost_a",
+        "lamppost_b",
+        "lamppost_c"
+      ],
+      "place": [
+        "street_edge",
+        "junction",
+        "square_centre"
+      ],
+      "lights": [
+        {
+          "at": [
+            0,
+            2.98,
+            0
+          ],
+          "color": "#ffc070",
+          "intensity": 10,
+          "distance": 7
+        },
+        {
+          "at": [
+            0,
+            1.1,
+            0
+          ],
+          "color": "#ffb460",
+          "intensity": 5,
+          "distance": 4.5,
+          "pool": true
+        }
+      ],
+      "street": {
+        "spacing": 10,
+        "stagger": 5,
+        "side": "both",
+        "setback": 0.2,
+        "kerb_inset": 0.2,
+        "max_gap": 20,
+        "clear_of": {
+          "door": 1.3,
+          "corner": 0.8
+        },
+        "use": "streets and lanes 5+ wide; none in the poor district (wall lanterns only)",
+        "rule": "No regular rhythm (CRITIQUE §6). Place posts first at lane mouths, square corners, bridge ends and beside inn and shop doors, then one in any stretch over max_gap along a side. The base stands on the kerb line, at most setback (0.2) into the street. Keep clear_of doors along the frontage. spacing and stagger are the old even rhythm, kept for reference only."
+      },
+      "size": [
+        0.44,
+        3.22
+      ],
+      "footprint": [
+        0.44,
+        0.44
+      ],
+      "layer": "ground",
+      "file": "props/lamppost_a.glb"
+    },
+    "bench_free_a": {
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "prop": "bench_free",
+      "state": "free-standing",
+      "attach": [
+        "street"
+      ],
+      "cluster": [
+        "street"
+      ],
+      "states": [
+        "bench_free_a"
+      ],
+      "front": true,
+      "place": [
+        "square_centre",
+        "square_edge",
+        "green"
+      ],
+      "note": "A timber bench with a back and arms, 1.7 long (along X), seat 0.45 up, for open paving and greens where there is no wall for bench_a or bench_b. The sitter faces out (-Z in glTF): face it onto the square's middle, a fountain or a view; pairs face each other across a path.",
+      "size": [
+        1.7,
+        0.99
+      ],
+      "footprint": [
+        1.7,
+        0.61
+      ],
+      "layer": "ground",
+      "file": "props/bench_free_a.glb"
+    },
+    "cart_a": {
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "prop": "cart",
+      "state": "empty",
+      "attach": [
+        "street",
+        "yard"
+      ],
+      "cluster": [
+        "yard",
+        "market"
+      ],
+      "states": [
+        "cart_a",
+        "cart_load_sacks_a",
+        "cart_load_hay_a",
+        "cart_barrow_a"
+      ],
+      "front": true,
+      "set": [
+        "cart_a",
+        "cart_load_sacks_a",
+        "cart_load_hay_a"
+      ],
+      "note": "Hand cart, long axis X, its side and wheel facing out. Place one load piece at the same origin to fill it, or none.",
+      "size": [
+        2.01,
+        1.1
+      ],
+      "footprint": [
+        2.01,
+        1.24
+      ],
+      "layer": "ground",
+      "file": "props/cart_a.glb"
+    },
+    "fountain_a": {
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "prop": "square_centre",
+      "state": "large",
+      "attach": [
+        "street"
+      ],
+      "cluster": [
+        "street"
+      ],
+      "states": [
+        "fountain_a",
+        "fountain_b",
+        "marketcross_a"
+      ],
+      "place": [
+        "square_centre"
+      ],
+      "note": "Octagonal basin 2.8 across with an upper bowl: the centre of a large square.",
+      "size": [
+        2.76,
+        1.8
+      ],
+      "footprint": [
+        2.76,
+        2.76
+      ],
+      "layer": "ground",
+      "file": "props/fountain_a.glb"
+    },
+    "well_base_a": {
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "prop": "well",
+      "state": "base",
+      "attach": [
+        "street",
+        "yard"
+      ],
+      "cluster": [
+        "well"
+      ],
+      "states": [
+        "well_base_a",
+        "well_frame_a",
+        "well_bucket_a",
+        "well_cover_a"
+      ],
+      "set": [
+        "well_base_a",
+        "well_frame_a",
+        "well_bucket_a"
+      ],
+      "top": 0.82,
+      "note": "A well is well_base_a with either well_frame_a + well_bucket_a (open well) or well_cover_a (covered), all at one origin.",
+      "size": [
+        1.7,
+        0.82
+      ],
+      "footprint": [
+        1.7,
+        1.7
+      ],
+      "layer": "ground",
+      "file": "props/well_base_a.glb"
+    },
+    "well_frame_a": {
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "prop": "well",
+      "state": "frame",
+      "attach": [
+        "street",
+        "yard"
+      ],
+      "cluster": [
+        "well"
+      ],
+      "variant_of": "well_base_a",
+      "fits": "well_base_a",
+      "note": "Goes over well_base_a, same origin. The winch runs along X.",
+      "size": [
+        2.36,
+        2.34
+      ],
+      "footprint": [
+        2.36,
+        1.44
+      ],
+      "layer": "ground",
+      "file": "props/well_frame_a.glb"
+    },
+    "well_bucket_a": {
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "prop": "well",
+      "state": "bucket",
+      "attach": [
+        "street",
+        "yard"
+      ],
+      "cluster": [
+        "well"
+      ],
+      "variant_of": "well_base_a",
+      "fits": "well_frame_a",
+      "note": "Hangs from the winch of well_frame_a, same origin and turn.",
+      "size": [
+        0.44,
+        1.4
+      ],
+      "footprint": [
+        0.44,
+        0.41
+      ],
+      "layer": "ground",
+      "file": "props/well_bucket_a.glb"
+    },
+    "well_cover_a": {
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "prop": "well",
+      "state": "cover",
+      "attach": [
+        "street",
+        "yard"
+      ],
+      "cluster": [
+        "well"
+      ],
+      "variant_of": "well_base_a",
+      "fits": "well_base_a",
+      "note": "A plank lid on the cap of well_base_a, same origin.",
+      "size": [
+        1.2,
+        0.92
+      ],
+      "footprint": [
+        1.2,
+        1.2
+      ],
+      "layer": "ground",
+      "file": "props/well_cover_a.glb"
+    },
+    "stall_frame_a": {
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "prop": "stall",
+      "state": "frame",
+      "attach": [
+        "street",
+        "wall_base"
+      ],
+      "cluster": [
+        "market"
+      ],
+      "states": [
+        "stall_frame_a",
+        "stall_cloth_red_a",
+        "stall_cloth_blue_a",
+        "stall_goods_produce_a",
+        "stall_goods_pots_a"
+      ],
+      "front": true,
+      "counter": 1,
+      "set": [
+        "stall_frame_a",
+        "stall_cloth_red_a | stall_cloth_blue_a",
+        "stall_goods_* (theme: produce, pottery, fish, cloth, bread, books, meat)"
+      ],
+      "note": "One bay wide; the counter faces out. Place one cloth top and at most one goods piece at the same origin and turn. The origin is the centre of the posts; the cloth overhangs 0.34 in front of the front posts.",
+      "size": [
+        2.44,
+        2.62
+      ],
+      "footprint": [
+        2.44,
+        1.19
+      ],
+      "layer": "ground",
+      "occludes": true,
+      "file": "props/stall_frame_a.glb"
+    },
+    "stall_cloth_red_a": {
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "prop": "stall",
+      "state": "red top",
+      "attach": [
+        "street",
+        "wall_base"
+      ],
+      "cluster": [
+        "market"
+      ],
+      "variant_of": "stall_frame_a",
+      "fits": "stall_frame_a",
+      "note": "Goes on stall_frame_a, same origin and turn.",
+      "size": [
+        2.6,
+        2.71
+      ],
+      "footprint": [
+        2.6,
+        1.52
+      ],
+      "layer": "crown",
+      "occludes": true,
+      "file": "props/stall_cloth_red_a.glb"
+    },
+    "stall_goods_produce_a": {
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "prop": "stall",
+      "state": "produce",
+      "attach": [
+        "street",
+        "wall_base"
+      ],
+      "cluster": [
+        "market"
+      ],
+      "variant_of": "stall_frame_a",
+      "fits": "stall_frame_a",
+      "note": "Stands on the counter of stall_frame_a, same origin and turn.",
+      "theme": "produce",
+      "size": [
+        2.12,
+        1.29
+      ],
+      "footprint": [
+        2.12,
+        1.01
+      ],
+      "layer": "ground",
+      "file": "props/stall_goods_produce_a.glb"
+    },
+    "tree_birch_a": {
+      "attach": [
+        "yard",
+        "field"
+      ],
+      "cluster": [
+        "yard"
+      ],
+      "place": [
+        "wood",
+        "wood_edge",
+        "heath",
+        "clearing"
+      ],
+      "sway": {
+        "kind": "lean",
+        "pivot": [
+          0,
+          2.5,
+          0
+        ],
+        "amp": 1,
+        "freq": 0.2,
+        "box": [
+          -1.69,
+          2.5,
+          -1.42,
+          1.89,
+          7.68,
+          1.53
+        ]
+      },
+      "note": "A silver birch, about 2.8 across and 7.1 high: a slim white trunk with dark lenticels, grey and fissured at the foot, a narrow oval crown of small light clusters, its twig ends hanging. Built to docs/design/trees.md: branches grown into the crown lobes, radii by the pipe model down to 1 px twigs; foliage on its own materials (pine.508 body, grass.510 lit top; spring grass.511; autumn autumn.503, gold.506). Crown lobes (centre x, y, z in Blender frame; radii): (0.1, 0.0, 4.9) r (1.05, 1.0, 1.5); (0.25, 0.1, 6.5) r (0.75, 0.7, 0.95); (-0.45, 0.3, 3.9) r (0.75, 0.7, 0.8); (0.6, -0.35, 4.2) r (0.75, 0.7, 0.8); (-0.15, 0.2, 3.1) r (0.65, 0.6, 0.6).",
+      "variants": [
+        "tree_birch_a",
+        "tree_birch_a_autumn",
+        "tree_birch_a_spring",
+        "tree_birch_a_winter"
+      ],
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "size": [
+        2.79,
+        7.09
+      ],
+      "footprint": [
+        2.79,
+        2.15
+      ],
+      "fade_box": [
+        -1.69,
+        2.5,
+        -1.42,
+        1.89,
+        7.68,
+        1.53
+      ],
+      "layer": "whole",
+      "file": "vegetation/tree_birch_a.glb"
+    },
+    "tree_birch_a_autumn": {
+      "attach": [
+        "yard",
+        "field"
+      ],
+      "cluster": [
+        "yard"
+      ],
+      "place": [
+        "wood",
+        "wood_edge",
+        "heath",
+        "clearing"
+      ],
+      "sway": {
+        "kind": "lean",
+        "pivot": [
+          0,
+          2.5,
+          0
+        ],
+        "amp": 1,
+        "freq": 0.2,
+        "box": [
+          -1.69,
+          2.5,
+          -1.42,
+          1.89,
+          7.68,
+          1.53
+        ]
+      },
+      "note": "The birch in autumn: thinned yellow clusters with a little russet, the white limbs showing through. Built to docs/design/trees.md: branches grown into the crown lobes, radii by the pipe model down to 1 px twigs; foliage on its own materials (pine.508 body, grass.510 lit top; spring grass.511; autumn autumn.503, gold.506). Crown lobes (centre x, y, z in Blender frame; radii): (0.1, 0.0, 4.9) r (1.05, 1.0, 1.5); (0.25, 0.1, 6.5) r (0.75, 0.7, 0.95); (-0.45, 0.3, 3.9) r (0.75, 0.7, 0.8); (0.6, -0.35, 4.2) r (0.75, 0.7, 0.8); (-0.15, 0.2, 3.1) r (0.65, 0.6, 0.6).",
+      "season": "autumn",
+      "variant_of": "tree_birch_a",
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "size": [
+        2.47,
+        7.09
+      ],
+      "footprint": [
+        2.47,
+        2.17
+      ],
+      "fade_box": [
+        -1.69,
+        2.5,
+        -1.42,
+        1.89,
+        7.68,
+        1.53
+      ],
+      "layer": "whole",
+      "file": "vegetation/tree_birch_a_autumn.glb"
+    },
+    "tree_birch_a_winter": {
+      "attach": [
+        "yard",
+        "field"
+      ],
+      "cluster": [
+        "yard"
+      ],
+      "place": [
+        "wood",
+        "wood_edge",
+        "heath",
+        "clearing"
+      ],
+      "sway": {
+        "kind": "lean",
+        "pivot": [
+          0,
+          2.5,
+          0
+        ],
+        "amp": 1,
+        "freq": 0.2,
+        "box": [
+          -1.69,
+          2.5,
+          -1.42,
+          1.89,
+          7.68,
+          1.53
+        ]
+      },
+      "note": "The birch in winter: the pale limbs and their hanging twigs. Built to docs/design/trees.md: branches grown into the crown lobes, radii by the pipe model down to 1 px twigs; foliage on its own materials (pine.508 body, grass.510 lit top; spring grass.511; autumn autumn.503, gold.506). Crown lobes (centre x, y, z in Blender frame; radii): (0.1, 0.0, 4.9) r (1.05, 1.0, 1.5); (0.25, 0.1, 6.5) r (0.75, 0.7, 0.95); (-0.45, 0.3, 3.9) r (0.75, 0.7, 0.8); (0.6, -0.35, 4.2) r (0.75, 0.7, 0.8); (-0.15, 0.2, 3.1) r (0.65, 0.6, 0.6).",
+      "season": "winter",
+      "variant_of": "tree_birch_a",
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "size": [
+        2.33,
+        7.09
+      ],
+      "footprint": [
+        2.33,
+        1.68
+      ],
+      "fade_box": [
+        -1.69,
+        2.5,
+        -1.42,
+        1.89,
+        7.68,
+        1.53
+      ],
+      "layer": "whole",
+      "file": "vegetation/tree_birch_a_winter.glb"
+    },
+    "tree_birch_a_spring": {
+      "attach": [
+        "yard",
+        "field"
+      ],
+      "cluster": [
+        "yard"
+      ],
+      "place": [
+        "wood",
+        "wood_edge",
+        "heath",
+        "clearing"
+      ],
+      "sway": {
+        "kind": "lean",
+        "pivot": [
+          0,
+          2.5,
+          0
+        ],
+        "amp": 1,
+        "freq": 0.2,
+        "box": [
+          -1.69,
+          2.5,
+          -1.42,
+          1.89,
+          7.68,
+          1.53
+        ]
+      },
+      "note": "The birch in spring: small fresh green clusters, sparse. Built to docs/design/trees.md: branches grown into the crown lobes, radii by the pipe model down to 1 px twigs; foliage on its own materials (pine.508 body, grass.510 lit top; spring grass.511; autumn autumn.503, gold.506). Crown lobes (centre x, y, z in Blender frame; radii): (0.1, 0.0, 4.9) r (1.05, 1.0, 1.5); (0.25, 0.1, 6.5) r (0.75, 0.7, 0.95); (-0.45, 0.3, 3.9) r (0.75, 0.7, 0.8); (0.6, -0.35, 4.2) r (0.75, 0.7, 0.8); (-0.15, 0.2, 3.1) r (0.65, 0.6, 0.6).",
+      "season": "spring",
+      "variant_of": "tree_birch_a",
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "size": [
+        2.71,
+        7.09
+      ],
+      "footprint": [
+        2.71,
+        2.14
+      ],
+      "fade_box": [
+        -1.69,
+        2.5,
+        -1.42,
+        1.89,
+        7.68,
+        1.53
+      ],
+      "layer": "whole",
+      "file": "vegetation/tree_birch_a_spring.glb"
+    },
+    "bush_round_a": {
+      "attach": [
+        "street",
+        "yard",
+        "wall_base"
+      ],
+      "cluster": [
+        "yard"
+      ],
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "size": [
+        1.65,
+        1.13
+      ],
+      "footprint": [
+        1.65,
+        1.45
+      ],
+      "layer": "ground",
+      "file": "vegetation/bush_round_a.glb"
+    },
+    "rock_a": {
+      "attach": [
+        "yard",
+        "street"
+      ],
+      "cluster": [
+        "yard"
+      ],
+      "note": "A boulder with a moss cap and a smaller stone beside it.",
+      "slot": "prop_ground",
+      "origin": "bottom centre",
+      "size": [
+        1.85,
+        0.7
+      ],
+      "footprint": [
+        1.85,
+        1.3
+      ],
+      "layer": "ground",
+      "file": "vegetation/rock_a.glb"
+    },
+    "cobble_tile_a": {
+      "slot": "ground_tile",
+      "size": [
+        2.5,
+        2.5
+      ],
+      "thickness": 0.06,
+      "top": 0,
+      "surface": "cobble",
+      "walkable": true,
+      "open": [
+        "left",
+        "right",
+        "front",
+        "back"
+      ],
+      "origin": "centre of the top face (y = 0)",
+      "layer": "ground",
+      "file": "ground/cobble_tile_a.glb"
+    },
+    "path_tile_a": {
+      "slot": "ground_tile",
+      "size": [
+        2.5,
+        2.5
+      ],
+      "thickness": 0.06,
+      "top": 0,
+      "surface": "path",
+      "walkable": true,
+      "open": [
+        "left",
+        "right",
+        "front",
+        "back"
+      ],
+      "origin": "centre of the top face (y = 0)",
+      "layer": "ground",
+      "file": "ground/path_tile_a.glb"
+    },
+    "fence_span_a": {
+      "slot": "line_span",
+      "line": "fence",
+      "size": [
+        2.5,
+        1.14
+      ],
+      "depth": 0.2,
+      "open": [
+        "left",
+        "right"
+      ],
+      "faces": {
+        "outside": "pales (-Z)",
+        "inside": "posts and rails (+Z)"
+      },
+      "decor": [
+        {
+          "name": "line_base",
+          "side": "outside",
+          "at": [
+            0,
+            0,
+            0
+          ],
+          "facing": [
+            0,
+            0,
+            -1
+          ]
+        },
+        {
+          "name": "line_base",
+          "side": "inside",
+          "at": [
+            0,
+            0,
+            0.2
+          ],
+          "facing": [
+            0,
+            0,
+            1
+          ]
+        }
+      ],
+      "note": "even pointed pales",
+      "snow": [
+        {
+          "at": [
+            0,
+            0.88,
+            0.06
+          ],
+          "size": [
+            2.5,
+            0.06
+          ]
+        }
+      ],
+      "layer": "ground",
+      "file": "lines/fence_span_a.glb"
+    },
+    "fence_post_a": {
+      "slot": "line_post",
+      "line": "fence",
+      "size": [
+        0.2,
+        1.4
+      ],
+      "origin": "on the run line at a span joint",
+      "faces": "two-sided",
+      "decor": [
+        {
+          "name": "post_top",
+          "at": [
+            0,
+            1.4,
+            0.157
+          ],
+          "facing": [
+            0,
+            1,
+            0
+          ]
+        }
+      ],
+      "snow": [
+        {
+          "at": [
+            0,
+            1.32,
+            0.13
+          ],
+          "size": [
+            0.2,
+            0.2
+          ]
+        }
+      ],
+      "layer": "ground",
+      "file": "lines/fence_post_a.glb"
+    },
+    "slime_bog_a": {
+      "slot": "creature",
+      "size": [
+        1.65,
+        1.2
+      ],
+      "footprint": [
+        1.59,
+        1.65
+      ],
+      "facing": [
+        0,
+        0,
+        1
+      ],
+      "origin": "between its feet (or under its body) on the ground; faces +Z in glTF",
+      "skeleton": "blob",
+      "height": 1.2,
+      "radius": 0.82,
+      "foes": [
+        "bog-slime"
+      ],
+      "clips": {
+        "idle": {
+          "dur": 1.6,
+          "loop": true
+        },
+        "fidget": {
+          "dur": 1,
+          "loop": false
+        },
+        "run": {
+          "dur": 0.48,
+          "loop": true,
+          "speed": 3.96
+        },
+        "walk": {
+          "dur": 0.64,
+          "loop": true,
+          "speed": 1.48
+        },
+        "attack": {
+          "dur": 0.51,
+          "loop": false,
+          "beats": {
+            "impact": 0.25
+          }
+        },
+        "cast": {
+          "dur": 0.26,
+          "loop": false
+        },
+        "channel": {
+          "dur": 0.24,
+          "loop": true
+        },
+        "release": {
+          "dur": 0.4,
+          "loop": false,
+          "beats": {
+            "release": 0.06
+          }
+        },
+        "hurt": {
+          "dur": 0.39,
+          "loop": false
+        },
+        "dead": {
+          "dur": 1.06,
+          "loop": false
+        },
+        "spawn": {
+          "dur": 0.55,
+          "loop": false
+        },
+        "corpse": {
+          "dur": 0.5,
+          "loop": true
+        }
+      },
+      "bones": [
+        "root",
+        "body",
+        "mid",
+        "top"
+      ],
+      "layer": "whole",
+      "file": "creatures/slime_bog_a.glb"
+    },
+    "figure_vanguard_light": {
+      "look": "vanguard",
+      "kind": "hero",
+      "skeleton": "humanoid",
+      "clips": [
+        "figure_anims_humanoid",
+        "figure_anims_vanguard"
+      ],
+      "slot": "figure",
+      "tier": "light",
+      "armor": "ringmail",
+      "items": [
+        "figure_item_vanguard_blade",
+        "figure_item_vanguard_shield"
+      ],
+      "tris": 1248,
+      "layer": "whole",
+      "file": "figures/figure_vanguard_light.glb"
+    },
+    "figure_anims_humanoid": {
+      "slot": "figure_anims",
+      "look": "humanoid",
+      "skeleton": "humanoid",
+      "clips": {
+        "idle": {
+          "dur": 1.2,
+          "loop": true,
+          "frames": [
+            0,
+            0.15,
+            0.3,
+            0.45,
+            0.6,
+            0.75,
+            0.9,
+            1.05
+          ]
+        },
+        "walk": {
+          "dur": 1.218,
+          "loop": true,
+          "speed": 0.985
+        },
+        "run": {
+          "dur": 0.6333,
+          "loop": true,
+          "speed": 6
+        },
+        "turn_l": {
+          "dur": 0.42,
+          "loop": false,
+          "root_motion": {
+            "yaw": 90
+          }
+        },
+        "turn_r": {
+          "dur": 0.42,
+          "loop": false,
+          "root_motion": {
+            "yaw": -90
+          }
+        },
+        "attack": {
+          "dur": 0.61,
+          "loop": false,
+          "beats": {
+            "impact": 0.29,
+            "release": 0.29
+          },
+          "frames": [
+            0,
+            0.06,
+            0.14,
+            0.25,
+            0.29,
+            0.39,
+            0.48,
+            0.55
+          ]
+        },
+        "cast": {
+          "dur": 0.56,
+          "loop": false,
+          "frames": [
+            0,
+            0.1,
+            0.22,
+            0.42
+          ]
+        },
+        "channel": {
+          "dur": 0.72,
+          "loop": true,
+          "frames": [
+            0,
+            0.18,
+            0.36,
+            0.54
+          ]
+        },
+        "release": {
+          "dur": 0.44,
+          "loop": false,
+          "beats": {
+            "release": 0.1
+          },
+          "frames": [
+            0,
+            0.1,
+            0.26
+          ]
+        },
+        "block": {
+          "dur": 0.6,
+          "loop": false,
+          "beats": {
+            "impact": 0.12
+          }
+        },
+        "hurt": {
+          "dur": 0.34,
+          "loop": false,
+          "frames": [
+            0,
+            0.08,
+            0.22
+          ]
+        },
+        "stagger": {
+          "dur": 0.61,
+          "loop": false,
+          "frames": [
+            0,
+            0.07,
+            0.17,
+            0.35,
+            0.48
+          ]
+        },
+        "stun": {
+          "dur": 1.2,
+          "loop": true
+        },
+        "knockdown": {
+          "dur": 0.49,
+          "loop": false,
+          "frames": [
+            0,
+            0.07,
+            0.17,
+            0.27
+          ]
+        },
+        "getup": {
+          "dur": 0.64,
+          "loop": false,
+          "frames": [
+            0,
+            0.11,
+            0.24,
+            0.39,
+            0.51
+          ]
+        },
+        "dead": {
+          "dur": 1.1,
+          "loop": false,
+          "frames": [
+            0,
+            0.1,
+            0.23,
+            0.35,
+            0.45,
+            0.54,
+            0.67
+          ]
+        },
+        "corpse": {
+          "dur": 0.0333,
+          "loop": true
+        },
+        "revive": {
+          "dur": 1.09,
+          "loop": false,
+          "frames": [
+            0,
+            0.13,
+            0.32,
+            0.49,
+            0.64,
+            0.8,
+            0.93
+          ]
+        },
+        "fidget": {
+          "dur": 0.96,
+          "loop": false,
+          "frames": [
+            0,
+            0.12,
+            0.24,
+            0.36,
+            0.48,
+            0.6,
+            0.72,
+            0.84
+          ]
+        },
+        "sit": {
+          "dur": 1.16,
+          "loop": true,
+          "frames": [
+            0,
+            0.29,
+            0.58,
+            0.87
+          ]
+        },
+        "work": {
+          "dur": 1.2,
+          "loop": true,
+          "frames": [
+            0,
+            0.2,
+            0.4,
+            0.6,
+            0.8,
+            1
+          ]
+        },
+        "talk": {
+          "dur": 1.24,
+          "loop": true,
+          "frames": [
+            0,
+            0.21,
+            0.41,
+            0.63,
+            0.83,
+            1.04
+          ]
+        },
+        "startle": {
+          "dur": 0.82,
+          "loop": false,
+          "frames": [
+            0,
+            0.09,
+            0.23,
+            0.58
+          ]
+        },
+        "ponder": {
+          "dur": 1.41,
+          "loop": false,
+          "frames": [
+            0,
+            0.14,
+            0.38,
+            0.8,
+            1.08,
+            1.27
+          ]
+        },
+        "nod": {
+          "dur": 0.76,
+          "loop": false,
+          "frames": [
+            0,
+            0.14,
+            0.36,
+            0.57
+          ]
+        },
+        "sweep": {
+          "dur": 1.6,
+          "loop": true,
+          "holds": {
+            "socket_main": "figure_item_town_broom"
+          }
+        },
+        "hammer": {
+          "dur": 0.9,
+          "loop": true,
+          "beats": {
+            "impact": 0.4
+          },
+          "frames": [
+            0,
+            0.26,
+            0.4,
+            0.5
+          ],
+          "holds": {
+            "socket_main": "figure_item_town_hammer"
+          }
+        },
+        "carry": {
+          "dur": 1.218,
+          "loop": true,
+          "speed": 0.8865,
+          "holds": {
+            "socket_main": "figure_item_town_crate"
+          }
+        },
+        "carry_idle": {
+          "dur": 1.8,
+          "loop": true,
+          "holds": {
+            "socket_main": "figure_item_town_crate"
+          }
+        },
+        "sell": {
+          "dur": 2.4,
+          "loop": true,
+          "holds": {
+            "socket_off": "figure_item_town_basket"
+          }
+        },
+        "wave": {
+          "dur": 1.35,
+          "loop": false
+        },
+        "hire": {
+          "dur": 1.84,
+          "loop": true,
+          "frames": [
+            0,
+            0.23,
+            0.46,
+            0.69,
+            0.92,
+            1.15,
+            1.38,
+            1.61
+          ]
+        },
+        "attack_axe": {
+          "dur": 0.61,
+          "loop": false,
+          "beats": {
+            "impact": 0.29,
+            "release": 0.29
+          },
+          "frames": [
+            0,
+            0.06,
+            0.14,
+            0.25,
+            0.29,
+            0.39,
+            0.48,
+            0.55
+          ]
+        },
+        "attack_bow": {
+          "dur": 0.68,
+          "loop": false,
+          "beats": {
+            "impact": 0.35,
+            "release": 0.35
+          },
+          "frames": [
+            0,
+            0.07,
+            0.16,
+            0.3,
+            0.35,
+            0.46,
+            0.55,
+            0.62
+          ],
+          "items": {
+            "arrow": true,
+            "knife": false
+          }
+        },
+        "attack_deck": {
+          "dur": 0.4,
+          "loop": false,
+          "beats": {
+            "impact": 0.19,
+            "release": 0.19
+          },
+          "frames": [
+            0,
+            0.06,
+            0.15,
+            0.19,
+            0.3
+          ]
+        },
+        "attack_hammer": {
+          "dur": 0.7,
+          "loop": false,
+          "beats": {
+            "impact": 0.33,
+            "release": 0.33
+          },
+          "frames": [
+            0,
+            0.07,
+            0.16,
+            0.29,
+            0.33,
+            0.45,
+            0.55,
+            0.63
+          ]
+        },
+        "attack_knife": {
+          "dur": 0.35,
+          "loop": false,
+          "beats": {
+            "impact": 0.13,
+            "release": 0.13
+          },
+          "frames": [
+            0,
+            0.06,
+            0.13,
+            0.18,
+            0.27
+          ]
+        },
+        "attack_lute": {
+          "dur": 0.39,
+          "loop": false,
+          "beats": {
+            "impact": 0.18,
+            "release": 0.18
+          },
+          "frames": [
+            0,
+            0.06,
+            0.14,
+            0.18,
+            0.29
+          ],
+          "items": {
+            "lute": "played"
+          }
+        },
+        "attack_ribbon": {
+          "dur": 0.4,
+          "loop": false,
+          "beats": {
+            "impact": 0.19,
+            "release": 0.19
+          },
+          "frames": [
+            0,
+            0.06,
+            0.15,
+            0.19,
+            0.3
+          ],
+          "items": {
+            "ribbon": "whip"
+          }
+        },
+        "attack_rod": {
+          "dur": 0.4,
+          "loop": false,
+          "beats": {
+            "impact": 0.19,
+            "release": 0.19
+          },
+          "frames": [
+            0,
+            0.06,
+            0.15,
+            0.19,
+            0.3
+          ]
+        },
+        "attack_scythe": {
+          "dur": 0.61,
+          "loop": false,
+          "beats": {
+            "impact": 0.29,
+            "release": 0.29
+          },
+          "frames": [
+            0,
+            0.06,
+            0.14,
+            0.25,
+            0.29,
+            0.39,
+            0.48,
+            0.55
+          ]
+        },
+        "attack_spear": {
+          "dur": 0.61,
+          "loop": false,
+          "beats": {
+            "impact": 0.29,
+            "release": 0.29
+          },
+          "frames": [
+            0,
+            0.06,
+            0.14,
+            0.25,
+            0.29,
+            0.39,
+            0.48,
+            0.55
+          ]
+        },
+        "attack_staff": {
+          "dur": 0.64,
+          "loop": false,
+          "beats": {
+            "impact": 0.3,
+            "release": 0.3
+          },
+          "frames": [
+            0,
+            0.07,
+            0.16,
+            0.26,
+            0.3,
+            0.42,
+            0.51,
+            0.58
+          ]
+        },
+        "attack_sword": {
+          "dur": 0.61,
+          "loop": false,
+          "beats": {
+            "impact": 0.29,
+            "release": 0.29
+          },
+          "frames": [
+            0,
+            0.06,
+            0.14,
+            0.25,
+            0.29,
+            0.39,
+            0.48,
+            0.55
+          ]
+        },
+        "attack_twin": {
+          "dur": 0.4,
+          "loop": false,
+          "beats": {
+            "impact": 0.19,
+            "release": 0.19
+          },
+          "frames": [
+            0,
+            0.06,
+            0.15,
+            0.19,
+            0.3
+          ]
+        },
+        "attack_wand": {
+          "dur": 0.4,
+          "loop": false,
+          "beats": {
+            "impact": 0.16,
+            "release": 0.16
+          },
+          "frames": [
+            0,
+            0.07,
+            0.16,
+            0.21,
+            0.31
+          ]
+        },
+        "jog": {
+          "dur": 0.84,
+          "loop": true,
+          "frames": [
+            0,
+            0.105,
+            0.21,
+            0.315,
+            0.42,
+            0.525,
+            0.63,
+            0.735
+          ],
+          "speed": 1.4282
+        }
+      },
+      "layer": "whole",
+      "file": "figures/figure_anims_humanoid.glb"
+    },
+    "figure_vanguard_body": {
+      "look": "vanguard",
+      "kind": "hero",
+      "skeleton": "humanoid",
+      "clips": [
+        "figure_anims_humanoid",
+        "figure_anims_vanguard"
+      ],
+      "slot": "figure_body",
+      "items": [
+        "figure_item_vanguard_blade",
+        "figure_item_vanguard_shield"
+      ],
+      "tris": 540,
+      "layer": "whole",
+      "file": "figures/figure_vanguard_body.glb"
+    },
+    "figure_vanguard_legs_light": {
+      "look": "vanguard",
+      "kind": "hero",
+      "skeleton": "humanoid",
+      "clips": [
+        "figure_anims_humanoid",
+        "figure_anims_vanguard"
+      ],
+      "slot": "figure_gear",
+      "region": "legs",
+      "tier": "light",
+      "armor": "ringmail",
+      "tris": 276,
+      "layer": "whole",
+      "file": "figures/figure_vanguard_legs_light.glb"
+    },
+    "figure_vanguard_legs_medium": {
+      "look": "vanguard",
+      "kind": "hero",
+      "skeleton": "humanoid",
+      "clips": [
+        "figure_anims_humanoid",
+        "figure_anims_vanguard"
+      ],
+      "slot": "figure_gear",
+      "region": "legs",
+      "tier": "medium",
+      "armor": "scale",
+      "tris": 300,
+      "layer": "whole",
+      "file": "figures/figure_vanguard_legs_medium.glb"
+    },
+    "figure_vanguard_legs_heavy": {
+      "look": "vanguard",
+      "kind": "hero",
+      "skeleton": "humanoid",
+      "clips": [
+        "figure_anims_humanoid",
+        "figure_anims_vanguard"
+      ],
+      "slot": "figure_gear",
+      "region": "legs",
+      "tier": "heavy",
+      "armor": "plate",
+      "tris": 572,
+      "layer": "whole",
+      "file": "figures/figure_vanguard_legs_heavy.glb"
+    },
+    "figure_vanguard_torso_light": {
+      "look": "vanguard",
+      "kind": "hero",
+      "skeleton": "humanoid",
+      "clips": [
+        "figure_anims_humanoid",
+        "figure_anims_vanguard"
+      ],
+      "slot": "figure_gear",
+      "region": "torso",
+      "tier": "light",
+      "armor": "ringmail",
+      "tris": 432,
+      "layer": "whole",
+      "file": "figures/figure_vanguard_torso_light.glb"
+    },
+    "figure_vanguard_torso_medium": {
+      "look": "vanguard",
+      "kind": "hero",
+      "skeleton": "humanoid",
+      "clips": [
+        "figure_anims_humanoid",
+        "figure_anims_vanguard"
+      ],
+      "slot": "figure_gear",
+      "region": "torso",
+      "tier": "medium",
+      "armor": "scale",
+      "tris": 524,
+      "layer": "whole",
+      "file": "figures/figure_vanguard_torso_medium.glb"
+    },
+    "figure_vanguard_torso_heavy": {
+      "look": "vanguard",
+      "kind": "hero",
+      "skeleton": "humanoid",
+      "clips": [
+        "figure_anims_humanoid",
+        "figure_anims_vanguard"
+      ],
+      "slot": "figure_gear",
+      "region": "torso",
+      "tier": "heavy",
+      "armor": "plate",
+      "tris": 708,
+      "layer": "whole",
+      "file": "figures/figure_vanguard_torso_heavy.glb"
+    },
+    "figure_vanguard_head_medium": {
+      "look": "vanguard",
+      "kind": "hero",
+      "skeleton": "humanoid",
+      "clips": [
+        "figure_anims_humanoid",
+        "figure_anims_vanguard"
+      ],
+      "slot": "figure_gear",
+      "region": "head",
+      "tier": "medium",
+      "armor": "scale",
+      "tris": 152,
+      "layer": "whole",
+      "file": "figures/figure_vanguard_head_medium.glb"
+    },
+    "figure_vanguard_head_heavy": {
+      "look": "vanguard",
+      "kind": "hero",
+      "skeleton": "humanoid",
+      "clips": [
+        "figure_anims_humanoid",
+        "figure_anims_vanguard"
+      ],
+      "slot": "figure_gear",
+      "region": "head",
+      "tier": "heavy",
+      "armor": "plate",
+      "tris": 164,
+      "layer": "whole",
+      "file": "figures/figure_vanguard_head_heavy.glb"
+    }
+  }
+}

@@ -8,6 +8,9 @@ pub fn kind(path:&Path)->Option<&'static str> {
     let ext=path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match ext.as_str(){
         "glb"=>"GLB",
+        "umap"|"uproject"=>"Scene",
+        "uasset"=>"Unreal asset",
+        "usf"|"ush"=>"Shader",
         "obj"|"blend"|"fbx"|"gltf"|"rbxm"|"rbxmx"=>"Model",
         "png"|"jpg"|"jpeg"|"webp"=>"Image",
         "unity"|"rbxl"|"rbxlx"|"tscn"|"prefab"=>"Scene",

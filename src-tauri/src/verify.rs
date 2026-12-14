@@ -45,6 +45,7 @@ pub(crate) fn unity(root:&Path)->Result<PathBuf,String>{
 }
 fn command(root:&Path,check:&str,output:&Path)->Result<Command,String>{
     let mut cmd=match check {
+        "Unreal Automation"=>crate::unreal::automation(root,output)?,
         "Rojo build"=>{
             sources::resolve(root,"default.project.json")?;
             let mut c=Command::new(bin("rojo")?);
@@ -103,7 +104,7 @@ pub async fn run(store:&Store,running:&Running,id:i64,check:String,seed:u32)->Re
     cmd.env("UGDS_SEED",seed.to_string()).env("CI","true");
     let (mut child,tree)=process_tree::spawn(&mut cmd)?;
     let mut pipe=child.stdout.take().ok_or("No process pipe.")?;
-    let result=tokio::time::timeout(Duration::from_secs(if check.starts_with("Unity "){600}else{120}),async{
+    let result=tokio::time::timeout(Duration::from_secs(if check.starts_with("Unity ")||check=="Unreal Automation"{600}else{120}),async{
         let mut bytes=Vec::new();
         let mut chunk=[0;8192];
         loop {
@@ -125,6 +126,10 @@ pub async fn run(store:&Store,running:&Running,id:i64,check:String,seed:u32)->Re
     if passed && check=="Rojo build" && !output.join("game.rbxl").metadata().is_ok_and(|m|m.len()>0){passed=false;detail="No place was produced.".into();}
     if passed && check.starts_with("Unity ") && !std::fs::read_to_string(output.join("results.xml")).is_ok_and(|s|unity_passed(&s)){
         passed=false;detail="No passing Unity test run was reported.".into();
+    }
+    if check=="Unreal Automation"{
+        if passed&&!crate::unreal::passed(&output){passed=false;detail="No complete passing Project automation suite. Verify that tests are registered.".into();}
+        detail.push_str(&format!(" Report folder: {}",output.display()));
     }
     for name in ["results.xml","game.rbxl"]{let _=std::fs::remove_file(output.join(name));}
     let _=std::fs::remove_dir(output);

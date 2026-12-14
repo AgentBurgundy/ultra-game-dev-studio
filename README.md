@@ -106,6 +106,14 @@ Choose **Import game** and select the source folder. **Local scan only** opens t
 
 For example, try *Polish the rooftop landing. Keep the jump arc and controls. Compare the landing before and after, then test the checkpoint and retry.* Or try *Add a second rooftop level with a moving train. Keep level one intact and test the transition in both directions.*
 
+## Build a world
+
+Open **Director → Worlds** to generate a district, preview a GLB, fit modular gear, inspect clips and check navigation. Export a fresh copy for Unity, Roblox, Unreal Engine or Three.js. **Start Director integration** assigns the team and schedules a playtest. [World Workshop and engine setup](docs/world-workshop.md) covers the native adapters and their limits.
+
+### Unreal Engine 5
+
+Open the folder containing a single Unreal project. Under **Director → Details → Editor tools**, check the local Unreal MCP server and enable it for new specialist sessions. Studio supports the tool search and project identity returned by UE 5.9 and can work from project files when MCP is unavailable.
+
 ## Add cinematics when you're ready
 
 The Director skips cutscenes in prototypes and first builds by default. You can opt in under **First playable build** in the game plan, or ask for a specific sequence in chat. Cinematic lighting, a camera style and a request for the whole team leave cutscene production off.

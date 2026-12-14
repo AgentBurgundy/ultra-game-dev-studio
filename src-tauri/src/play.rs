@@ -114,9 +114,55 @@ fn unity_player(path:&Path)->bool {
     real_folder(&path.with_file_name(data))&&nonempty(&path.with_file_name(runtime))
 }
 
+// Only an actual package alongside its cooked project content outranks the editor.
+fn unreal_target(root:&Path)->Result<Option<Target>,String>{
+    let Ok(project)=crate::unreal::descriptor(root) else{return Ok(None)};
+    let name=project.file_stem().unwrap().to_str().unwrap();
+    let mut packages=Vec::new();
+    for base in ["Builds","Builds/Windows","Builds/Linux","Builds/Mac","Builds/Windows/Windows","Builds/Linux/Linux","Builds/Mac/Mac",
+        "Saved/StagedBuilds/Windows","Saved/StagedBuilds/Linux","Saved/StagedBuilds/Mac"]{
+        let dir=root.join(base);
+        let mut current=root.to_owned();
+        if !base.split('/').all(|part|{current.push(part);real_folder(&current)}){continue}
+        #[cfg(windows)]
+        let candidates=[format!("{name}.exe"),format!("{name}/Binaries/Win64/{name}-Win64-Shipping.exe"),format!("{name}/Binaries/Win64/{name}.exe")];
+        #[cfg(target_os="linux")]
+        let candidates=[format!("{name}/Binaries/Linux/{name}"),format!("{name}/Binaries/Linux/{name}-Linux-Shipping")];
+        #[cfg(target_os="macos")]
+        let candidates=[format!("{name}.app")];
+        #[cfg(not(target_os="macos"))]
+        {
+            let pak=dir.join(name).join("Content/Paks");
+            if !real_folder(&dir.join(name))||!real_folder(&dir.join(name).join("Content"))||!real_folder(&pak)||
+                !pak.read_dir().is_ok_and(|files|files.flatten().any(|e|e.path().extension()==Some(OsStr::new("pak"))&&nonempty(&e.path()))){continue}
+        }
+        for candidate in candidates{
+            let rel=format!("{base}/{candidate}");
+            let path=root.join(&rel);
+            #[cfg(target_os="macos")]
+            if !real_folder(&path)||!real_folder(&path.join("Contents/UE"))||!nonempty(&path.join("Contents/Info.plist")){continue}
+            #[cfg(not(target_os="macos"))]
+            {
+                let mut part=dir.clone();
+                if !candidate.split('/').all(|s|{
+                    part.push(s);
+                    if part==path{nonempty(&part)}else{real_folder(&part)}
+                }){continue}
+            }
+            let kind=if cfg!(windows){"Windows"}else if cfg!(target_os="macos"){"macOS"}else{"Linux"};
+            packages.push((path.metadata().and_then(|m|m.modified()).unwrap_or(SystemTime::UNIX_EPOCH),rel,kind));
+            break;
+        }
+    }
+    let (_,path,kind)=packages.into_iter().max().unwrap_or_else(||(SystemTime::UNIX_EPOCH,project.file_name().unwrap().to_string_lossy().into_owned(),"Unreal project"));
+    Ok(Some(Target{path,kind,assets_at:None,code_at:None}))
+}
 fn discover(root:&Path,engine:&str)->Result<Option<Target>,String>{
     if !root.is_dir()||!root.is_absolute()||root.parent().is_none(){return Err("Game folder is unavailable.".into())}
     let version="ProjectSettings/ProjectVersion.txt";
+    if engine=="Unreal"||((engine=="Auto"||engine.is_empty())&&crate::unreal::descriptor(root).is_ok()){
+        return unreal_target(root)
+    }
     let has_project=real_folder(&root.join("Assets"))&&sources::resolve(root,version).is_ok_and(|p|nonempty(&p));
     let web=engine=="Unity Web";
     let unity=engine=="Unity"||((engine=="Auto"||engine.is_empty())&&crate::jobs::inspect(root).engine=="Unity");
@@ -206,6 +252,11 @@ pub async fn launch_latest(store:tauri::State<'_,Store>,preview:tauri::State<'_,
     let root=PathBuf::from(store.project(project_id)?.path);
     let target=latest(root.clone(),engine.unwrap_or_else(||"Auto".into())).await?.ok_or("No playable game found yet.")?;
     if target.path!=expected {return Err("The latest build changed. Click Play latest again.".into())}
+    if target.kind=="Unreal project"{
+        let project=crate::unreal::descriptor(&root)?;
+        let mut cmd=Command::new(crate::unreal::editor(&project,false)?);
+        return spawn::hide_window(&mut cmd).arg(project).spawn().map(|_|()).map_err(|e|e.to_string());
+    }
     if target.kind=="Unity project"{
         let mut cmd=Command::new(crate::verify::unity(&root)?);
         return spawn::hide_window(&mut cmd).arg("-projectPath").arg(&root).spawn().map(|_|()).map_err(|e|e.to_string());
@@ -380,6 +431,22 @@ pub async fn for_qa(root:&Path,id:i64,engine:&str)->Option<(Preview,String)>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn unreal_ignores_browser_and_unverified_executables(){
+        let root=std::env::temp_dir().join(format!("ultra-ue-target-{}",std::process::id()));
+        fs::create_dir_all(root.join("Builds/Windows")).unwrap();
+        fs::write(root.join("Sky.uproject"),r#"{"FileVersion":3,"EngineAssociation":"5.9"}"#).unwrap();
+        fs::write(root.join("index.html"),"browser").unwrap();
+        fs::write(root.join("Builds/Windows/Sky.exe"),"fixture").unwrap();
+        for engine in ["Auto","Unreal"]{assert_eq!(discover(&root,engine).unwrap().unwrap().kind,"Unreal project")}
+        #[cfg(windows)]
+        {
+            fs::create_dir_all(root.join("Builds/Windows/Sky/Content/Paks")).unwrap();
+            fs::write(root.join("Builds/Windows/Sky/Content/Paks/Sky.pak"),"fixture").unwrap();
+            assert_eq!(discover(&root,"Unreal").unwrap().unwrap().kind,"Windows");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
     use tokio::io::{AsyncReadExt,AsyncWriteExt};
     async fn get(root:&Path,path:&str,capture:bool)->String{
         let port=3456;

@@ -1,0 +1,11 @@
+{
+  "name": "UltraWorld",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "UltraWorld": { "$path": "World.luau", "Layout": { "$path": "world.json" } }
+    },
+    "ServerScriptService": {"BuildWorld": {"$path": "Build.server.luau"}},
+    "StarterPlayer": {"StarterPlayerScripts": {"WorldView": {"$path": "Camera.client.luau"}}}
+  }
+}

@@ -13,7 +13,7 @@ export const chapters:{title:string;questions:Question[]}[]=[
     {key:'portal',label:'Web host',ask:'Where should the web version live?',choices:['CrazyGames','itch.io','My website','Other portal'],when:web},
     {key:'desktop',label:'Desktop systems',ask:'Which desktop systems should we target?',choices:['Windows','Windows + macOS','Windows + macOS + Linux'],custom:true,when:steam},
     {key:'mobile',label:'Mobile platforms',ask:'Which mobile stores are you targeting?',choices:['iOS','Android','Both'],when:a=>a.release==='Mobile'},
-    {key:'engine',label:'Engine',ask:'Which engine do you want to use?',choices:['Auto','Unity','three.js','Roblox']},
+    {key:'engine',label:'Engine',ask:'Which engine do you want to use?',choices:['Auto','Unity','Unreal','three.js','Roblox']},
   ]},
   {title:'Audience and business model',questions:[
     {key:'audience',label:'Audience',ask:'Who are we making this for?',choices:['Casual players','Genre fans','Competitive players','Families'],custom:true},
@@ -80,6 +80,11 @@ export function planningBrief(input:Answers){
 export function requestedEngine(input:string){
   if(assetOrder(input))return;
   const s=input.trim().toLowerCase().replace(/[’]/g,"'");
+  if(/\b(?:unreal(?:\s+engine)?|ue\s?5)(?:\s*5)?(?:\.\d+)?\b/.test(s)){
+    if(/^(?:what|which|why|can unreal|does|how|should|is |would)|\b(?:avoid|without|skip|not|don't|no|instead of|compare|from|vs|unity|roblox|three\.js)\b/.test(s))return;
+    if(/^(?:unreal|ue\s?5)\b|\b(?:in|using|use|with|to|for|on|engine\s*[:=-]?)\s+(?:the\s+)?(?:unreal|ue\s?5)\b|\bunreal(?: engine)?(?: 5(?:\.\d+)?)? (?:game|project|prototype)\b/.test(s))return 'Unreal';
+    return;
+  }
   if(!s||/^(?:why|what|which|would|should|is |does |do |how |can unity|could unity)|\b(?:whether|compare|maybe|instead of|from unity|vs)\b/.test(s))return;
   if(/\b(?:not|avoid|without|skip|don't|do not|no)\s+(?:(?:use|using|in|the)\s+)*(?:unity|three\.js|roblox)\b/.test(s))return;
   const match=s.match(/\b(unity(?:\s*[356])?|three\.js|roblox)\b/g);

@@ -1,4 +1,5 @@
 import {installSteps,type Install} from './assetInstall.ts';
+import {worldSteps,type WorldOrder} from './world/request.ts';
 import {motionCheck,artCheck,reviewFacts} from './quality.ts';
 import {providedPrefix} from './attachments.ts';
 import {conceptFiles,subjectNames} from './conceptArt.ts';
@@ -50,6 +51,7 @@ export function taskSummary(t:Step){
 }
 
 export function entryPoints(index:GameIndex,engine=index.profile.engine){
+  if(engine==='Unreal')return index.entries.filter(e=>e.bytes>0&&/^(?:[^/]+\.uproject|Content\/.+\.umap)$/i.test(e.path)).map(e=>e.path);
   if(unityEngine(engine))return index.entries.filter(e=>e.bytes>0&&/^Assets\/.+\.unity$/i.test(e.path)&&!/(^|\/)(tests?|fixtures|examples|docs)\//i.test(e.path))
     .map(e=>e.path).sort((a,b)=>a.length-b.length);
   const candidates=index.entries.filter(f=>f.bytes>0).map(f=>f.path).filter(p=>
@@ -103,7 +105,7 @@ export function productionAssets(input:string,description:string,index:GameIndex
 }
 // Preserve original slot numbers for persisted job links, including legacy
 // runs that inserted both production artists and a second integration task.
-export type QueueOptions={install?:Install;clips?:ClipOrder;reuseActors?:boolean;cinematics?:SceneRequest;iteration?:Iteration;staff?:Staff;skipped?:number[]; allowSprites?:boolean; revision?:number; ui?:boolean;pixelHud?:boolean; deliveredSprites?:number[];post?:boolean};
+export type QueueOptions={world?:WorldOrder;install?:Install;clips?:ClipOrder;reuseActors?:boolean;cinematics?:SceneRequest;iteration?:Iteration;staff?:Staff;skipped?:number[]; allowSprites?:boolean; revision?:number; ui?:boolean;pixelHud?:boolean; deliveredSprites?:number[];post?:boolean};
 // Reserve slots outside the original five-task plan and its generated steps.
 export const hudSlot=100;
 const uiSlot=101,wireSlot=102,postSlot=103;
@@ -123,6 +125,7 @@ function scopedPlan(steps:Step[],reuseActors=false){
   return result;
 }
 export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:QueueOptions={}):Assignment[] {
+  if(options.world)return worldSteps(options.world,options.skipped);
   const parsed=parsePlan(plan.reply);
   if(!parsed.length)return [];
   const scoped=options.install?installSteps(options.install,plan,parsed):scopedPlan(parsed,options.reuseActors);
@@ -207,11 +210,11 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
       insert(hudSlot,'textures','Art/UI/plan-'+plan.id,'Create a transparent pixel-art HUD icon atlas. Only draw UI art for the actual abilities and indicators in the game. Match the approved palette. Do not draw characters, environments or world effects. Supply a named frame map and readable native sizes for the UI designer.');
     }
     if(addUI&&slot===beforeWire){
-      const scope=plan.spec.engine==='three.js'?'src/game/ui':unityEngine(plan.spec.engine)?'Assets/UI':plan.spec.engine==='Roblox'?'src/client/UI':'';
+      const scope=plan.spec.engine==='three.js'?'src/game/ui':unityEngine(plan.spec.engine)?'Assets/UI':plan.spec.engine==='Roblox'?'src/client/UI':plan.spec.engine==='Unreal'?'Content/UI':'';
       insert(uiSlot,'interface',scope,'Build the playable HUD, menus and interaction feedback. Match the approved art, use the real gameplay state, and keep the play area clear. Implement the relevant start, pause, progress, win or retry states. Document the module, events and controls for integration.');
     }
     if(addPost&&slot===beforeWire){
-      const scope=plan.spec.engine==='three.js'?'src/game/postprocessing':unityEngine(plan.spec.engine)?'Assets/PostProcessing':plan.spec.engine==='Roblox'?'src/client/PostProcessing':'';
+      const scope=plan.spec.engine==='three.js'?'src/game/postprocessing':unityEngine(plan.spec.engine)?'Assets/PostProcessing':plan.spec.engine==='Roblox'?'src/client/PostProcessing':plan.spec.engine==='Unreal'?'Content/PostProcessing':'';
       insert(postSlot,'post-process',scope,'Tune the final frame for the approved art direction. Implement an engine-compatible post-processing module with a low-cost fallback. Explain how to initialize, resize, toggle and dispose of the effect. Leave the game entry point for integration.');
     }
     if(step.role==='review'&&(needsUI||addPost)&&!wired&&!assets.length&&!omit.has(wireSlot))insert(wireSlot,'code','',integration);
@@ -294,7 +297,7 @@ export function jobLabel(j:Job,reviewArt=false){
   }
   return ({starting:'Connecting',running:'Working',failed:'Failed',interrupted:'Interrupted',cancelled:'Stopped'} as Record<string,string>)[j.status]||j.status;
 }
-export const stepName=(item:Assignment)=>item.integration?'Integration engineer':roleOf(item.role).name;
+export const stepName=(item:Assignment)=>item.slot>=200&&item.slot<=206&&item.summary?item.summary:item.integration?'Integration engineer':roleOf(item.role).name;
 function scopeFor(item:Step){
   return advisory(item.role)?'':item.scope.trim()||(item.role==='model-3d'?'Art/Models':item.role==='textures'?'Art/Sprites':'');
 }
@@ -355,6 +358,9 @@ export function rigResumeBrief(id:number,files:string[],checked:string[],reply='
   ].filter(Boolean).join('\n');
 }
 export function unityPlanIssue(engine:string,steps:Step[]){
+  if(engine==='Unreal'&&steps.some(t=>['world','code','interface','post-process','shaders','netcode'].includes(t.role)&&
+    /(?:\.(?:unity|html?|lua[u]?|[cm]?jsx?|tsx?|cs)|^Assets\/)(?:\s*,|\s*$)|^Assets\//i.test(t.scope)))
+    return 'This Unreal plan targets a different engine. Use Content, Config and native Source modules or Unreal editor scripts.';
   if(!unityEngine(engine))return;
   const runtime=steps.filter(t=>['code','world','interface','netcode','technical-art','post-process','shaders'].includes(t.role));
   const wrong=runtime.find(t=>/\.(?:html?|[cm]?jsx?|tsx?|css)(?:\s*,|\s*$)/i.test(t.scope)||

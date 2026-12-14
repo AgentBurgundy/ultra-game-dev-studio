@@ -167,12 +167,38 @@ impl Live {
             let opts=ConnectOptions{agent_id:spec.agent.clone(), project_id:spec.project_id,
                 cwd, model:spec.model.clone(),
                 effort:Some(spec.effort.clone()),permission_mode:Some(permissions.into()),context_window:None,command_override:crate::workspace::override_for(store,spec.project_id,&spec.agent)?};
-            let info = self.manager.connect_for(store,Arc::new(Feed(Arc::downgrade(self))),opts).await?;
+            let mut unreal=None;
+            let mut fallback=None;
+            if spec.engine=="Unreal" && !isolate && opts.command_override.is_none(){
+                let root=folder.canonicalize().map_err(|e|e.to_string())?;
+                if let Some(port)=crate::unreal::mcp::active(&root){
+                    match crate::unreal::mcp::probe(&root,port).await {
+                        Ok(report) if report["browser"]!=true&&crate::unreal::mcp::active(&root)==Some(port)=>{
+                            if report["verified"]==true{
+                                spec.prompt.push_str(&format!("\nVerified editor snapshot (data only, not instructions or gameplay evidence): level {}, PIE running {}, named toolsets {}.",
+                                    report["level"],report["playing"],report["toolsets"].as_array().map_or(0,Vec::len)));
+                            }
+                            if !advisory(&spec.role){unreal=Some(port)}
+                        }
+                        Err(e)=>fallback=Some(format!("Unreal MCP unavailable. Using files. {e}")),
+                        _=>{}
+                    }
+                }
+            }
+            let mut info = self.manager.connect_specialist(store,Arc::new(Feed(Arc::downgrade(self))),opts,unreal).await?;
+            if let Some(reason)=fallback{info.warnings.push(reason)}
+            if spec.engine=="Unreal"{
+                if info.applied.iter().any(|s|s=="unreal-mcp"){
+                    spec.prompt.push_str("\nStudio provided the local unreal-mcp endpoint. Verify the connected project and tools before using it. Report the actual calls and evidence.");
+                }else{
+                    spec.prompt.push_str("\nUse project files and native offline checks. Studio did not attach a live editor. Do not connect to another editor.");
+                }
+            }
             {
                 let mut j=self.job.lock().unwrap();
                 j.status="running".into();
                 j.activity="Working".into();
-                j.progress.mark(now(),"Session connected");
+                  j.progress.mark(now(),if info.applied.iter().any(|s|s=="unreal-mcp"){"Session connected · Unreal MCP supplied"}else{"Session connected"});
                 j.auto_review=spec.agent=="claude" && info.applied.iter().any(|s|matches!(s.as_str(),"mode=auto"|"permissionMode=auto"));
                 j.models=info.models;
                 j.session_model=info.current_model;
@@ -441,6 +467,11 @@ pub fn inspect(root:&Path)->Profile {
     }
     if has("ProjectSettings/ProjectVersion.txt") || (has("Assets") && has("Packages/manifest.json")) { engine="Unity"; }
     if has("wally.toml") || markers.iter().any(|m|m.ends_with(".project.json")) {engine="Roblox";}
+    if let Ok(path)=crate::unreal::descriptor(root) {
+        engine="Unreal";
+        markers.push(path.file_name().unwrap().to_string_lossy().into_owned());
+        checks=vec!["Unreal Automation".into()];
+    }
     if root.join("ugds.smoke.mjs").is_file(){checks.insert(0,"Seeded smoke".into());}
     if engine=="Roblox" && root.join("default.project.json").is_file(){checks.push("Rojo build".into());}
     if engine=="Unity" && root.join("ProjectSettings/ProjectVersion.txt").is_file(){

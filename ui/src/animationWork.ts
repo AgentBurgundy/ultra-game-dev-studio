@@ -14,7 +14,7 @@ export function clipOrder(input:string):ClipOrder|undefined{
 export const clipBoundary='This is a request for original playable animation clips on the existing rig. Assign the Animator to author the actual motion. Reuse existing character meshes, rig, sockets, bindings and imports. Never replace the player or order a new model, rig or concept sheet. Tuning the old controller or renaming old clips alone is insufficient. Specify the requested clip names, timing, contacts, root motion and transition points in the shared slice.';
 
 export function clipFolder(engine:string,id:number){
-  const root=unityEngine(engine)?'Assets':engine==='Roblox'?'src/shared':'src/game';
+  const root=unityEngine(engine)?'Assets':engine==='Roblox'?'src/shared':engine==='Unreal'?'Content':'src/game';
   return root+'/Animations/plan-'+id;
 }
 
@@ -58,7 +58,7 @@ export function clipSteps(plan:Job,steps:Step[],order:ClipOrder):Step[]{
 
 export function freshClips(entries:Entry[],job:Job){
   const unity=unityEngine(job.spec.engine);
-  const extension=unity?/\.(?:anim|fbx|glb|gltf)$/i:/\.(?:glb|gltf|[cm]?[jt]sx?|luau?|rbxm|rbxmx)$/i;
+  const extension=unity?/\.(?:anim|fbx|glb|gltf)$/i:job.spec.engine==='Unreal'?/\.(?:uasset|fbx|glb)$/i:/\.(?:glb|gltf|[cm]?[jt]sx?|luau?|rbxm|rbxmx)$/i;
   const paths=job.spec.scope.split(',').map(p=>p.trim().toLowerCase().replace(/\\/g,'/').replace(/\/+$/,'')).filter(Boolean);
   return entries.filter(f=>{
     const path=f.path.toLowerCase();
@@ -68,7 +68,7 @@ export function freshClips(entries:Entry[],job:Job){
 }
 export function clipProblem(files:Entry[],job:Job){
   if(!files.length)return 'No new animation files found in the Animator’s assigned paths. Integration is paused.';
-  const tiny=files.find(f=>/\.(?:anim|fbx|gltf|glb)$/i.test(f.path)&&f.bytes<32);
+  const tiny=files.find(f=>/\.(?:anim|fbx|gltf|glb|uasset)$/i.test(f.path)&&f.bytes<32);
   if(tiny)return 'Truncated animation file · '+tiny.path;
   const expected=job.spec.scope.split(',').map(p=>p.trim().replace(/\\/g,'/')).filter(p=>/\.(?:anim|glb|fbx|gltf)$/i.test(p));
   const missing=expected.find(p=>!files.some(f=>f.path.toLowerCase()===p.toLowerCase()));

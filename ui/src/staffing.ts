@@ -113,7 +113,7 @@ export function withStaff(base:Assignment[],plan:Job,staff:Staff|undefined,is3d:
   const jobs=base.filter(t=>t!==review&&t!==wire);
   const deps=new Map(jobs.map(t=>[t.slot,new Set(t.dependsOn.map(n=>base[n-1].slot))]));
   const byRole=(role:string)=>jobs.filter(t=>t.role===role);
-  const folder=plan.spec.engine==='three.js'?'src/game':['Unity','Unity Web'].includes(plan.spec.engine)?'Assets':plan.spec.engine==='Roblox'?'src/shared':'Production';
+  const folder=plan.spec.engine==='three.js'?'src/game':['Unity','Unity Web'].includes(plan.spec.engine)?'Assets':plan.spec.engine==='Roblox'?'src/shared':plan.spec.engine==='Unreal'?'Content':'Production';
   for(const [role,[slot,path,summary,goal]] of Object.entries(tasks)){
     if(!wanted.has(role)||byRole(role).length||skipped.includes(slot)||base.some(t=>t.slot===slot))continue;
     if(!reuseActors&&(role==='animation'&&!byRole('rigging').length||role==='technical-art'&&!byRole('animation').length))continue;

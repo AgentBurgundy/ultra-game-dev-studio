@@ -72,7 +72,7 @@ export function installSteps(order:Install,plan:Job,parsed:Step[]):Step[]{
       goal:'Make one reference for the requested asset only. Follow the asset description and exclusions. Match the existing game.'});
     const artist=parsed.find(t=>t.role===role);
     const root=role==='shaders'||role==='animation'||role==='materials'?
-      (plan.spec.engine.startsWith('Unity')?'Assets':plan.spec.engine==='Roblox'?'src/shared':'src/game'):'Art';
+      (plan.spec.engine.startsWith('Unity')?'Assets':plan.spec.engine==='Roblox'?'src/shared':plan.spec.engine==='Unreal'?'Content':'src/game'):'Art';
     const task=role==='animation'?'Produce a local runtime animation for the existing rig. Include the binding and playable trigger. ':
       role==='textures'?'Deliver the requested PNG in its intended layout. Use animation cells only for an animated sheet. ':'';
     add({role,scope:artist?.scope||root+'/LibraryAssets/plan-'+plan.id,

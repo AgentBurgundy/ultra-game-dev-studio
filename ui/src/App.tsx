@@ -21,7 +21,10 @@ import type {Spec} from './specialists';
 import {call,type GameIndex,type Adapter,type Draft,type Check,type Route} from './game';
 import './game.css';
 import {TeamReview} from './teamreview';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import type {WorldRequest} from './world/request';
+import {worldOrder} from './world/request';
+const Workshop=lazy(()=>import('./world/Workshop'));
 import { ICONS, Icon, usd } from './kit';
 import { AgentsPanel, ConnectedAgentButton, PermCard, ProjectsPanel, SessionBar } from './panels';
 import { Composer, StageHead, Transcript } from './stage';
@@ -64,6 +67,13 @@ export default function App(){
   const currentProject=useRef(pid);currentProject.current=pid;
   const [showNew,setShowNew]=useState(false);
   const [tab,setTab]=useState<Screen>('director');
+  const [workshop,setWorkshop]=useState<WorldRequest>();
+  useEffect(()=>{
+    const open=(event:Event)=>{if(pid)setWorkshop((event as CustomEvent<WorldRequest>).detail??{})};
+    window.addEventListener('ultra-world',open);
+    setWorkshop(undefined);
+    return ()=>window.removeEventListener('ultra-world',open);
+  },[pid]);
   const [loaded,setLoaded]=useState(false);
   const [totals,setTotals]=useState<ProjectTotal[]>([]);
   const [ledger,setLedger]=useState<Ledger|null>(null);
@@ -367,7 +377,7 @@ export default function App(){
   function draftChange(text:string,file?:File,start=false){
     if(!pid||switching)return;
     const current=director.thread.draft;
-    if((assetOrder(text)||assetOrder(current))&&(current.trim()||director.files.length)){
+    if((assetOrder(text)||assetOrder(current)||worldOrder(text)||worldOrder(current))&&(current.trim()||director.files.length)){
       setError('Finish your open Director draft first. Your files and draft are still there.');return;
     }
     if(director.busy||readInterview(pid,current)){
@@ -380,7 +390,7 @@ export default function App(){
       catch(e){setError(String(e));return}
     }
     director.draft(combined);setError('');setTab('director');
-    if(start&&assetOrder(combined))void director.startAsset(combined,file,index?.profile.engine??board.profile.engine);
+    if(start&&(assetOrder(combined)||worldOrder(combined)))void director.startAsset(combined,file,index?.profile.engine??board.profile.engine);
   }
   function navigate(page:Screen,file=''){
     if(page==='chat'&&!conn&&online.length)setFocus(online[0].id);
@@ -463,6 +473,11 @@ export default function App(){
           {tab==='chat'&&<Composer key={pid??0} projectId={pid??0} channel={focus} files={current.files} onFiles={files=>patch(focus,{files})} value={prompt} onChange={v=>patch(focus,{prompt:v})} onSend={send} disabled={!conn||busy} connected={!!conn} hasProject={!!active} busy={busy} taRef={taRef}/>}
         </>}
       </main>
+      {workshop&&active&&<Suspense fallback={<div className="previewloading">Opening World Workshop…</div>}>
+        <Workshop key={active.id} project={active.id} name={active.name} index={index} request={workshop}
+          close={()=>setWorkshop(undefined)} refresh={refresh}
+          ask={text=>{setWorkshop(undefined);draftChange(text,undefined,!!worldOrder(text))}}/>
+      </Suspense>}
     </div>
     {showImport&&<ImportGame projects={projects} agents={agents} close={()=>setImport(false)} done={imported}
       director={director.selected&&(director.selected.catalogReady||director.selected.auth?.startsWith('signed in')||director.selected.auth==='configured')?
