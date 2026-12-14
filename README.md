@@ -51,6 +51,20 @@ Try a prompt like this one.
   <br><sub>The Director workspace with a sample project and simulated provider data.</sub>
 </p>
 
+### Work on a game piece
+
+Open **Game pieces → New piece**. Choose a shader, post-processing look, visual effect, gameplay mechanic, interface element, audio cue, animation or material. A piece has its own brief, versions and conversation. It stays in the local library across game switches. You can start one before choosing a project.
+
+**Shader lab** offers eight GLSL presets and five preview meshes. Import a vertex or fragment file, adjust the colors and playback, and select a compiler diagnostic to jump to its line. Each preset keeps a separate local draft. If a change breaks compilation, the last working shader stays visible and saving is disabled.
+
+**Post-processing** has six looks with live grading, bloom, lens controls and a global mix. Use the comparison slider to check the change on the sample scene or your own PNG, JPEG or WebP. Your reference image stays in the preview. The saved look contains the settings only.
+
+1. Choose **Save as piece** to keep the current source and settings. Ask about variations in the piece chat or edit the brief directly. Chat uses the selected AI provider in a separate scratch folder. Studio denies tool permission requests during discussion.
+2. **Preview changes** opens a suggested adjustment when the provider returns compatible settings. Save it to create another version. **Restore** brings an older version forward and keeps the newer work in history.
+3. With a game open, choose **Implement in game**, describe where the piece belongs and optionally limit edits to specific files or folders. Confirm to send a single specialist the brief, saved version and placement. This leaves your Director chat and any unsent draft alone. Check the task report and verify the result in the game.
+
+**Export JSON to project** saves a copy under `Art/StudioPieces` without starting an AI task. Large shader sources also use that folder during implementation. The specialist adapts the saved look or shader to the target engine. Some renderers support only a subset of the preview effects.
+
 ### Free animations
 
 Open **Rig & animation → Free animations** or ask the Director to **Find free running animations**. Search works offline. Choose **Preview** to play a clip on its source character, scrub through the motion or slow it down. Previewing a pack leaves the project untouched.
@@ -123,13 +137,23 @@ Choose **Import game** and select the source folder. **Local scan only** opens t
 
 For example, try *Polish the rooftop landing. Keep the jump arc and controls. Compare the landing before and after, then test the checkpoint and retry.* Or try *Add a second rooftop level with a moving train. Keep level one intact and test the transition in both directions.*
 
-### Change a build in progress
+### Revise a build
 
-In Director, try *Redo the animations. Keep the feet planted and give the landing more weight.* You can also say *Redo step 2* with feedback or open **View team** and choose **Edit task** or **Edit & retry**. Keep **Chat only** off for team commands.
+Discuss a problem in Director, then say *I want a revision*. When the discussion identifies the assignments, the composer shows who will get the feedback. If the target is unclear, Studio asks you to choose. Keep **Chat only** off for team commands.
 
-You can edit queued work and retry running or finished assignments while the build is in progress. Studio waits for the old attempt and any dependent jobs to stop before reassigning them. Unrelated work continues. A retry uses the existing project files, role and scope and can use provider credits. Plan-only and concept review builds keep their approval steps.
+You can also name the work directly. Try *Revise the Rigger and Animator. Keep the feet planted and give the landing more weight.* For a specific assignment, say *Redo step 2* with feedback or open **View team** and choose **Edit task** or **Edit & retry**.
+
+You can edit queued work and retry running or finished assignments, even after the latest game build finishes. Studio waits for the old attempts and any dependent jobs to stop before reassigning them. Unrelated work continues. A retry uses the existing project files, roles and scopes and can use provider credits. Plan-only and concept review builds keep their approval steps.
 
 **Cancel build** or *cancel this build* stops the current plan and its active jobs. Files already written and task history stay in place. Use **Continue build** to resume an existing plan.
+
+### When a build pauses before playtesting
+
+Expand **Show assignments** and look for **Blocked** or **Missing output**. Each blocked assignment shows its reason. Studio waits for prerequisite work before starting the Playtester. For a compatible plan, fix the missing input or edit the responsible task before continuing.
+
+If the plan put the game inside another project folder, use the draft button on the build card to prepare a replacement plan. Check the engine and review the draft before sending it. Drafting leaves the files and the existing job history intact.
+
+Unreal integration requires a root-level `.uproject` and a packaged game with cooked content. Studio checks local Unreal installations even in an empty project and supplies the discovered editor and packaging paths to the planner. QA receives the package path so it can check whether the player actually starts.
 
 ## Build a world
 

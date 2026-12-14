@@ -11,6 +11,7 @@ import {version as uiVersion} from '../package.json';
 import {useBuilds} from './useBuilds';
 import {ProjectActions} from './ProjectActions';
 import {useDirector,carryConcept} from './useDirector';
+import {usePieceChat} from './usePieceChat';
 import {listIdeas} from './gameIdeas';
 import {getDetails} from './design';
 import {useBranding} from './branding';
@@ -28,6 +29,7 @@ import type {WorldRequest} from './world/request';
 import {worldOrder} from './world/request';
 const Workshop=lazy(()=>import('./world/Workshop'));
 const MotionLibrary=lazy(()=>import('./MotionLibrary').then(m=>({default:m.MotionLibrary})));
+const Pieces=lazy(()=>import('./Pieces.tsx'));
 import { ICONS, Icon, usd } from './kit';
 import { AgentsPanel, ConnectedAgentButton, PermCard, ProjectsPanel, SessionBar } from './panels';
 import { Composer, StageHead, Transcript } from './stage';
@@ -120,6 +122,7 @@ export default function App(){
   const builds=useBuilds(active,board,index,installed,liveModels);
   const refresh=()=>rescan(n=>n+1);
   const director=useDirector(active,installed,()=>void usage(),builds,index,ideaId,refresh);
+  const pieceChat=usePieceChat(()=>void usage());
   // Only read saved drafts on a switch. The current chat already lives in
   // useDirector and should never show up as a second copy in the sidebar.
   const ideas=useMemo(()=>listIdeas(director.attachedIdeas).filter(i=>pid!==null||i.id!==ideaId),[pid,ideaId,loaded]);
@@ -190,7 +193,7 @@ export default function App(){
   useEffect(()=>{
     let open=true;
     const u=window.__TAURI__.event.listen('acp://update',({payload:p}:any)=>{
-      if(!open||p.projectId!==pid||p.agentId==='director')return;
+      if(!open||p.projectId!==pid||p.agentId==='director'||p.agentId==='piece')return;
       const k=p.agentId,chunk=p.update?.content?.text??'';
       if(p.kind==='agent_message_chunk'){
         const id=++counter.current;
@@ -206,7 +209,7 @@ export default function App(){
       else if(p.kind==='usage_update')write(k,'usage','Context '+(p.update.used??0).toLocaleString()+' / '+(p.update.size??0).toLocaleString());
     });
     const a=window.__TAURI__.event.listen('acp://permission',({payload:p}:any)=>{
-      if(open&&p.projectId===pid)update(p.agentId,c=>({...c,perms:[...c.perms.filter(old=>old.requestId!==p.requestId),p]}));
+      if(open&&p.projectId===pid&&p.agentId!=='piece')update(p.agentId,c=>({...c,perms:[...c.perms.filter(old=>old.requestId!==p.requestId),p]}));
     });
     return ()=>{open=false;u.then((f:()=>void)=>f());a.then((f:()=>void)=>f())};
   },[pid]);
@@ -220,6 +223,7 @@ export default function App(){
     }
     setSwitching(true);
     try{
+      await pieceChat.disconnect();
       if(director.session&&!await director.disconnect())throw Error('Could not disconnect the Director.');
       await Promise.all(online.map(a=>invoke('acp_disconnect',{agentId:a.id})));
       generation.current++;setIndex(null);setTarget('');setAdapter(null);setChecks([]);setDraft(undefined);if(focus==='imported')setFocus(installed[0]?.id??'');setChannels({});setLedger(null);setError('');setIdeaId(idea);setPid(id);return true;
@@ -466,6 +470,11 @@ export default function App(){
         {tab==='director'?(loaded?<DirectorChat index={index} refresh={refresh} builds={builds} key={pid??ideaId} director={director} project={active} art={art}
           detected={active?index?.profile.engine??board.profile.engine:'Auto'} models={catalogs} connectModels={()=>setup.setOpen(true)} working={board.running.some(j=>j.spec.role==='branding')}
           assign={assign} create={chooseFolder} rescan={scan} scanning={scanning} openMotion={setMotionSearch}/>:<div className="previewloading">Opening Director…</div>):
+          tab==='pieces'||tab==='shader'||tab==='post'?<Suspense fallback={<div className="previewloading">Opening workbench…</div>}>
+            <Pieces key={pid??ideaId} page={tab} navigate={navigate} project={active} game={index} chat={pieceChat}
+              builds={builds} agent={director.provider} model={director.thread.model||null} connected={!!director.selected&&director.selected.auth!=='signed out'}
+              scratch={String(pid??ideaId)} refresh={refresh} setup={()=>setup.setOpen(true)} openProject={importGame}/>
+          </Suspense>:
           tab==='map'||tab==='verify'?(!active?<div className="game-page"><h1>Open an existing game</h1><button className="launch" onClick={importGame}>Import game</button></div>:!index?<div className="game-page">Indexing project… <button className="deck-btn" onClick={refresh}>Retry</button></div>:
           tab==='map'?<GameMap key={pid} game={index} refresh={refresh} checks={checks} jobs={board.rows} go={go} draft={assign} adapter={adapter} configure={configureAdapter} locked={!!channels.imported?.conn||!!channels.imported?.connecting||board.running.some(j=>j.spec.agent==='imported')}/>:
           <Playtests key={pid} projectId={active.id} game={index} checks={checks} draft={assign} refresh={refresh} storeRun={r=>{if(active.id===currentProject.current)setChecks(old=>[r,...old].slice(0,40))}}/>):

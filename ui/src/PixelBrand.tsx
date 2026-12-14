@@ -37,6 +37,8 @@ export function Mark(){
 
 // Two-tone 16px menu glyphs. Keep text names alongside the art for keyboard and screen reader users.
 const sprites:Record<string,[string,string,string]>={
+  pieces:['#80d9ff','M2 2h4v1h1v4H2zM9 1h4v1h1v5H9zM1 9h6v5H1zM9 9h5v5H9z','M2 2h4v1H2zm7-1h4v1H9zM1 9h6v1H1zm8 0h5v1H9z'],
+  post:['#79e4d3','M1 3h13v1H1zM1 7h13v1H1zm0 4h13v1H1z','M4 2h3v3H4zm5 4h3v3H9zm-6 4h3v3H3z'],
   director:['#bf9aff','M1 7h2V5h2V3h2V1h4v3H9v2h2v1h3v2H1zM4 10h8v4H4z','M5 10h2v2H5zm4 0h2v2H9zM3 7h9v1H3z'],
   deck:['#ff9fc6','M2 4h12v10H2zM5 2h6v2H5z','M3 6h10v2H3zm4 0h2v4H7z'],
   map:['#6de4c9','M1 4h2V3h3v1h4V3h3V2h2v10h-2v1h-3v1H6v-1H3v1H1z','M5 3h1v10H5zm5 1h1v9h-1zM7 7h2v2H7z'],

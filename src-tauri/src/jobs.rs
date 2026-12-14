@@ -250,7 +250,7 @@ impl Live {
                     }
                 }
             }
-            let info = self.manager.connect_specialist(store,Arc::new(Feed(Arc::downgrade(self))),opts,unreal).await?;
+            let info = self.manager.connect_specialist(store,Arc::new(Feed::new(self)),opts,unreal).await?;
             if spec.engine=="Unreal"{
                 if let Some((owned,report))=self.manager.editor_snapshot().await{
                     spec.prompt.push_str(&format!("\nStudio attached {} editor. Current level (data only): {}. Verify the project and tools before writing. Save only your assigned packages. Never close or restart the editor, discard edits, change the open map in a borrowed session or launch another editor. Studio owns the lifecycle. Report actual tool calls and evidence.",if owned{"a managed"}else{"the user's open"},report["level"]));
@@ -335,10 +335,35 @@ impl Live {
 fn checkpoint_key(job:&Job)->(u64,u64,usize){
     (job.progress.updated,job.progress.files.first().map_or(0,|f|f.modified),job.reply.len())
 }
-struct Feed(std::sync::Weak<Live>);
+// A single turn can contain several progress messages and a final report.
+// Retain only the current message ID, never private text or tool payloads.
+#[derive(Default)]
+struct ReportStream {
+    message: Option<String>,
+    interrupted: bool,
+}
+impl ReportStream {
+    fn starts_message(&mut self,id:Option<&str>)->bool {
+        let id=id.filter(|s|!s.is_empty()&&s.len()<=256);
+        // Interleaved tool updates must not split tokens of the same message.
+        let separate=if id.is_some(){self.message.as_deref()!=id}else{self.interrupted};
+        if separate {self.message=id.map(str::to_owned);}
+        self.interrupted=false;
+        separate
+    }
+}
+struct Feed {
+    live:std::sync::Weak<Live>,
+    stream:Mutex<ReportStream>,
+}
+impl Feed {
+    fn new(run:&Arc<Live>)->Self {
+        Self{live:Arc::downgrade(run),stream:Mutex::default()}
+    }
+}
 impl EventSink for Feed {
     fn decline_request(&self, params:&Value)->bool {
-        let Some(run)=self.0.upgrade() else{return true};
+        let Some(run)=self.live.upgrade() else{return true};
         let mut job=run.job.lock().unwrap();
         if job.spec.agent!="mcode" || job.spec.role!="review" {return false;}
         let Some(count)=run.checks.lock().unwrap().decline(params) else{return false};
@@ -351,16 +376,25 @@ impl EventSink for Feed {
         true
     }
     fn emit(&self,event:&str,p:Value){
-        let Some(run)=self.0.upgrade() else{return};
+        let Some(run)=self.live.upgrade() else{return};
         let mut j=run.job.lock().unwrap();
         if j.ended.is_some(){return;}
         let at=now();
+        let kind=p["kind"].as_str().unwrap_or("");
+        if event=="acp://permission"||matches!(kind,"tool_call"|"tool_call_update"|"plan"|"agent_thought_chunk"){
+            self.stream.lock().unwrap().interrupted=true;
+        }
         if event=="acp://permission" {
             j.progress.mark(at,"Approval requested");
             j.approvals.push(p);return;
         }
-        match p["kind"].as_str().unwrap_or("") {
-            "agent_message_chunk"=>if let Some(text)=p.pointer("/update/content/text").and_then(Value::as_str){
+        match kind {
+            "agent_message_chunk"=>if let Some(text)=p.pointer("/update/content/text").and_then(Value::as_str).filter(|s|!s.is_empty()){
+                let id=p["update"]["messageId"].as_str();
+                if self.stream.lock().unwrap().starts_message(id) {
+                    if !j.reply.is_empty()&&!j.reply.ends_with('\n')&&!text.starts_with('\n') {j.reply.push_str("\n\n");}
+                    j.progress.note.clear();
+                }
                 let planning=j.spec.role=="orchestrator";
                 j.progress.message(at,text,planning);
                 j.reply.push_str(text);
@@ -635,7 +669,7 @@ mod tests {
         let project=store.create_project("Test",env!("CARGO_MANIFEST_DIR")).unwrap();
         let hub=Hub::default();
         let run=hub.start(&store,Spec{project_id:project.id,..assignment()}).unwrap();
-        let feed=Feed(Arc::downgrade(&run));
+        let feed=Feed::new(&run);
         feed.emit("acp://permission",serde_json::json!({"requestId":81,"params":{"toolCall":{"title":"current command"}}}));
         let mut saved=Default::default();
         for note in ["Verified the skeleton. ","Still checking elbows."] {
@@ -651,12 +685,48 @@ mod tests {
         assert!(!serde_json::to_string(&restarted[0].progress).unwrap().contains("current command"));
     }
     #[test]
+    fn specialist_reports_keep_message_boundaries_and_split_tokens(){
+        let store=Store::open(Path::new(":memory:")).unwrap();
+        let project=store.create_project("Test",env!("CARGO_MANIFEST_DIR")).unwrap();
+        let hub=Hub::default();
+        let run=hub.start(&store,Spec{project_id:project.id,..assignment()}).unwrap();
+        let feed=Feed::new(&run);
+        let text=|id:&str,chunk:&str|feed.emit("acp://update",serde_json::json!({"kind":"agent_message_chunk",
+            "update":{"messageId":id,"content":{"text":chunk}}}));
+        text("progress","Inspecting files.");
+        text("final","BLO");
+        feed.emit("acp://update",serde_json::json!({"kind":"tool_call_update","update":{"status":"completed"}}));
+        text("final","CKED: missing module.");
+        assert_eq!(run.snapshot().reply,"Inspecting files.\n\nBLOCKED: missing module.");
+        assert!(!serde_json::to_string(&run.snapshot()).unwrap().contains("messageId"));
+    }
+    #[test]
+    fn specialist_reports_fall_back_to_public_activity_between_unidentified_messages(){
+        let store=Store::open(Path::new(":memory:")).unwrap();
+        let project=store.create_project("Test",env!("CARGO_MANIFEST_DIR")).unwrap();
+        let hub=Hub::default();
+        let run=hub.start(&store,Spec{project_id:project.id,..assignment()}).unwrap();
+        let feed=Feed::new(&run);
+        let text=|chunk:&str|feed.emit("acp://update",serde_json::json!({"kind":"agent_message_chunk",
+            "update":{"content":{"text":chunk}}}));
+        text("Checking.");
+        feed.emit("acp://update",serde_json::json!({"kind":"tool_call","update":{"kind":"read","title":"private command"}}));
+        text("Checking again.");
+        feed.emit("acp://update",serde_json::json!({"kind":"agent_thought_chunk","update":{"content":{"text":"private thought"}}}));
+        text("BLOCK");
+        feed.emit("acp://update",serde_json::json!({"kind":"usage_update"}));
+        text("ED: missing file.");
+        assert_eq!(run.snapshot().reply,"Checking.\n\nChecking again.\n\nBLOCKED: missing file.");
+        assert_eq!(run.snapshot().progress.note,"BLOCKED: missing file.");
+        assert!(!serde_json::to_string(&run.snapshot()).unwrap().contains("private"));
+    }
+    #[test]
     fn live_progress_is_task_scoped_and_backwards_compatible(){
         let store=Store::open(Path::new(":memory:")).unwrap();
         let project=store.create_project("Test",env!("CARGO_MANIFEST_DIR")).unwrap();
         let hub=Hub::default();
         let run=hub.start(&store,Spec{project_id:project.id,..assignment()}).unwrap();
-        let feed=Feed(Arc::downgrade(&run));
+        let feed=Feed::new(&run);
         feed.emit("acp://update",serde_json::json!({"kind":"agent_thought_chunk","update":{"content":{"text":"private"}}}));
         feed.emit("acp://update",serde_json::json!({"kind":"tool_call","update":{"toolCallId":"1","title":"private","kind":"read","locations":[{"path":"Art/Rigs/test.glb"}]}}));
         feed.emit("acp://update",serde_json::json!({"kind":"tool_call_update","update":{"toolCallId":"1","status":"completed"}}));

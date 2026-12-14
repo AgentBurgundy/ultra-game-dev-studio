@@ -36,6 +36,7 @@ pub struct ConnectOptions {
 pub trait EventSink: Send + Sync + 'static {
     fn emit(&self, event: &str, payload: Value);
     fn decline_request(&self, _params: &Value) -> bool { false }
+    fn isolated_session(&self) -> Option<&str> { None }
 }
 
 pub struct ProviderSink(pub AppHandle,pub String,pub i64);
@@ -47,26 +48,49 @@ impl EventSink for ProviderSink {
     }
 }
 
+// Some providers reuse a constant session ID after restart. Bind each piece
+// connection and its streamed updates to a fresh UI key, keeping the original
+// ACP ID private to the adapter. Old replies cannot enter a new piece.
+pub(crate) struct PieceSink(pub ProviderSink, pub String);
+impl EventSink for PieceSink {
+    fn isolated_session(&self) -> Option<&str> { Some(&self.1) }
+    fn decline_request(&self, _: &Value) -> bool { true }
+    fn emit(&self, event: &str, mut payload: Value) {
+        if event == "acp://update" && payload["kind"] == "agent_message_chunk" {
+            payload["sessionId"] = json!(self.1);
+            self.0.emit(event, payload);
+        }
+    }
+}
+
 pub struct Providers {
     // A Director conversation must never inherit a direct chat's tools or history.
     director: AcpManager,
+    piece: AcpManager,
+    pub(crate) piece_stop: tokio::sync::watch::Sender<()>,
     imported:AcpManager,
     builtins:HashMap<&'static str,AcpManager>,
 }
 impl Default for Providers {
     fn default()->Self {
-        Self{director:AcpManager::default(),imported:AcpManager::default(),
+        Self{director:AcpManager::default(),piece:AcpManager::default(),
+            piece_stop:tokio::sync::watch::channel(()).0,imported:AcpManager::default(),
             builtins:crate::detect::BUILTINS.into_iter().map(|id|(id,AcpManager::default())).collect()}
     }
 }
 impl Providers {
     pub fn busy(&self) -> bool {
-        self.builtins.values().chain([&self.director,&self.imported])
+        self.piece_stop.receiver_count() > 0 ||
+        self.builtins.values().chain([&self.director,&self.piece,&self.imported])
             .any(|manager| manager.conn.try_lock().map_or(true, |slot|
                 slot.as_ref().is_some_and(|conn| conn.in_turn.load(Ordering::SeqCst))))
     }
     pub fn chat(&self, id: &str) -> Result<&AcpManager, String> {
-        if id == "director" { Ok(&self.director) } else { self.get(id) }
+        match id {
+            "director" => Ok(&self.director),
+            "piece" => Ok(&self.piece),
+            _ => self.get(id),
+        }
     }
 
     pub fn get(&self,id:&str)->Result<&AcpManager,String>{
@@ -333,6 +357,7 @@ struct Conn {
     native_models: Vec<String>,
     prompt_caps: Value,
     session_id: String,
+    client_session_id: String,
     agent_info: Value,
     agent_id: String,
     project_id: i64,
@@ -574,7 +599,8 @@ impl AcpManager {
             direct
         } else { agent_command(&cmd, &args) };
         let opencode=matches!(opts.agent_id.as_str(),"deepseek"|"ollama");
-        if opts.command_override.is_none() && (opencode||matches!(opts.agent_id.as_str(),"grok"|"gemini")) && std::path::Path::new(&opts.cwd).is_dir() {
+        if sink.isolated_session().is_some() ||
+            (opts.command_override.is_none() && (opencode||matches!(opts.agent_id.as_str(),"grok"|"gemini")) && std::path::Path::new(&opts.cwd).is_dir()) {
             command.current_dir(&opts.cwd);
         }
         if opencode {
@@ -720,6 +746,7 @@ impl AcpManager {
             alive,
             next_id: 1,
             session_id: String::new(),
+            client_session_id: String::new(),
             agent_info: Value::Null,
             agent_id: opts.agent_id.clone(),
             project_id: opts.project_id,
@@ -764,6 +791,7 @@ impl AcpManager {
             .and_then(|v| v.as_str())
             .ok_or("session/new returned no sessionId")?
             .to_string();
+        conn.client_session_id = sink.isolated_session().unwrap_or(&conn.session_id).to_owned();
 
         let mut settings = sess.get("configOptions").cloned().unwrap_or(json!([]));
         let mut models = Vec::new();
@@ -936,7 +964,7 @@ impl AcpManager {
         }
         Ok(ConnectInfo {
             agent: opts.agent_id.clone(),
-            session_id: conn.session_id.clone(),
+            session_id: conn.client_session_id.clone(),
             agent_info: conn.agent_info.clone(),
             models,
             model_hints,
@@ -1035,7 +1063,7 @@ impl AcpManager {
         files:Vec<crate::media::File>,project_files:bool) -> Result<PromptOutcome,String> {
         let mut guard = self.conn.lock().await;
         let conn = guard.as_mut().ok_or("not connected")?;
-        if expected.is_some_and(|(id,sid)|id!=conn.project_id || sid!=conn.session_id){
+        if expected.is_some_and(|(id,sid)|id!=conn.project_id || sid!=conn.client_session_id){
             return Err("Project or session changed. Reconnect before sending.".into());
         }
         if conn.in_turn.swap(true, Ordering::SeqCst) { return Err("A turn is in progress.".into()); }

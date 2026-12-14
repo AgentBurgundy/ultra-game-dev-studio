@@ -1,0 +1,203 @@
+.shpv.shader-lab {
+  container: shader / inline-size;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, .93fr) minmax(0, 1.14fr) clamp(248px, 21vw, 296px);
+  grid-template-rows: auto minmax(0, 1fr);
+  background: #11121d;
+  color: var(--text);
+}
+.shader-lab .shader-header {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 13px 18px;
+  background: #171823;
+  border-bottom: 1px solid var(--line);
+}
+.shader-header h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 16px;
+  letter-spacing: -.25px;
+  margin: 0 6px 0 0;
+  white-space: nowrap;
+}
+.shader-header h2 svg { color: #b19aff }
+.shader-header input {
+  font: 500 13px var(--sans);
+  color: white;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: #10101c;
+  padding: 8px 10px;
+  flex: 0 1 240px;
+  min-width: 75px;
+}
+.shader-header span { margin-right: auto; color: var(--dim); font-size: 12px }
+.shader-header .warning { color: #ffd194 }
+.shader-header .btn { height: 34px; white-space: nowrap }
+.shader-lab .shpvedit { background: #10111b }
+.shader-lab .shpvtabs {
+  padding: 10px 14px;
+  align-items: center;
+  justify-content: space-between;
+  background: #151621;
+}
+.shader-lab .shpvtabs .flabel { display: none }
+.shader-source-actions { display: flex; flex-wrap: wrap; gap: 3px }
+.shader-lab .shpvtabs .seg button { padding-inline: 14px; height: 26px }
+.shader-lab .cm-line { padding-right: 12px }
+.shader-lab .cm-gutters { background: #10111b; color: #777c93 }
+.shader-lab .cm-lineNumbers .cm-gutterElement { padding: 0 12px 0 10px }
+.shader-lab .shpvissues { padding: 11px 15px; gap: 8px; background: #171824; max-height: 32% }
+.shader-lab .shpvissues>* { flex-shrink: 0 }
+.shader-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted) }
+.shader-status .shpvstate { padding-bottom: 0; display: flex; align-items: center; gap: 6px }
+.shader-status .shpvstate:before { content: ""; border-radius: 50%; width: 6px; height: 6px; background: currentColor }
+.shader-lab .shpvissue { text-align: left; font: inherit; background: #6a3b482b; border: 0; border-radius: 6px; padding: 8px 10px }
+.shader-lab .shpvissue:hover:enabled { background: #6a3b4855 }
+.shader-lab .shpvissues summary { cursor: pointer; color: var(--dim); font: 12px var(--sans) }
+.shader-lab .shpvlints { padding-top: 8px; font-family: var(--sans); overflow-wrap: anywhere }
+.shader-lab .shader-monitor {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0,1fr) auto;
+  background: radial-gradient(ellipse at 50% 42%,#292643,#151622 55%,#0e0e19);
+}
+.shader-lab .shader-camera,.shader-lab .shader-clock {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 10px 12px;
+}
+.shader-lab .shader-camera { justify-content: center; border-bottom: 1px solid #ffffff0d }
+.shader-lab .shader-clock { border-top: 1px solid var(--line); padding-inline: 16px; background: #161722 }
+.shader-monitor button,.shader-clock select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 12px var(--sans);
+  color: var(--muted);
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 0 9px;
+  height: 32px;
+  border-radius: 8px;
+}
+.shader-camera [aria-pressed="true"] { border-color:#57477d; background:#352951; color:#d1bdff }
+.shader-monitor button:hover { color: white; background: #ffffff10 }
+.shader-clock button { width: 32px; justify-content: center; padding: 0 }
+.shader-clock button:first-child { color: #d9c8ff; background: #372e55 }
+.shader-clock output { color: #9fe1d9; font: 12px var(--mono); margin: 0 auto 0 4px }
+.shader-clock select { background: #1f202f; border-color: var(--line2) }
+.shader-monitor .shader-error {
+  position: absolute;
+  bottom: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #402731;
+  color: #ffc6bc;
+  width: max-content;
+  max-width: 94%;
+  height: auto;
+  padding: 9px 12px;
+}
+.shader-monitor .shader-error:hover { background: #593442 }
+.shader-lab.focus-preview { grid-template-columns: minmax(0,1fr) clamp(248px, 23vw, 320px) }
+.shader-lab.focus-preview .shpvedit { display: none }
+.shader-lab .shpvside { background: #151622; padding: 0; gap: 0; overflow: hidden }
+.shader-lab .shader-tools {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 15px 12px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #46435c transparent;
+}
+.shader-tools>* { flex-shrink: 0 }
+.shader-lab .shader-tools .flabel { font: 600 10px/1.4 var(--mono); letter-spacing: 1.2px; color:#a6a6c4 }
+.shader-lab .tpllist { display: grid; grid-template-columns: 1fr 1fr; gap: 6px }
+.shader-lab .tplbtn {
+  min-width: 0;
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #d3d4e6;
+  border: 1px solid #353443;
+  background: #1e1e2d;
+  text-align: left;
+}
+.shader-lab .tplbtn:hover { background: #292739 }
+.shader-lab .tplbtn.on { border-color: #aa8efe; color: white; background: #332849 }
+.shader-lab .tplbtn i {
+  display: block;
+  flex: none;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #ffffff24;
+}
+.shader-lab [data-id="toon"] i { background: radial-gradient(circle at 72% 20%,#5dd7b0 57%,#212f5d 60%,#8ab7ef) }
+.shader-lab [data-id="dissolve"] i { background: radial-gradient(circle at 40% 75%,#3a70ad,#82aaff 44%,#ffd388 47%,#fa7623 55%,transparent 60%) }
+.shader-lab [data-id="hologram"] i { background: repeating-linear-gradient(#7decec 0 1px,#135659 1px 3px) }
+.shader-lab [data-id="wind"] i { background: linear-gradient(155deg,#c8ec74,#46a95d,#093733) }
+.shader-lab [data-id="plasma"] i { background: repeating-radial-gradient(ellipse at 20% -60%,#221362 0 4px,#7751e8 6px,#f9b0ed 7px,#d32d93 8px,#46144b 10px) }
+.shader-lab [data-id="liquid"] i { background: linear-gradient(140deg,#96cbfa,#75824c 15%,#2f2149 38%,#ebdaff 46%,#56438b 62%,#8ae3fe) }
+.shader-lab [data-id="pulse"] i { background: radial-gradient(transparent 39%,#fb551b 46%,#ffc350 56%,#fc6628 60%,transparent 70%) }
+.shader-lab [data-id="shield"] i { background: repeating-linear-gradient(60deg,#0a4091 0 3px,#72eeff 4px 5px) }
+.shader-tools p,.shader-lab small { font-size: 12px; margin: 0; line-height: 1.5; color: var(--muted) }
+.shader-tools .field,.shader-parameters {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.shader-lab .shader-tools .seg { display: flex; flex-wrap: wrap }
+.shader-lab .shader-tools .seg button { padding-inline: 3px; height: 28px; flex: auto }
+.shader-parameters>label {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 6px;
+}
+.shader-parameters output { color: #d2bfff; font: 12px var(--mono) }
+.shader-parameters input[type="range"] { margin: 0; grid-column: 1 / -1 }
+.shader-palette { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: end }
+.shader-palette label { color: var(--muted); font: 11px var(--mono); display: grid; gap: 6px }
+.shader-palette input { width: 100%; height: 28px; padding: 0; border: 0; background: none; cursor: pointer }
+.shader-palette input::-webkit-color-swatch-wrapper { padding: 0 }
+.shader-palette input::-webkit-color-swatch { border: 1px solid #ffffff30; border-radius: 6px }
+.shader-restore { display: flex; align-items: center; flex-wrap: wrap; gap: 5px }
+.shader-restore small { width: 100% }
+.shader-lab .shader-tools .subtle { align-self: flex-start; border: 0; background: transparent; padding-inline:0 }
+.shader-lab .shpvfoot { flex-shrink: 0; margin: 0; padding: 14px 17px; background: #1a1927; max-height: 44%; overflow: auto }
+.shader-lab .shpvfoot>* { flex-shrink: 0 }
+.shader-lab .shpvfoot small { font-size: 11px; color: var(--dim); overflow-wrap: anywhere }
+.shader-lab .shpvfoot .pstatus { margin: 0; overflow-wrap: anywhere }
+
+@container shader (max-width:920px) {
+  .shader-lab .shader-tools,.shader-lab .shpvfoot { padding: 11px }
+  .shader-lab .shader-camera { padding-inline: 3px; gap: 1px }
+  .shader-camera button { font-size: 11px; padding-inline: 6px; gap: 4px }
+  .shader-header span:not(.warning) { display: none }
+  .shader-header input { margin-right: auto }
+  .shader-lab .shpvtabs .seg button { padding-inline: 8px }
+}
+@container shader (max-width:740px) {
+  .shader-lab .shader-header { gap: 6px; padding: 8px; flex-wrap: wrap }
+  .shader-lab .shader-header input { flex-basis: 136px }
+  .shader-lab .shader-header h2 { font-size: 14px }
+  .shader-lab .shpvtabs { flex-wrap: wrap; padding: 6px; gap: 4px }
+  .shader-lab .shader-camera { gap: 0 }
+}

@@ -37,34 +37,108 @@ pub(super) fn engine_path(project:&Path)->PathBuf{
 fn version(project:&Path)->String{
     json(project)["EngineAssociation"].as_str().unwrap_or_default().to_owned()
 }
-pub fn editor(project:&Path,cmd:bool)->Result<PathBuf,String>{
-    let ver=version(project);
-    let binary=if cfg!(windows){"Engine/Binaries/Win64/UnrealEditor.exe"}else if cfg!(target_os="macos"){
+const EDITOR_BINARY:&str=if cfg!(windows){"Engine/Binaries/Win64/UnrealEditor.exe"}else if cfg!(target_os="macos"){
         "Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor"
     }else{"Engine/Binaries/Linux/UnrealEditor"};
-    let mut candidates=Vec::new();
-    if let Some(explicit)=std::env::var_os("ULTRA_UNREAL_EDITOR").map(PathBuf::from).filter(|p|p.is_absolute()){
-        candidates.push(explicit);
+const UAT_SCRIPT:&str=if cfg!(windows){"Build/BatchFiles/RunUAT.bat"}else{"Build/BatchFiles/RunUAT.sh"};
+fn numeric_version(ver:&str)->bool{
+    ver.len()<12&&ver.contains('.')&&ver.split('.').all(|n|!n.is_empty()&&n.bytes().all(|b|b.is_ascii_digit()))
+}
+fn install_data(path:&Path)->Value{
+    if path.symlink_metadata().is_ok_and(|m|sources::regular(&m)&&m.is_file()&&m.len()<=4*1024*1024){
+        json(path)
+    }else{Value::Null}
+}
+struct InstallPaths{
+    explicit:Option<PathBuf>,
+    launcher:Option<PathBuf>,
+    bases:Vec<(PathBuf,&'static str)>,
+}
+impl InstallPaths{
+    fn local()->Self{
+        let path=|key:&str|std::env::var_os(key).map(PathBuf::from).filter(|p|p.is_absolute());
+        let mut bases=Vec::new();
+        for key in ["ProgramFiles","USERPROFILE"]{
+            if let Some(root)=path(key){bases.push((root.join("Epic Games"),"UE_"))}
+        }
+        if cfg!(target_os="macos"){bases.push(("/Users/Shared/Epic Games".into(),"UE_"))}
+        if cfg!(target_os="linux"){bases.push(("/opt".into(),"UnrealEngine_"))}
+        Self{
+            explicit:path("ULTRA_UNREAL_EDITOR"),
+            launcher:path("ProgramData").map(|p|p.join("Epic/UnrealEngineLauncher/LauncherInstalled.dat")),
+            bases,
+        }
     }
-    if ver.starts_with("5.")&&ver.len()<12&&ver.bytes().all(|b|b.is_ascii_digit()||b==b'.'){
-        if let Some(program_data)=std::env::var_os("ProgramData"){
-            let data=json(&PathBuf::from(program_data).join("Epic/UnrealEngineLauncher/LauncherInstalled.dat"));
-            for item in data["InstallationList"].as_array().into_iter().flatten(){
-                if item["AppName"]==format!("UE_{ver}"){
-                    if let Some(path)=item["InstallLocation"].as_str(){candidates.push(Path::new(path).join(binary))}
+    // Only enumerate immediate install directories for a new project.
+    // Existing projects still resolve their exact EngineAssociation.
+    fn candidates(&self,required:Option<&str>)->Vec<(PathBuf,String)>{
+        let mut paths=Vec::new();
+        if let Some(explicit)=&self.explicit{paths.push((explicit.clone(),String::new()))}
+        if required.is_some_and(|v|!numeric_version(v)){return paths}
+        if let Some(launcher)=&self.launcher{
+            let data=install_data(launcher);
+            for item in data["InstallationList"].as_array().into_iter().flatten().take(2048){
+                let Some(ver)=item["AppName"].as_str().and_then(|s|s.strip_prefix("UE_")) else{continue};
+                if !numeric_version(ver)||required.is_some_and(|v|v!=ver){continue}
+                if let Some(path)=item["InstallLocation"].as_str(){
+                    paths.push((Path::new(path).join(EDITOR_BINARY),ver.into()));
                 }
             }
         }
-        if let Some(program_files)=std::env::var_os("ProgramFiles"){
-            candidates.push(PathBuf::from(program_files).join(format!("Epic Games/UE_{ver}")).join(binary));
+        for (base,prefix) in &self.bases{
+            if let Some(ver)=required{
+                paths.push((base.join(format!("{prefix}{ver}")).join(EDITOR_BINARY),ver.into()));
+            }else if let Ok(entries)=base.read_dir(){
+                for entry in entries.take(512).flatten(){
+                    let name=entry.file_name();
+                    if let Some(ver)=name.to_str().and_then(|s|s.strip_prefix(*prefix)).filter(|s|numeric_version(s)){
+                        paths.push((entry.path().join(EDITOR_BINARY),ver.into()));
+                    }
+                }
+            }
         }
-        if let Some(home)=std::env::var_os("USERPROFILE"){
-            candidates.push(PathBuf::from(home).join(format!("Epic Games/UE_{ver}")).join(binary));
-        }
-        if cfg!(target_os="macos"){candidates.push(PathBuf::from(format!("/Users/Shared/Epic Games/UE_{ver}")).join(binary))}
-        if cfg!(target_os="linux"){candidates.push(PathBuf::from(format!("/opt/UnrealEngine_{ver}")).join(binary))}
+        paths
     }
-    for path in candidates{
+}
+
+#[derive(serde::Serialize)]
+pub struct UnrealInstallation{
+    version:String,
+    editor:PathBuf,
+    #[serde(skip_serializing_if="Option::is_none")]
+    uat:Option<PathBuf>,
+}
+fn installations(paths:&InstallPaths)->Vec<UnrealInstallation>{
+    let mut seen=std::collections::HashSet::new();
+    let mut result=Vec::new();
+    for (editor,mut version) in paths.candidates(None){
+        if !editor.is_absolute()||!editor.metadata().is_ok_and(|m|m.is_file()&&m.len()>0){continue}
+        let identity=editor.canonicalize().unwrap_or_else(|_|editor.clone());
+        if !seen.insert(identity){continue}
+        let engine=editor.ancestors().take(8).find(|p|p.file_name().is_some_and(|s|s.eq_ignore_ascii_case("Engine")));
+        if let Some(dir)=engine{
+            let data=install_data(&dir.join("Build/Build.version"));
+            if let (Some(major),Some(minor))=(data["MajorVersion"].as_u64(),data["MinorVersion"].as_u64()){
+                version=format!("{major}.{minor}");
+            }else if version.is_empty(){
+                let folder=dir.parent().and_then(Path::file_name).and_then(OsStr::to_str).unwrap_or_default();
+                version=folder.strip_prefix("UE_").or_else(||folder.strip_prefix("UnrealEngine_"))
+                    .filter(|s|numeric_version(s)).unwrap_or_default().to_owned();
+            }
+        }
+        let uat=engine.map(|dir|dir.join(UAT_SCRIPT)).filter(|p|p.is_file());
+        result.push(UnrealInstallation{version,editor,uat});
+        if result.len()==32{break}
+    }
+    result
+}
+#[tauri::command]
+pub async fn unreal_installations()->Vec<UnrealInstallation>{
+    installations(&InstallPaths::local())
+}
+pub fn editor(project:&Path,cmd:bool)->Result<PathBuf,String>{
+    let ver=version(project);
+    for (path,_) in InstallPaths::local().candidates(Some(&ver)){
         if !path.is_absolute()||!path.is_file(){continue}
         if cfg!(windows)&&cmd{
             let cli=path.with_file_name("UnrealEditor-Cmd.exe");
@@ -125,6 +199,53 @@ pub async fn unreal_status(store:tauri::State<'_,Store>,project_id:i64,action:St
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn discovers_installed_tools_before_a_project_exists(){
+        let root=std::env::temp_dir().join(format!("ultra-install-{}",std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let home=root.join("Epic Games");
+        let default=home.join("UE_5.11");
+        let custom=root.join("Custom install");
+        let explicit=root.join("Source");
+        for install in [&default,&custom,&explicit,&home.join("UE_unknown")]{
+            let editor=install.join(EDITOR_BINARY);
+            fs::create_dir_all(editor.parent().unwrap()).unwrap();
+            fs::write(editor,b"fixture").unwrap();
+        }
+        let uat=default.join("Engine").join(UAT_SCRIPT);
+        fs::create_dir_all(uat.parent().unwrap()).unwrap();
+        fs::write(&uat,b"fixture").unwrap();
+        fs::create_dir_all(explicit.join("Engine/Build")).unwrap();
+        fs::write(explicit.join("Engine/Build/Build.version"),r#"{"MajorVersion":5,"MinorVersion":12,"PatchVersion":3}"#).unwrap();
+        fs::create_dir(home.join("UE_5.13")).unwrap(); // incomplete download
+        let launcher=root.join("LauncherInstalled.dat");
+        fs::write(&launcher,serde_json::json!({"InstallationList":[
+            {"AppName":"UE_5.10","InstallLocation":custom},
+            {"AppName":"UE_5.11","InstallLocation":default},
+            {"AppName":"UE_5.14","InstallLocation":"relative/location"},
+        ]}).to_string()).unwrap();
+        let mut paths=InstallPaths{
+            explicit:Some(explicit.join(EDITOR_BINARY)),
+            launcher:Some(launcher),
+            bases:vec![(home,"UE_")],
+        };
+        let result=installations(&paths);
+        assert_eq!(result.len(),3);
+        assert_eq!(result[0].version,"5.12");
+        assert_eq!(result[1].editor,custom.join(EDITOR_BINARY));
+        assert_eq!(result[1].version,"5.10");
+        assert!(result[1].uat.is_none());
+        assert_eq!(result[2].uat,Some(uat));
+        paths.explicit=None;
+        paths.launcher=None;
+        let fallback=installations(&paths);
+        assert_eq!(fallback.len(),1);
+        assert_eq!(fallback[0].version,"5.11");
+        assert_eq!(fallback[0].editor,default.join(EDITOR_BINARY));
+        assert!(paths.candidates(Some("5../outside")).is_empty());
+        assert!(paths.candidates(Some("5.10")).iter().all(|(p,_)|p!=&default.join(EDITOR_BINARY)));
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn engine_and_automation_are_evidence_based(){
         let root=std::env::temp_dir().join(format!("ultra-ue-{}",std::process::id()));

@@ -257,10 +257,36 @@ export function findLinks(plan:Job,items:ReturnType<typeof schedule>,rows:Job[],
   }
   return result;
 }
-export const blockedReport=(j:Job)=>/(^|\n)\s*[*#\s]*BLOCKED\s*[*:]/i.test(j.reply);
+// Older providers concatenate progress and the final answer without a newline.
+// Admit a status at a sentence boundary, not arbitrary mentions in a handoff.
+export function blockedReason(j:Job):string{
+  if(!/blocked/i.test(j.reply))return '';
+  const lines=j.reply.split(/\r?\n/);
+  let fence='';
+  for(const [i,line] of lines.entries()){
+    const delimiter=line.trimStart().match(/^(\x60{3,}|~{3,})/)?.[1];
+    if(delimiter){
+      if(!fence)fence=delimiter;
+      else if(delimiter.startsWith(fence))fence='';
+      continue;
+    }
+    if(fence||/^\s*>/.test(line))continue;
+    const visible=line.replace(/\x60[^\x60]*\x60/g,s=>'x'.repeat(s.length));
+    const marker=/(?:^|[.!?])\s*(?:#{1,6}\s*|[-+*]\s+)?[*_]{0,3}blocked\s*(?:(?:[*_]{1,3}\s*)?:[*_]{0,3}|[*_]{1,3}(?=\s|$))/i.exec(visible);
+    if(!marker)continue;
+    const before=marker.index?line.slice(0,marker.index+1):lines[i-1]??'';
+    if(/(?:\be\.g\.|\b(?:example|sample|format|template|start with|return|report):?)\s*$/i.test(before))continue;
+    const reason=line.slice(marker.index+marker[0].length).trim()||lines[i+1]?.trim()||'No reason provided.';
+    if(/^(?:<reason>|(?:none|false|no|0)[.!]?$|(?:if|unless|and (?:give|explain|state))\b)/i.test(reason))continue;
+    return reason;
+  }
+  return '';
+}
+export const blockedReport=(j:Job)=>!!blockedReason(j);
 export type StopOffer={plan:number;slot:number;role:string;job?:number};
-export type QueueCommand={team?:boolean;step?:number;role?:string;job?:number;offer?:StopOffer;revise?:string};
+export type QueueCommand={team?:boolean;step?:number;role?:string;roles?:string[];job?:number;offer?:StopOffer;revise?:string;revisionSource?:'discussion'|'inline'};
 const taskAliases:Record<string,string>={
+  rig:'rigging',rigs:'rigging',
   'character artist':'character-3d','character modeler':'character-3d','character modeller':'character-3d',
   'player model':'character-3d','new player model':'character-3d','player modeler':'character-3d',
   'player artist':'character-3d','character modeling':'character-3d','character model':'character-3d',
@@ -296,14 +322,27 @@ function taskSelector(target:string,editing=false):QueueCommand|undefined{
 }
 function reviseCommand(input:string,command:string):QueueCommand|undefined{
   const revise=input.trim();
-  if(/["“”\x60<>?]|\b(?:if|unless|until|whether|maybe|perhaps|later|someday|when ready|not now|not yet|(?:don't|do not|never) (?:retry|redo|try)|plan only|hold off|wait|instead of|hypothetical|example|suggestions?|explain|discuss)\b/.test(command))return;
-  if(revise.includes('?')&&!/\b(?:can|could|would) you\b/i.test(revise))return;
+  if(/["“”\x60<>?]|\b(?:if|unless|until|whether|maybe|perhaps|later|someday|when ready|not now|not yet|(?:don't|do not|never) (?:retry|redo|try|revise|start)|plan only|hold off|wait|instead of|hypothetical|example|suggestions?|explain|discuss)\b/.test(command))return;
+  if(revise.includes('?')&&!/\b(?:can|could|would) you\b/i.test(revise)&&!/^why don't you (?:start|begin|do|make) (?:a|the|that) revision(?: now)?$/.test(command))return;
+  // Only the developer's current message can authorize a revision. Resolve
+  // a bare request against the recent discussion separately in directorAction.
+  const order=command.match(/^(?:(?:i (?:want|need)|i'd like)(?: to (?:start|make|request))?|(?:why don't you )?(?:start|begin|do|make|launch|run|request|give me)) (?:(?:a|an|the|that|this) )?(?:actual |real |another )?revision(?: (?:of|on|for|to) (.+)|[.:!] +(.+))?(?:,? (?:right now|now|please|too))?$/);
+  if((order&&!order[1]&&!order[2])||/^revise (?:it|this|that|them|both|those|the two)(?: now| please)?$/.test(command))
+    return {revise,revisionSource:'discussion'};
+  if(order?.[2]&&!/\b(?:never ?mind|cancel|stop|hold on|or|don't|do not|no need)\b/.test(order[2]))return {revise,revisionSource:'inline'};
   const delegated=command.match(/^(?:tell|ask|get|have) (.{1,48}?) (?:to )?(?:try again|retry|redo|rework|revise|change|edit|update|fix|make|improve)\b/);
   const complaint=command.match(/^(?:i (?:hate|dislike|don't like|didn't like) )?(.{1,90}?)(?:[,!.:;—]+| suck(?:ed|s)? )\s*(?:(?:can|could|would) you )?(?:please )?(?:try (?:it )?again|retry|redo (?:it|them|that))\b/);
   const retry=command.match(/^try (?:again (?:on|with) (.+)|(.{1,48}?) again\b)/);
   const edit=command.match(/^(?:redo|retry|rerun|rework|remake|revise|edit|update|fix|improve|adjust|change|polish|replace|regenerate|make(?= (?:the|those|these|this) )) (.+)$/);
-  const subject=delegated?.[1]??complaint?.[1]??retry?.[1]??retry?.[2]??edit?.[1];
+  const subject=order?.[1]??delegated?.[1]??complaint?.[1]??retry?.[1]??retry?.[2]??edit?.[1];
   if(subject){
+    // Select two roles only when both are in the direct object. A later
+    // “keep the rig” or “do not change audio” is a constraint, not a target.
+    const pair=subject.match(/^(?:both )?((?:the )?(?:rigs?|rigging|riggers?|animators?|(?:combat |character )?animations?)) (?:and|&|\+) ((?:the )?(?:rigs?|rigging|riggers?|animators?|(?:combat |character )?animations?))(?=$|[.,!:]| (?:with|to|for|so|now|please)\b)/);
+    if(pair){
+      const roles=pair.slice(1).map(s=>taskSelector(s,true)?.role);
+      if(roles.includes('rigging')&&roles.includes('animation'))return {roles:['rigging','animation'],revise,revisionSource:pair[0]===subject?'discussion':undefined};
+    }
     const target=taskSelector(subject,true);
     if(target)return {...target,revise};
     if(/^(?:(?:step|task|job) |#)\s*#?\d/.test(subject))return;
@@ -311,14 +350,18 @@ function reviseCommand(input:string,command:string):QueueCommand|undefined{
   }
   if(/^(?:try (?:it |this |that )?again|do (?:it|that|this) again|redo (?:it|that|this|them)|retry)(?:$|[.,:!]| (?:please|now|with|and|but|using|without|on|from)\b)/.test(command))return {revise};
 }
-export function queueCommand(input:string,offer?:StopOffer,unfinished=true):QueueCommand|undefined{
+export function queueCommand(input:string,offer?:StopOffer,unfinished=true,revisable=false):QueueCommand|undefined{
   const command=commandText(input).replace(/[?!.]+$/,'');
   if(offer&&/^(?:(?:yes|yeah|yep|ok|okay|sure|agreed)[, ]*)?(?:do that|do it|go ahead|stop (?:it|them)|cancel (?:it|that)|please|yes|yeah|yep|ok|okay|sure|agreed)(?: please)?$/.test(command))
     return {role:offer.role,offer};
   if(unfinished&&/^(?:cancel|stop|pause|abort)(?: (?:it|this|that|building|(?:the |this |that |my |our )?(?:current |active |ongoing |whole )?(?:build|team)))?(?:,? (?:please|now|immediately|right now))?$/.test(command))
     return {team:true};
   const target=command.match(/^(?:skip|cancel|remove|stop|drop|don['’]?t use|do not use) (?:the |that )?(.+?)(?:,? (?:please|now|immediately|right now))?$/)?.[1];
-  if(!target)return unfinished?reviseCommand(input,command):undefined;
+  if(!target){
+    const edit=reviseCommand(input,command);
+    if(unfinished||edit?.revisionSource||revisable&&(edit?.role||edit?.roles||edit?.step||edit?.job))return edit;
+    return;
+  }
   if(/^(team|build|everything)$/.test(target))return {team:true};
   return taskSelector(target);
 }
@@ -353,7 +396,7 @@ export function readyStep(items:(Step&{slot?:number})[],children:(Job|undefined)
   if(running.length>=(parallel?8:4)||running.some(j=>j.spec.role==='review'))return -1;
   const writers=running.filter(j=>!advisory(j.spec.role));
   const ready=(item:Step,i:number)=>!children[i]&&item.dependsOn.every(n=>finished(children[n-1]))&&
-    (item.role==='review'?!writers.length:!writers.some(j=>scopesOverlap(scopeFor(item),j.spec.scope||'')));
+    (item.role==='review'?!writers.length&&items.slice(0,i).every((_,n)=>finished(children[n])):!writers.some(j=>scopesOverlap(scopeFor(item),j.spec.scope||'')));
   const next=priority===undefined?-1:items.findIndex(t=>t.slot===priority);
   return next>=0&&ready(items[next],next)?next:items.findIndex(ready);
 }
@@ -428,15 +471,22 @@ export function unityProblem(index:GameIndex,engine:string,target:{kind:string}|
   if(engine==='Unity Web')return target?.kind==='Browser'?undefined:'Missing the Unity Web export. Build an uncompressed Unity Web player under Builds/Web.';
   if(!target||!['Windows','macOS','Linux'].includes(target.kind))return 'Unity source found, but no native player. Build the desktop game in Builds for this computer before QA.';
 }
-export function testContext(root:string,index:GameIndex,writers:Job[],engine=index.profile.engine){
+export function testContext(root:string,index:GameIndex,writers:Job[],engine=index.profile.engine,verifiedPackage?:string){
   const entries=entryPoints(index,engine);
   if(unityEngine(engine)&&!entries.length)throw Error('QA is waiting for a Unity scene under Assets. A browser prototype cannot be used.');
   if(!entries.length)throw Error('QA is waiting. I found no game entry point in '+root+'. Finish the playable build before testing.');
-  const missing=writers.filter(j=>j.spec.scope&&!advisory(j.spec.role)&&['code','textures',...productionRoles].includes(j.spec.role)&&
+  // Packaged output is deliberately omitted from the source index. Only a
+  // verified launcher inside the assigned output directory satisfies it.
+  const ownsPackage=(scope:string)=>engine==='Unreal'&&verifiedPackage&&scope.split(',').some(path=>{
+    const dir=path.trim().replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase();
+    return !!dir&&(verifiedPackage.toLowerCase()+'/').startsWith(dir+'/');
+  });
+  const missing=writers.filter(j=>j.spec.scope&&!ownsPackage(j.spec.scope)&&!advisory(j.spec.role)&&['code','textures',...productionRoles].includes(j.spec.role)&&
     !targetFiles(index,j.spec.scope).length);
   if(missing.length)throw Error('QA is waiting. No project files found in '+missing.map(j=>j.spec.scope).join(', ')+'.');
   const files=writers.map(j=>targetFiles(index,j.spec.scope).slice(0,7));
   return ['Game folder (your working directory): '+root,'Game entry points found on disk: '+JSON.stringify(entries.slice(0,5)),
+    verifiedPackage?'Packaged game verified on disk by Studio. Test this build and report whether it actually launched. '+JSON.stringify(verifiedPackage):'',
     'Files present in the task folders: '+fileList(files,2600),
     'Inspect and test this checkout only. File presence is not proof of a working game. Report any blocked or untested cases.'].join('\n');
 }
@@ -447,7 +497,7 @@ export function runtimeMotion(step:Pick<Step,'role'|'scope'|'goal'>){
      /\b(?:runtime|controller|playables|blend tree|procedural|animation blending)\b|\.(?:cs|anim|controller|playable|[cm]?[jt]sx?|lua[u]?)\b/i.test(step.goal+' '+step.scope)&&
       !/\b(?:export|deliver|save|produce)\b[^.\n]{0,80}\bglb\b/i.test(step.goal));
 }
-export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[],root:string,index:GameIndex,notes:string,references:string[],iteration?:Iteration,resumeBrief?:string,clipRun=false):Spec{
+export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[],root:string,index:GameIndex,notes:string,references:string[],iteration?:Iteration,resumeBrief?:string,clipRun=false,revisionChecks='',verifiedPackage?:string):Spec{
   const {project_id,agent,model}=plan.spec;
   const engine=plan.spec.engine==='Auto'?index.profile.engine:plan.spec.engine;
   const {role,goal}=step;
@@ -462,7 +512,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
   const motion=clips||has('animation')||review&&/\b(animation|animations|locomotion|movement and transition|foot sliding|motion audit|rig stress)\b/i.test(request);
   const runtime=!clips&&runtimeMotion(step);
   const runtimeClips=previous.some(j=>runtimeMotion(j.spec));
-  const context=review?testContext(root,index,previous,engine):'Project root: '+root;
+  const context=review?testContext(root,index,previous,engine,verifiedPackage):'Project root: '+root;
   const groups=previous.filter(j=>!advisory(j.spec.role)&&j.spec.role!=='concept').map(j=>{
     const paths=targetFiles(index,j.spec.scope);
     // Put the deliverable ahead of generators, notes and incidental files.
@@ -478,7 +528,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
       .map(f=>f.path).slice(0,12):[];
   const task=[
     resumeBrief,
-    goal,context,iterationGuide(iteration,review),
+    goal,revisionChecks,context,iterationGuide(iteration,review),
     motionSource&&['rigging','animation','technical-art','code','review'].includes(role)?motionSource:'',
     rigInputs.length?'Candidate project assets (paths only). Prefer the upstream handoff and trace the actual prefab or loader before choosing a rig. '+fileList([rigInputs],1200):'',
     !review&&boundaries.includes(sceneBoundary())?'Scope limit for this milestone. '+sceneBoundary():'',

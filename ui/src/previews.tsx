@@ -1,6 +1,5 @@
 import type {GameIndex} from './game';
 import {ProjectFiles} from './DirectorAssets';
-import {useState} from 'react';
 import { Suspense, lazy } from 'react';
 
 // Loaded on demand: three.js and CodeMirror are most of the bundle, and the
@@ -12,14 +11,11 @@ const SpritePreview = lazy(() =>
 const CodePreview = lazy(() =>
   import('./codepreview').then((m) => ({ default: m.CodePreview }))
 );
-const ShaderPreview = lazy(() =>
-  import('./shaderpreview').then((m) => ({ default: m.ShaderPreview }))
-);
 const PromptStudio = lazy(() =>
   import('./promptlib').then((m) => ({ default: m.PromptStudio }))
 );
 
-export type PreviewTab = 'chat' | 'files' | '3d' | 'rig' | 'sprite' | 'shader' | 'code' | 'prompts';
+export type PreviewTab = 'chat' | 'files' | '3d' | 'rig' | 'sprite' | 'code' | 'prompts';
 export type PreviewSurface = Exclude<PreviewTab, 'chat'>;
 
 const TABS: { id: PreviewTab; label: string }[] = [
@@ -28,7 +24,6 @@ const TABS: { id: PreviewTab; label: string }[] = [
   { id: '3d', label: '3D' },
   { id: 'rig', label: 'Rig' },
   { id: 'sprite', label: 'Sprite' },
-  { id: 'shader', label: 'Shader' },
   { id: 'code', label: 'Code' },
   { id: 'prompts', label: 'Prompts' },
 ];
@@ -54,12 +49,6 @@ const SURFACES: Record<PreviewSurface, SurfaceMeta> = {
     note: 'An eight-frame sheet and its playback, scaled without smoothing.',
     badge: 'sample asset',
     live: false,
-  },
-  shader: {
-    title: 'Shader',
-    note: 'Edit GLSL on the left. The compiler verdict and the result are on the right.',
-    badge: 'live GLSL',
-    live: true,
   },
   code: {
     title: 'Code',
@@ -120,15 +109,13 @@ export function PreviewPane({
   projectName: string | null;
 }) {
   const meta = SURFACES[tab];
-  const [editing,setEditing]=useState(false);
-  if(projectId&&['files','3d','rig','sprite','shader'].includes(tab)&&!editing){
-    return <ProjectFiles mode={tab as 'files'|'3d'|'rig'|'sprite'|'shader'} id={projectId} index={game} target={target}
-      refresh={refresh} ask={onAsk} openMotion={openMotion} editor={tab==='shader'?()=>setEditing(true):undefined}/>;
+  if(projectId&&['files','3d','rig','sprite'].includes(tab)){
+    return <ProjectFiles mode={tab as 'files'|'3d'|'rig'|'sprite'} id={projectId} index={game} target={target}
+      refresh={refresh} ask={onAsk} openMotion={openMotion}/>;
   }
   return (
     <div className="previewpane" data-tab={tab}>
       <div className="previewhead">
-        {editing&&<button className="deck-btn" onClick={()=>{refresh();setEditing(false)}}>Back to files</button>}
         <span className="previewtitle">{meta.title}</span>
         {tab==='rig'&&openMotion&&<button className="deck-btn open-motion-library" onClick={openMotion}>Free animations</button>}
         <span className={'chip ' + (meta.live ? 'ok' : 'warn')}>{meta.badge}</span>
@@ -139,9 +126,6 @@ export function PreviewPane({
           {!projectId&&tab === '3d' && <View3D key="model" mode="model" />}
           {!projectId&&tab === 'rig' && <View3D key="rig" mode="rig" />}
           {!projectId&&tab === 'sprite' && <SpritePreview />}
-          {tab === 'shader' && (
-            <ShaderPreview projectId={projectId} projectName={projectName} />
-          )}
           {tab === 'code' && <CodePreview projectId={projectId} target={target}/>}
           {tab === 'prompts' && (
             <PromptStudio

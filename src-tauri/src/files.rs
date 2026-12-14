@@ -169,6 +169,26 @@ pub fn write_in_project(
         .unwrap_or_else(|| rel_path.display().to_string());
 
     let mut replaced = false;
+    // A large piece is exported before dispatch. Reusing the same version
+    // (including a retry after a failed turn) must preserve any edits on disk.
+    if !overwrite && rel_path.parent() == Some(Path::new("Art/StudioPieces")) && name.ends_with(".json") {
+        use std::io::{Read, Write};
+        let verified = match std::fs::File::create_new(&target) {
+            Ok(mut file) => file.write_all(contents.as_bytes()).is_ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let mut bytes = Vec::new();
+                target.symlink_metadata().is_ok_and(|m| m.is_file() && crate::sources::regular(&m)
+                    && m.len() == contents.len() as u64) &&
+                    std::fs::File::open(&target).and_then(|f| f.take(MAX_FILE_BYTES as u64 + 1).read_to_end(&mut bytes)).is_ok() &&
+                    bytes == contents.as_bytes()
+            }
+            Err(_) => false,
+        };
+        if !verified {
+            return Err(format!("Cannot save {name}. Check the folder or move a different copy aside. No existing files were replaced."));
+        }
+        return Ok(WrittenFile { path: target.display().to_string(), bytes: contents.len(), replaced: false });
+    }
     if target.exists() {
         if target.is_dir() {
             return Err("That name is already used by a folder.".into());
@@ -340,6 +360,17 @@ mod tests {
         assert_eq!(written.bytes, "void main() {}".len());
         assert!(!written.replaced);
         assert_eq!(written.path, expected.display().to_string());
+    }
+
+    #[test]
+    fn piece_exports_reuse_identical_versions_and_protect_edits() {
+        let tmp = TempDir::new("piece-versions");
+        let rel = "Art/StudioPieces/halo-327a29ba-v2.json";
+        let original = r#"{"name":"Halo"}"#;
+        write_in_project(tmp.path(), rel, original, false).unwrap();
+        assert!(!write_in_project(tmp.path(), rel, original, false).unwrap().replaced);
+        assert!(write_in_project(tmp.path(), rel, r#"{"name":"Haze"}"#, false).is_err());
+        assert_eq!(std::fs::read_to_string(tmp.path().join(rel)).unwrap(), original);
     }
 
     #[test]

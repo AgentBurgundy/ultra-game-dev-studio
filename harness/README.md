@@ -27,6 +27,14 @@ layer failed.
 
 The desktop pass also checks a new game with no name or folder, a draft reopened after switching games, a change of direction after brainstorming, and editing and cancelling a running team build. It uses scripted provider replies to verify what Studio sends and when it starts work.
 
+The revision test discusses a walk cycle, sends *I want a revision*, and checks that the Animator gets the earlier feedback while independent work keeps running. Scheduler tests reopen the Rigger and Animator together in paused and completed plans and verify that the revised handoffs and checks reach integration and playtesting.
+
+Build readiness tests restore a paused plan with progress text joined to blocked reports. They check that reopening the plan starts no jobs, missing Unreal output prevents QA, and a successful retry gives the verified package path to the Playtester. The fixtures simulate engine files and packaging.
+
+## Game pieces and live previews
+
+The GUI pass compiles the shader presets, keeps a broken draft across navigation, saves a shader and a post-processing look, and checks rendered pixels and the comparison slider. It tests an image preview and verifies that the image, filename, unrelated piece and Director history stay out of the relevant AI requests. A fake provider proposes a parameter adjustment for preview. The harness saves it as a new version, sends one scoped specialist task and compares the exported JSON with that exact version. The provider simulates the report. This does not verify an engine-specific implementation.
+
 ## Free animation checks
 
 The normal run searches the bundled catalog without downloading packs. It also simulates sending a selected clip to the Animator, integration engineer and QA. To preview a real clip, switch clips, save a pack with its license and verify reuse through the Director, run this in PowerShell.

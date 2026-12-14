@@ -1,0 +1,92 @@
+.post-studio{
+  --post-line:#39334e;--post-muted:#b7afcd;
+  container:post / inline-size;flex:1;display:flex;flex-direction:column;
+  min-width:0;min-height:0;color:#f2effc;background:#11101e;font:13px/1.4 var(--sans)
+}
+.post-studio :is(h2,h3){margin:0;letter-spacing:-.02em}
+.post-studio :is(h2,h3,.post-label,.post-top,.post-tools,.post-label label,.post-alert,.post-reset){
+  display:flex;align-items:center;gap:9px
+}
+.post-top{flex:none;padding:13px 19px;border-bottom:1px solid var(--post-line);background:linear-gradient(100deg,#261c3e,#161426 75%)}
+.post-top h2{font-size:18px;font-weight:660;margin-right:auto}
+.post-top h2 svg,.post-effect h3 svg{color:#be9dff}
+.post-top .post-name{min-width:0;width:clamp(118px,23cqw,300px);height:34px;background:#100e1d;border:1px solid #49405e;border-radius:7px;padding:0 10px;color:inherit;font:inherit}
+.post-top .copy-text,.post-tools .deck-btn,.post-top .post-save{font-size:12px;white-space:nowrap;flex:none}
+.post-top .post-save{height:34px}
+.post-alert{color:#ffd191;background:#302032;padding:6px 14px}
+.post-layout{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(247px,26cqw,336px)}
+.post-main{min-width:0;min-height:0;display:flex;flex-direction:column;gap:13px;padding:15px 18px 18px}
+.post-tools .deck-btn{height:31px;padding:0 10px}
+.post-tools>span{margin-left:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.post-tools small,.post-label small{color:var(--post-muted);font-size:11px}
+.post-tools .post-compare{margin-left:auto}
+.post-tools .post-compare[aria-pressed=true]{color:#ece2ff;background:#42305f;border-color:#a486e4}
+.post-view{
+  container-type:size;position:relative;display:grid;place-items:center;flex:1;overflow:hidden;
+  background:#090913;border-radius:10px;border:1px solid #3e3752
+}
+.post-view p{position:absolute;inset:auto;max-width:360px;padding:10px 14px;color:var(--post-muted);background:#110f1e;text-align:center}
+.post-frame{width:min(100cqw,calc(100cqh * var(--ratio)));aspect-ratio:var(--ratio);position:relative;overflow:hidden}
+.post-frame canvas,.post-preview,.post-frame .post-divider{display:block;position:absolute;inset:0;width:100%;height:100%}
+.post-frame .post-divider{margin:0;opacity:0;cursor:ew-resize}
+.post-before,.post-after{
+  position:absolute;top:12px;left:12px;padding:4px 9px;border-radius:5px;
+  color:white;background:#131224bd;font-size:12px;font-weight:600
+}
+.post-after{left:auto;right:12px}
+.post-handle{position:absolute;top:0;bottom:0;left:var(--cut);display:grid;place-content:center;width:2px;background:white;box-shadow:0 0 5px #0006}
+.post-handle svg{width:28px;height:28px;border-radius:50%;background:white;color:#171527;padding:3px;box-shadow:0 1px 7px #0005}
+.post-frame:has(.post-divider:focus-visible) .post-handle svg{outline:3px solid var(--accent)}
+.post-label strong{font-weight:640;font-size:14px}
+.post-label label,.post-reset{margin-left:auto;font-size:12px}
+.post-studio :is(.post-slider,.post-label) input[type=range]{
+  --track:linear-gradient(to right,#b398fa var(--pos),#423b5b var(--pos));
+  appearance:none;background:var(--track) no-repeat center/100% 4px;height:16px;
+  border:0;border-radius:4px;cursor:pointer;accent-color:#bea1ff
+}
+.post-studio .post-slider input[aria-label="Temperature"]{--track:linear-gradient(to right,#80bcff,#b7a8d2,#ffbd77)}
+.post-studio input[type=range]::-webkit-slider-thumb{
+  appearance:none;width:11px;height:11px;background:#dfd0ff;box-shadow:0 0 0 1px #120e25;border-radius:50%
+}
+.post-studio input[type=range]:hover::-webkit-slider-thumb{background:#fff;box-shadow:0 0 0 3px #ac90ff44}
+.post-label input{margin:0;width:min(13cqw,150px)}
+.post-studio output{font:11px var(--mono);color:#d5c6fb;text-align:right;min-width:34px}
+.post-strip{display:grid;grid-template-columns:repeat(6,minmax(76px,1fr));gap:9px;margin-top:10px;overflow:auto;padding:3px;margin-inline:-3px;scrollbar-width:thin}
+.post-look{border:1px solid #393450;background:#1b182b;border-radius:8px;overflow:hidden;padding:0;color:#d5d0e4;font-size:12px}
+.post-look canvas{display:block;width:100%;height:clamp(44px,6cqw,84px);object-fit:cover}
+.post-look span{display:block;line-height:28px;white-space:nowrap}
+.post-look:hover{border-color:#826baa;color:white}
+.post-look[aria-pressed=true]{color:white;background:#4a336f;box-shadow:0 0 0 1px #bb99ff;border-color:#bb99ff}
+.post-controls{background:#181627;overflow:auto;scrollbar-width:thin;scrollbar-color:#514967 transparent;border-left:1px solid var(--post-line)}
+.post-controls .post-label{padding:16px 18px;border-bottom:1px solid var(--post-line)}
+.post-reset{background:none;color:#d2bfff;border:none;padding:3px;gap:5px}
+.post-reset:hover{color:white}
+.post-effect{padding:14px 18px 12px;display:grid;gap:8px}
+.post-effect+.post-effect{border-top:1px solid var(--post-line)}
+.post-effect h3{font-size:13px;font-weight:600;margin-bottom:3px}
+.post-effect [role=switch]{margin-left:auto;width:29px;height:16px;padding:2px;border:none;border-radius:10px;background:#5a5272}
+.post-effect [role=switch]::after{content:'';display:block;width:12px;height:12px;background:#f4efff;border-radius:50%}
+.post-effect [role=switch][aria-checked=true]{background:#b195fb}
+.post-effect [role=switch][aria-checked=true]::after{transform:translateX(13px);background:#201733}
+.post-slider{display:grid;grid-template-columns:1fr auto;gap:2px;font-size:12px;color:#cfc9df;align-items:center}
+.post-slider:has(:disabled){opacity:.45}
+.post-slider input{grid-column:1/-1;width:100%;margin:0;height:16px;cursor:pointer}
+.post-slider input:disabled{cursor:not-allowed}
+@container post (max-width:900px){
+  .post-top h2{font-size:16px}
+  .post-main{padding:12px}
+  .post-tools small,.post-top .copy-text{display:none}
+  .post-look{font-size:11px}
+}
+@container post (max-width:720px){
+  .post-top{padding:9px;flex-wrap:wrap}
+  .post-main{min-height:390px}
+  .post-layout{overflow:auto;display:block}
+  .post-controls{overflow:visible;border:0;border-top:1px solid var(--post-line)}
+}
+@media(max-height:770px){
+  .post-effect{padding:11px 15px;gap:4px}
+  .post-main{gap:10px;padding-block:12px}
+  .post-look canvas{height:46px}
+  .post-strip{margin-top:6px}
+}

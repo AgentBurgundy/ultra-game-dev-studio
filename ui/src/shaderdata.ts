@@ -10,12 +10,13 @@ import { ColorManagement, ShaderChunk, Vector3 } from 'three';
 // shader errors the preview does not show, or errors it invents.
 
 export type Stage = 'vertex' | 'fragment';
-export type MeshKind = 'sphere' | 'cube' | 'plane' | 'character';
+export type MeshKind = 'sphere' | 'cube' | 'plane' | 'character' | 'knot';
 
 export type ShaderTemplate = {
   id: string;
   title: string;
   note: string;
+  parameter: string;
   mesh: MeshKind;
   colorA: string;
   colorB: string;
@@ -34,7 +35,7 @@ const PRECISION = [
 
 const resolveChunk = (name: string, depth = 0): string => {
   const chunk = (ShaderChunk as Record<string, string>)[name];
-  if (chunk === undefined || depth > 8) return '#error unknown shader chunk ' + name;
+  if (typeof chunk !== 'string' || depth > 8) return '#error unknown shader chunk ' + name;
   return chunk.replace(/^[ \t]*#include +<([\w\d./]+)>/gm, (_m, inner: string) =>
     resolveChunk(inner, depth + 1)
   );
@@ -125,7 +126,7 @@ export function expandIncludes(source: string): Expanded {
       return;
     }
     const chunk = (ShaderChunk as Record<string, string>)[m[1]];
-    if (chunk === undefined) {
+    if (typeof chunk !== 'string') {
       out.push('#error unknown shader chunk ' + m[1]);
       origin.push(i + 1);
       return;
@@ -234,6 +235,8 @@ export function validateProgram(
         });
       }
       gl.deleteProgram(program);
+    } else {
+      issues.push({stage:'link',line:null,where:'link',message:'WebGL could not create a program.',blocking:true});
     }
   }
   if (v.shader) gl.deleteShader(v.shader);
@@ -288,7 +291,7 @@ export function lintShader(stage: Stage, source: string): Lint[] {
     out.push({
       level: 'info',
       text:
-        'GLSL ES 1.00 spelling (' + es1.join(', ') + '). three.js maps it to ES 3.00 with #define; a raw WebGL2 or engine shader needs in and out, an out vec4, and texture().',
+        'three.js maps ' + es1.join(', ') + ' to GLSL ES 3.00. Check input, output and texture declarations when porting.',
     });
   }
 
@@ -408,6 +411,7 @@ const HOLOGRAM_FRAGMENT = [
   'uniform float uTime;',
   'uniform float uParam;     // scanline strength',
   'uniform vec3 uColorA;     // hologram colour',
+  'uniform vec3 uColorB;     // inner tint',
   '',
   'varying vec3 vNormal;',
   'varying vec3 vView;',
@@ -423,7 +427,7 @@ const HOLOGRAM_FRAGMENT = [
   '  float sweep = smoothstep( 0.0, 0.04, sweepPos ) * ( 1.0 - smoothstep( 0.04, 0.14, sweepPos ) );',
   '',
   '  float alpha = clamp( fresnel * 1.1 + lines * 0.3 * uParam + sweep * 0.7, 0.0, 1.0 );',
-  '  vec3 color = uColorA * ( 0.7 + sweep * 1.5 );',
+  '  vec3 color = mix( uColorB, uColorA, min( 1.0, 0.35 + fresnel + sweep ) ) * ( 0.7 + sweep * 1.5 );',
   '',
   '  gl_FragColor = vec4( color, alpha );',
   '  #include <colorspace_fragment>',
@@ -475,11 +479,121 @@ const WIND_FRAGMENT = [
   '',
 ].join('\n');
 
+// Each effect fits the same ShaderMaterial contract. Use ordinary GLSL and
+// uniforms so the saved piece never depends on a hidden texture or plugin.
+const PLASMA_FRAGMENT = `uniform float uTime;
+uniform float uParam;  // turbulence
+uniform vec3 uColorA;
+uniform vec3 uColorB;
+
+varying vec3 vNormal;
+varying vec3 vView;
+
+void main() {
+  vec3 n = normalize(vNormal);
+  float t = uTime * 0.45;
+  vec3 p = vec3(n.xy, n.z + t);
+  // Advect filaments through successive curl layers.
+  for (int i = 1; i <= 5; i++) {
+    float f = float(i);
+    p += (0.26 + uParam * 0.6) / f *
+      sin(f * p.yzx * 2.1 + t + cos(p.zxy * f - t));
+  }
+  float wave = sin(4.5 * p.x + 3.5 * p.y + 2.0 * p.z);
+  float vein = 0.026 / (abs(wave) + 0.025);
+  float rim = 1.0 - abs(dot(n, normalize(vView)));
+  vec3 glow = mix(uColorA, uColorB, 0.5 + 0.5 * sin(p.z * 2.5));
+  vec3 col = glow * (0.05 + 2.5 * vein + 0.6 * rim);
+  col += vec3(1.0) * (vein * vein + pow(rim, 5.0));
+  gl_FragColor = vec4(col, 1.0);
+  #include <colorspace_fragment>
+}
+`;
+
+const LIQUID_FRAGMENT = `uniform float uTime;
+uniform float uParam;  // ripple strength
+uniform vec3 uColorA;
+uniform vec3 uColorB;
+
+varying vec3 vNormal;
+varying vec3 vView;
+varying vec3 vWorldPos;
+
+void main() {
+  vec3 p = vWorldPos * 4.0;
+  float t = uTime * 0.8;
+  vec3 flow = sin(p.yzx + t + sin(p.zxy * 1.35 - t));
+  vec3 n = normalize(normalize(vNormal) + flow * uParam * 0.65);
+  vec3 r = reflect(-normalize(vView), n);
+  // A warm horizon reflected between two broad studio lights.
+  float h = 0.5 + 0.5 * r.y;
+  vec3 col = mix(uColorB, uColorA, smoothstep(0.44, 0.51, h));
+  col *= 0.12 + 0.88 * sin(h * 3.14);
+  col += vec3(1.0, 0.87, 0.68) * exp(-abs(h - 0.48) * 34.0);
+  col += vec3(0.65, 0.8, 1.0) * smoothstep(0.8, 0.95, r.z);
+  col += smoothstep(0.84, 0.94, abs(r.x)) * uColorA;
+  gl_FragColor = vec4(col, 1.0);
+  #include <colorspace_fragment>
+}
+`;
+
+const PULSE_FRAGMENT = `uniform float uTime;
+uniform float uParam;  // ring width
+uniform vec3 uColorA;
+uniform vec3 uColorB;
+
+varying vec2 vUv;
+
+void main() {
+  vec2 p = 2.0 * vUv - 1.0;
+  float r = length(p);
+  float a = atan(p.y, p.x);
+  float t = uTime * 2.0;
+  float warp = 0.035 * sin(7.0 * a - t) + 0.015 * sin(14.0 * a + t);
+  float d = abs(r - 0.71 - warp);
+  float beam = exp(-d / (0.007 + uParam * 0.09));
+  float ripple = fract(r * 2.0 - uTime * 0.7);
+  float spark = pow(max(cos(a * 3.0 - t), 0.0), 12.0);
+  float glow = 0.22 * exp(-d * 6.0) + beam * (1.0 + spark);
+  glow += 0.16 * pow(ripple, 4.0) * r;
+  glow *= 1.0 - smoothstep(0.8, 1.0, r);
+  vec3 col = mix(uColorA, uColorB, 0.5 + 0.5 * sin(a + t));
+  gl_FragColor = vec4(col + beam * beam, clamp(glow * 1.8, 0.0, 1.0));
+  #include <colorspace_fragment>
+}
+`;
+
+const SHIELD_FRAGMENT = `uniform float uTime;
+uniform float uParam;  // grid density
+uniform vec3 uColorA;
+uniform vec3 uColorB;
+
+varying vec3 vNormal;
+varying vec3 vView;
+varying vec2 vUv;
+
+void main() {
+  vec2 cell = vUv * vec2(2.0, 1.0) * (6.0 + uParam * 20.0);
+  vec2 scale = vec2(1.73205, 1.0);
+  vec2 a = mod(cell, scale) - scale * 0.5;
+  vec2 b = mod(cell + scale * 0.5, scale) - scale * 0.5;
+  vec2 p = abs(dot(a,a) < dot(b,b) ? a : b);
+  float h = max(p.y, dot(p, vec2(0.866025, 0.5)));
+  float line = smoothstep(0.48 - fwidth(h), 0.50, h);
+  float rim = 1.0 - abs(dot(normalize(vNormal), normalize(vView)));
+  float scan = pow(0.5 + 0.5 * cos(vUv.y * 9.0 - uTime * 3.0), 8.0);
+  vec3 col = mix(uColorB, uColorA, line + scan * 0.4);
+  gl_FragColor = vec4(col + rim * uColorA, min(1.0, 0.22 + line * 0.5 + rim + scan * 0.5));
+  #include <colorspace_fragment>
+}
+`;
+
 export const SHADER_TEMPLATES: ShaderTemplate[] = [
   {
     id: 'toon',
     title: 'Toon ramp',
-    note: 'Two flat tones with a hard step and a rim light. uParam is the rim strength.',
+    note: 'A hard light boundary with a soft rim. Drag the preview to inspect the silhouette.',
+    parameter: 'Rim strength',
     mesh: 'sphere',
     colorA: '#4ec9a5',
     colorB: '#1d2b4f',
@@ -489,7 +603,8 @@ export const SHADER_TEMPLATES: ShaderTemplate[] = [
   {
     id: 'dissolve',
     title: 'Dissolve',
-    note: 'Noise eats the mesh as uParam rises, with a glowing edge. Try the Character mesh.',
+    note: 'A glowing edge follows the disappearing surface. Try the character mesh.',
+    parameter: 'Dissolve',
     mesh: 'sphere',
     colorA: '#6ea8ff',
     colorB: '#1a2030',
@@ -499,7 +614,8 @@ export const SHADER_TEMPLATES: ShaderTemplate[] = [
   {
     id: 'hologram',
     title: 'Hologram',
-    note: 'Fresnel edge, scanlines and a moving sweep. Uses alpha, so the material is blended.',
+    note: 'A moving sweep of translucent scanlines framed by a bright Fresnel edge.',
+    parameter: 'Scanlines',
     mesh: 'sphere',
     colorA: '#4fd1c5',
     colorB: '#0b2a33',
@@ -509,11 +625,32 @@ export const SHADER_TEMPLATES: ShaderTemplate[] = [
   {
     id: 'wind',
     title: 'Wind sway',
-    note: 'A vertex shader that bends the mesh. Switch to Vertex to see it; uParam is the sway amount.',
+    note: 'The vertex stage bends the tips while the roots stay in place.',
+    parameter: 'Sway',
     mesh: 'plane',
     colorA: '#7bd66a',
     colorB: '#1f4d2b',
     vertex: WIND_VERTEX,
     fragment: WIND_FRAGMENT,
+  },
+  {
+    id:'plasma',title:'Plasma',mesh:'sphere',parameter:'Turbulence',
+    note:'Animated plasma filaments wrap the surface. Lower turbulence for longer, cleaner arcs.',
+    colorA:'#ff489b',colorB:'#4965ff',vertex:null,fragment:PLASMA_FRAGMENT,
+  },
+  {
+    id:'liquid',title:'Liquid metal',mesh:'knot',parameter:'Ripples',
+    note:'Flowing reflections over a rippled surface. Turn the mesh to move the highlights.',
+    colorA:'#85ddff',colorB:'#5a328e',vertex:null,fragment:LIQUID_FRAGMENT,
+  },
+  {
+    id:'pulse',title:'Pulse ring',mesh:'plane',parameter:'Ring width',
+    note:'A translucent ripple for portals and impact effects. Preview it on a flat plane.',
+    colorA:'#ff702b',colorB:'#ffd75c',vertex:null,fragment:PULSE_FRAGMENT,
+  },
+  {
+    id:'shield',title:'Hex shield',mesh:'sphere',parameter:'Cell density',
+    note:'A translucent hexagonal field with a traveling light band and a bright rim.',
+    colorA:'#41ffe3',colorB:'#0256ad',vertex:null,fragment:SHIELD_FRAGMENT,
   },
 ];

@@ -100,8 +100,8 @@ function Folder({name:folder,...props}:TreeProps&{name:string}){
 }
 
 type FileProps={id:number;index:GameIndex|null;refresh:()=>void};
-type Mode='files'|'3d'|'rig'|'sprite'|'shader';
-type ExplorerProps=FileProps&{mode?:Mode;target?:string;ask?:(input:string)=>void;editor?:()=>void;openMotion?:()=>void};
+type Mode='files'|'3d'|'rig'|'sprite';
+type ExplorerProps=FileProps&{mode?:Mode;target?:string;ask?:(input:string)=>void;openMotion?:()=>void};
 export function FileContent({id,selected,rig=false,sheet=false}:{id:number;selected:Entry;rig?:boolean;sheet?:boolean}){
   return <Suspense fallback={<p>Loading…</p>}>
     {selected.kind==='Audio'?<AudioPreview id={id} path={selected.path}/>:
@@ -111,8 +111,8 @@ export function FileContent({id,selected,rig=false,sheet=false}:{id:number;selec
      <p>{selected.kind} · {fileSize(selected)}<br/>{selected.kind==='Model'?'Export an embedded GLB for a 3D preview.':'Open the game folder to view this file in its editor.'}</p>}
   </Suspense>;
 }
-export function ProjectFiles({id,index,refresh,mode,target,ask,editor,openMotion}:ExplorerProps){
-  const initial:Record<Mode,Filter>={files:'All art','3d':'3D models',rig:'3D models',sprite:'Sprite sheets',shader:'Shaders'};
+export function ProjectFiles({id,index,refresh,mode,target,ask,openMotion}:ExplorerProps){
+  const initial:Record<Mode,Filter>={files:'All art','3d':'3D models',rig:'3D models',sprite:'Sprite sheets'};
   const [filter,pick]=useState<Filter>(target?'All files':(mode==='files'&&index&&!index.entries.some(artFile)?'All files':initial[mode||'files']));
   const [query,search]=useState('');
   const [path,select]=useState(target);
@@ -165,7 +165,6 @@ export function ProjectFiles({id,index,refresh,mode,target,ask,editor,openMotion
       {!files.length&&!query&&filter==='All art'&&ask&&<button className="deck-btn" onClick={()=>ask('Build the missing game assets. Use a reference sheet and create the production assets that match the game’s art direction. Preserve existing gameplay.')}>Ask Director for assets</button>}
       {index?.truncated&&<p>Showing a partial project scan.</p>}
     </div>
-    {editor&&<button className="deck-btn" onClick={editor}>Create a shader</button>}
   </div>;
   return mode?<section className="project-files" aria-label="Project files">{browser}{preview||<div className="file-blank"><Icon d={ICONS.folder} size={38}/>{stale?'This file is no longer in the project scan.':'Select a project file to preview'}</div>}</section>:
     <>{browser}<dialog ref={dialog} className="asset-dialog" onClose={()=>select(undefined)}>{preview}</dialog></>;

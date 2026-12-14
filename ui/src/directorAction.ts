@@ -1,4 +1,5 @@
-import {artDecision,canDelegate,intent,reuseCurrentBuild,type Intent} from './design.ts';
+import {artDecision,canDelegate,intent,reuseCurrentBuild,type Intent,type Line} from './design.ts';
+import {revisionContext} from './revisionContext.ts';
 import {assetOrder} from './assetInstall.ts';
 import {worldOrder} from './world/request.ts';
 import {previewRequest} from './noProse.ts';
@@ -8,7 +9,7 @@ import {iterationKind} from './iteration.ts';
 import {commandText,wantsClips} from './commands.ts';
 import {designDiscussion} from './designIntent.ts';
 
-type State={project:boolean;active:boolean;pending:boolean;paused:boolean;started:boolean;planned:boolean;offer?:StopOffer};
+type State={project:boolean;active:boolean;pending:boolean;paused:boolean;started:boolean;planned:boolean;offer?:StopOffer;revisable?:boolean;history?:Line[]};
 export const draftLimit=8000;
 
 export function appendDraft(draft:string,text:string){
@@ -39,7 +40,19 @@ export function directorAction(text:string,state:State,discuss=false){
   if(!discuss&&project&&assetOrder(input))return {mode:'build' as const,interview:false,label:'Add to game',control:undefined,approve:false,mayResume:false};
   const follow=/^(?:continue|resume|proceed|go ahead|carry on|keep going|do it|let['’]?s go)[.!]*$/i.test(commandText(input));
   const approve=!discuss&&project&&pending&&artDecision(input);
-  const control=!discuss&&project?queueCommand(input,state.offer,!!(active||paused||pending)):undefined;
+  const control=!discuss&&project?queueCommand(input,state.offer,!!(active||paused||pending),state.revisable):undefined;
+  if(control?.revisionSource){
+    const inline=control.revisionSource==='inline';
+    const context=revisionContext(inline?[{who:'you',text:input}]:state.history??[]);
+    const roles=context?.roles??[];
+    const paired=roles.length===2&&roles.includes('rigging')&&roles.includes('animation');
+    if(control.roles){
+      if(context&&paired)control.revise=input+'\n\n'+context.feedback;
+    }else if(context&&(paired||roles.length===1&&(inline||!/\b(?:both|the two)\b/i.test(input)))){
+      control.roles=roles;
+      control.revise=context.feedback;
+    }
+  }
   const idle=!paused&&!pending&&!active;
   const sketch=!project||idle&&!started;
   const designing=idle&&designDiscussion(input);
@@ -47,7 +60,8 @@ export function directorAction(text:string,state:State,discuss=false){
   const mode=sketch?sketchMode(input,requested):requested;
   const canPlan=!designing&&(!sketch||mode!=='chat'||/^plan\b/.test(commandText(input)));
   const interview=canPlan&&!discuss&&!control&&!approve&&shouldInterview(mode,input,planned,started);
-  const label=approve?'Approve art':control?control.team?'Cancel build':control.revise?'Revise task':'Remove task':
+  const label=approve?'Approve art':control?control.team?'Cancel build':control.revisionSource&&!control.roles?'Choose task':
+    control.roles&&control.roles.length>1?'Revise tasks':control.revise?'Revise task':'Remove task':
     interview?'Plan together':mode==='chat'?'Send':!project?'Choose folder':
     mode==='test'?'Playtest':mode==='plan'?'Plan only':mode==='resume'?'Direct team':
     wantsClips(input)?'Build animations':iterationKind(input)?'Update game':'Build';

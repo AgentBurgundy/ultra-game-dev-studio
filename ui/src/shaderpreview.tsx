@@ -2,190 +2,181 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { EditorState } from '@codemirror/state';
-import {
-  EditorView,
-  highlightActiveLine,
-  highlightActiveLineGutter,
-  keymap,
-  lineNumbers,
-} from '@codemirror/view';
+import { EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { buildSampleRig, resetPose } from './samples';
 import { glsl, studioHighlight, theme } from './cmtheme';
-import {
-  DEFAULT_VERTEX,
-  SHADER_TEMPLATES,
-  lintShader,
-  validateProgram,
-  type Lint,
-  type MeshKind,
-  type ShaderIssue,
-  type Stage,
-} from './shaderdata';
-import { Segmented } from './kit';
+import { DEFAULT_VERTEX, SHADER_TEMPLATES, lintShader, validateProgram, type Lint, type MeshKind, type ShaderIssue, type Stage } from './shaderdata';
+import { findTemplate, freshShader, loadShader, meshOptions, rates, shaderFileStem, shaderLimit, type ShaderDraft } from './shaderDraft';
+import { Icon, ICONS, Segmented } from './kit';
+import { CopyText } from './CopyText';
+import { call } from './game';
+import './shader-lab.css';
 
-const invoke = (cmd: string, args?: Record<string, unknown>) =>
-  window.__TAURI__!.core.invoke(cmd, args);
+type Checked = Pick<ShaderDraft,'vertex'|'fragment'> & {issues:ShaderIssue[];lints:Lint[]};
+type Props = {
+  projectId:number|null;
+  projectName:string|null;
+  storageKey:string;
+  initial?:string;
+  onSavePiece:(name:string,content:string)=>void;
+};
 
-/** A live shader workbench: edit GLSL, see the compiler's verdict with real
- *  line numbers, and watch the result on a mesh, a plane or the sample
- *  character. The shader on screen is always the last one that compiled. */
-export function ShaderPreview({
-  projectId,
-  projectName,
-}: {
-  projectId: number | null;
-  projectName: string | null;
-}) {
+export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePiece}:Props) {
+  const key = 'shader-lab:' + storageKey;
+  const [opened] = useState(() => loadShader(key,initial));
+  const [draft,setDraft] = useState(opened.draft);
+  const [stage,setStage] = useState<Stage>('fragment');
+  const [checked,setChecked] = useState<Checked>();
+  const [failed,setFailed] = useState('');
+  const [status,setStatus] = useState('');
+  const [warning,setWarning] = useState(opened.warning);
+  const [needsReplace,setNeedsReplace] = useState(false);
+  const [saving,setSaving] = useState(false);
+  const [reset,setReset] = useState(false);
+  const [showCode,setShowCode] = useState(true);
+  const {template:tpl,vertex,fragment,mesh,param,colorA,colorB,speed,playing,grid,spin,name} = draft;
+  const template = findTemplate(tpl)!;
+  const base = 'shaders/' + shaderFileStem(draft);
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const holderRef = useRef<THREE.Group | null>(null);
   const materialRef = useRef<THREE.ShaderMaterial | null>(null);
   const glRef = useRef<WebGL2RenderingContext | null>(null);
-  const stageRef = useRef<Stage>('fragment');
-  const timer = useRef<number | null>(null);
-  const applyRef = useRef<() => void>(() => {});
-  const sources = useRef<{ vertex: string; fragment: string }>({
-    vertex: DEFAULT_VERTEX,
-    fragment: SHADER_TEMPLATES[0].fragment,
-  });
+  const clock = useRef<HTMLOutputElement>(null);
+  const resetCamera = useRef<() => void>(()=>{});
+  const jumpLine = useRef<number|null>(null);
+  const documents = useRef(new Map<string, EditorState>());
+  const live = useRef(draft);
+  live.current = draft;
 
-  const [tpl, setTpl] = useState(SHADER_TEMPLATES[0].id);
-  const [stage, setStage] = useState<Stage>('fragment');
-  const [mesh, setMesh] = useState<MeshKind>(SHADER_TEMPLATES[0].mesh);
-  const [param, setParam] = useState(0.5);
-  const [colorA, setColorA] = useState(SHADER_TEMPLATES[0].colorA);
-  const [colorB, setColorB] = useState(SHADER_TEMPLATES[0].colorB);
-  const [playing, setPlaying] = useState(true);
-  const [issues, setIssues] = useState<ShaderIssue[]>([]);
-  const [lints, setLints] = useState<Lint[]>([]);
-  const [failed, setFailed] = useState<string | null>(null);
-  const [compiled, setCompiled] = useState(false);
-  const [status, setStatus] = useState('');
-  const [needsReplace, setNeedsReplace] = useState(false);
-  const [saving, setSaving] = useState(false);
+  function patch(change:Partial<ShaderDraft>) {
+    setDraft(old => ({...old,...change}));
+    setReset(false);
+    setStatus('');
+    setNeedsReplace(false);
+  }
 
-  // The render loop reads these every frame; React state would re-render the
-  // whole panel sixty times a second for nothing.
-  const live = useRef({ playing, param, colorA, colorB });
-  live.current = { playing, param, colorA, colorB };
-  stageRef.current = stage;
-
-  const template = SHADER_TEMPLATES.find((t) => t.id === tpl) ?? SHADER_TEMPLATES[0];
-
-  const applySources = () => {
-    const gl = glRef.current;
-    const material = materialRef.current;
-    if (!gl || !material) return;
-    const found = validateProgram(gl, sources.current.vertex, sources.current.fragment, true);
-    setIssues(found);
-    const blocking = found.some((i) => i.blocking);
-    if (!blocking) {
-      material.vertexShader = sources.current.vertex;
-      material.fragmentShader = sources.current.fragment;
-      material.needsUpdate = true;
+  const scratch = useRef(new Map<string,ShaderDraft>());
+  useEffect(() => {
+    // Preserve the open document in memory even if storage fills up.
+    scratch.current.set(tpl,draft);
+    try {
+      localStorage.setItem(key + ':' + tpl,JSON.stringify(draft));
+      localStorage.setItem(key,tpl);
+    } catch {
+      setWarning('Draft storage is full or unavailable. Save a copy before leaving.');
     }
-    setCompiled(!blocking);
-    setLints([
-      ...lintShader('vertex', sources.current.vertex),
-      ...lintShader('fragment', sources.current.fragment),
-    ]);
-  };
-  applyRef.current = applySources;
+  },[key,draft,tpl]);
 
+  // The WebGL context and material survive edits. Start from a known valid
+  // pair so an unfinished or invalid local draft never reaches the renderer.
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-
-    let renderer: THREE.WebGLRenderer;
+    let renderer:THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-    } catch (e) {
-      setFailed('This window has no WebGL, so the shader preview cannot draw: ' + String(e));
+      renderer = new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});
+    } catch {
+      setFailed('WebGL is unavailable. Enable hardware acceleration to preview and compile shaders.');
       return;
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     host.appendChild(renderer.domElement);
-    glRef.current = renderer.getContext() as unknown as WebGL2RenderingContext;
-
+    glRef.current = renderer.getContext() as WebGL2RenderingContext;
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0b0d12);
-    const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
-    camera.position.set(2.5, 1.8, 3.3);
-    scene.add(new THREE.GridHelper(8, 16, 0x2b3445, 0x1a2030));
-
+    const camera = new THREE.PerspectiveCamera(35,1,0.1,100);
+    const floor = new THREE.GridHelper(12,36,0x605280,0x443963);
+    floor.material.transparent = true;
+    floor.material.opacity = 0.45;
     const holder = new THREE.Group();
-    scene.add(holder);
+    scene.add(floor,holder);
     holderRef.current = holder;
 
     const material = new THREE.ShaderMaterial({
       uniforms: {
-        uTime: { value: 0 },
-        uParam: { value: live.current.param },
-        uColorA: { value: new THREE.Color(live.current.colorA) },
-        uColorB: { value: new THREE.Color(live.current.colorB) },
-        uResolution: { value: new THREE.Vector2(1, 1) },
+        uTime: {value:0},
+        uParam: {value:live.current.param},
+        uColorA: {value:new THREE.Color(live.current.colorA)},
+        uColorB: {value:new THREE.Color(live.current.colorB)},
+        uResolution: {value:new THREE.Vector2(1,1)},
       },
-      vertexShader: sources.current.vertex,
-      fragmentShader: sources.current.fragment,
-      transparent: true,
+      vertexShader: DEFAULT_VERTEX,
+      fragmentShader: SHADER_TEMPLATES[0].fragment,
+      transparent:true,
     });
     materialRef.current = material;
-
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 0.9, 0);
+    const controls = new OrbitControls(camera,renderer.domElement);
     controls.enableDamping = true;
-    controls.update();
-
+    controls.minDistance = 1.1;
+    controls.maxDistance = 12;
+    controls.autoRotateSpeed = 1.6;
+    resetCamera.current = () => {
+      const flat = live.current.mesh === 'plane';
+      camera.position.set(flat?0:1.9,flat?1:1.85,flat?3.95:3.1);
+      controls.target.set(0,flat?1:0.95,0);
+      controls.update();
+    };
     const resize = () => {
-      const w = Math.max(1, host.clientWidth);
-      const h = Math.max(1, host.clientHeight);
-      renderer.setSize(w, h, false);
-      camera.aspect = w / h;
+      const w = Math.max(1,host.clientWidth), h = Math.max(1,host.clientHeight);
+      renderer.setSize(w,h,false);
+      camera.aspect = w/h;
+      camera.fov = 2*THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(17.5))/Math.min(1,camera.aspect)));
       camera.updateProjectionMatrix();
-      (material.uniforms.uResolution.value as THREE.Vector2).set(w, h);
+      renderer.getDrawingBufferSize(material.uniforms.uResolution.value);
     };
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(host);
-
-    let raf = 0;
-    let last = performance.now();
-    let first = true;
-    const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000);
+    let raf = 0, last = performance.now();
+    const tick = (now:number) => {
+      const dt = Math.min(0.05,(now-last)/1000);
       last = now;
       const s = live.current;
-      if (s.playing) material.uniforms.uTime.value += dt;
+      if (s.playing) material.uniforms.uTime.value += dt*s.speed;
       material.uniforms.uParam.value = s.param;
-      (material.uniforms.uColorA.value as THREE.Color).set(s.colorA);
-      (material.uniforms.uColorB.value as THREE.Color).set(s.colorB);
-      controls.update();
-      renderer.render(scene, camera);
+      material.uniforms.uColorA.value.set(s.colorA);
+      material.uniforms.uColorB.value.set(s.colorB);
+      controls.autoRotate = s.spin && s.playing;
+      controls.update(dt);
+      floor.visible = s.grid;
+      renderer.render(scene,camera);
       host.dataset.time = material.uniforms.uTime.value.toFixed(3);
-      if (first) {
-        first = false;
-        host.dataset.ready = '1';
-      }
+      if (clock.current) clock.current.value = material.uniforms.uTime.value.toFixed(2)+' s';
+      host.dataset.ready = '1';
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-
-    applyRef.current();
-
     return () => {
       cancelAnimationFrame(raf);
       observer.disconnect();
       controls.dispose();
+      floor.dispose();
       material.dispose();
       renderer.dispose();
       holderRef.current = null;
       materialRef.current = null;
       glRef.current = null;
-      if (renderer.domElement.parentNode === host) host.removeChild(renderer.domElement);
+      renderer.domElement.remove();
     };
-  }, []);
+  },[]);
+
+  useEffect(() => {
+    const gl = glRef.current, material = materialRef.current;
+    if (!gl || !material) return;
+    const timer = window.setTimeout(() => {
+      const issues = validateProgram(gl,vertex,fragment,true);
+      if (!issues.some(i=>i.blocking)) {
+        material.vertexShader = vertex;
+        material.fragmentShader = fragment;
+        material.needsUpdate = true;
+      }
+      setChecked({vertex,fragment,issues,lints:[...lintShader('vertex',vertex),...lintShader('fragment',fragment)]});
+    },175);
+    return () => window.clearTimeout(timer);
+  },[vertex,fragment]);
 
   // The object the shader is drawn on. Everything here is rebuilt when the
   // mesh changes; the material itself is shared, so the shader survives.
@@ -217,6 +208,12 @@ export function ShaderPreview({
       const m = new THREE.Mesh(g, material);
       m.position.y = 1.0;
       object = m;
+    } else if (mesh === 'knot') {
+      const g = new THREE.TorusKnotGeometry(0.49,0.16,240,36);
+      geometry.push(g);
+      const m = new THREE.Mesh(g,material);
+      m.position.y = 0.95;
+      object = m;
     } else {
       const rig = buildSampleRig();
       resetPose(rig);
@@ -228,6 +225,7 @@ export function ShaderPreview({
       object = rig.root;
     }
 
+    resetCamera.current();
     holder.clear();
     holder.add(object);
     host.dataset.mesh = mesh;
@@ -239,245 +237,253 @@ export function ShaderPreview({
     };
   }, [mesh]);
 
-  // One editor for both stages; switching stage swaps the document.
+  // Keep distinct undo histories so switching stages never restores the
+  // opposite stage's source into the editor.
   useEffect(() => {
     const host = editorRef.current;
     if (!host) return;
-    const view = new EditorView({
-      parent: host,
-      state: EditorState.create({
-        doc: sources.current[stage],
-        extensions: [
-          lineNumbers(),
-          highlightActiveLine(),
-          highlightActiveLineGutter(),
-          history(),
-          keymap.of([...defaultKeymap, ...historyKeymap]),
-          glsl,
-          studioHighlight,
-          theme,
-          EditorView.updateListener.of((u) => {
-            if (!u.docChanged) return;
-            sources.current[stageRef.current] = u.state.doc.toString();
-            if (timer.current !== null) window.clearTimeout(timer.current);
-            timer.current = window.setTimeout(() => applyRef.current(), 300);
-          }),
-        ],
-      }),
+    const id = tpl + ':' + stage;
+    const cached = documents.current.get(id);
+    const source = live.current[stage];
+    const state = cached?.doc.toString() === source ? cached : EditorState.create({
+      doc:source,
+      extensions:[
+        lineNumbers(),highlightActiveLine(),highlightActiveLineGutter(),history(),
+        EditorView.lineWrapping,EditorView.contentAttributes.of({'aria-label':stage+' shader'}),
+        keymap.of([...defaultKeymap,...historyKeymap]),glsl,studioHighlight,theme,
+        EditorView.updateListener.of(u=>{
+          if (u.docChanged) patch({[stage]:u.state.doc.toString()});
+        }),
+      ],
     });
+    const view = new EditorView({parent:host,state});
     viewRef.current = view;
     return () => {
+      documents.current.set(id,view.state);
       view.destroy();
       viewRef.current = null;
     };
-    // The editor is created once; the stage is read through stageRef.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  },[stage,tpl]);
 
-  useEffect(() => {
+  function goToIssue(issue:ShaderIssue) {
+    if (!issue.line || issue.stage==='link') return;
+    setShowCode(true);
+    setStage(issue.stage);
+    jumpLine.current = issue.line;
+    requestAnimationFrame(()=>{
+      const view = viewRef.current, line = jumpLine.current;
+      if (!view || !line || line>view.state.doc.lines) return;
+      const position = view.state.doc.line(line);
+      view.dispatch({selection:{anchor:position.from,head:position.to},scrollIntoView:true});
+      view.focus();
+      jumpLine.current = null;
+    });
+  }
+
+  function restoreTemplate() {
+    const clean = freshShader(template);
+    const view = viewRef.current;
+    if (view) view.dispatch({changes:{from:0,to:view.state.doc.length,insert:clean[stage]}});
+    patch(clean);
+    resetCamera.current();
+    restart();
+  }
+
+  async function importStage(file:File) {
     const view = viewRef.current;
     if (!view) return;
-    const doc = sources.current[stage];
-    if (view.state.doc.toString() !== doc) {
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc } });
-    }
-  }, [stage]);
-
-  const replaceDoc = (text: string) => {
-    const view = viewRef.current;
-    if (!view) return;
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
-  };
-
-  const pickTemplate = (id: string) => {
-    const t = SHADER_TEMPLATES.find((x) => x.id === id);
-    if (!t) return;
-    sources.current = { vertex: t.vertex ?? DEFAULT_VERTEX, fragment: t.fragment };
-    setTpl(id);
-    setMesh(t.mesh);
-    setParam(0.5);
-    setColorA(t.colorA);
-    setColorB(t.colorB);
-    setStatus('');
-    setNeedsReplace(false);
-    replaceDoc(sources.current[stageRef.current]);
-    applyRef.current();
-  };
-
-  const save = async (overwrite: boolean) => {
-    if (projectId === null) {
-      setStatus('Select a project first: shaders are saved into its folder.');
+    if (file.size > 256*1024 || !/\.(?:glsl|vert|frag)$/i.test(file.name)) {
+      setStatus('Open a .glsl, .vert or .frag text file up to 256 KiB.');
       return;
     }
+    const suffix = file.name.match(/\.(vert|frag)(?:\.glsl)?$/i)?.[1].toLowerCase();
+    if (suffix && !stage.startsWith(suffix)) {
+      setStatus('Switch to '+(suffix==='vert'?'Vertex':'Fragment')+' before opening this file.');
+      return;
+    }
+    const oldDoc = view.state.doc;
+    try {
+      const text = await file.text();
+      if (view !== viewRef.current || oldDoc !== view.state.doc) return;
+      if (!text.trim() || text.includes('\0')) {
+        setStatus('Choose a nonempty GLSL text file.');
+        return;
+      }
+      // Use a normal edit so the previous document remains available via Undo.
+      view.dispatch({changes:{from:0,to:oldDoc.length,insert:text},selection:{anchor:0}});
+      view.focus();
+    } catch {
+      setStatus('The shader file could not be read.');
+    }
+  }
+
+  function restart() {
+    const material = materialRef.current;
+    if (material) material.uniforms.uTime.value = 0;
+  }
+
+  const pending = checked?.vertex !== vertex || checked?.fragment !== fragment;
+  const issues = pending ? [] : checked.issues;
+  const lints = pending ? [] : checked.lints;
+  const blocking = issues.filter(i=>i.blocking).length;
+  const compiled = !pending && !blocking;
+  const canSave = compiled && !!name.trim() && !saving;
+  const state = failed ? 'no WebGL' : pending ? 'checking…' : compiled ? 'compiles' : 'does not compile';
+
+  async function save(overwrite:boolean) {
+    if (!canSave || projectId === null) return;
     setSaving(true);
     try {
-      const base = 'shaders/' + tpl;
-      const v: { path: string } = await invoke('write_project_file', {
-        projectId,
-        relPath: base + '.vert.glsl',
-        contents: sources.current.vertex,
-        overwrite,
-      });
-      const f: { path: string } = await invoke('write_project_file', {
-        projectId,
-        relPath: base + '.frag.glsl',
-        contents: sources.current.fragment,
-        overwrite,
-      });
-      setNeedsReplace(false);
-      setStatus('Saved ' + v.path + ' and ' + f.path + '.');
-    } catch (e) {
-      const msg = String(e);
-      if (/already exists/.test(msg)) {
-        setNeedsReplace(true);
-        setStatus(msg);
-      } else {
-        setNeedsReplace(false);
-        setStatus(msg);
+      for (const [ext,contents] of [['vert',vertex],['frag',fragment]]) {
+        await call('write_project_file',{projectId,relPath:base+'.'+ext+'.glsl',contents,overwrite});
       }
+      setNeedsReplace(false);
+      setStatus('Saved '+base+'.vert.glsl and '+base+'.frag.glsl.');
+    } catch (error) {
+      setNeedsReplace(/already exists/.test(String(error)));
+      setStatus(String(error));
     } finally {
       setSaving(false);
     }
-  };
+  }
 
-  const blocking = issues.filter((i) => i.blocking).length;
+  function savePiece() {
+    if (!canSave) return;
+    const content = JSON.stringify({...draft,name:name.trim()},null,2);
+    if (new TextEncoder().encode(content).length > shaderLimit) {
+      setStatus('This piece exceeds 128 KiB. Shorten the shader or export the GLSL files.');
+      return;
+    }
+    onSavePiece(name.trim(),content);
+  }
 
   return (
     <div
-      className="shpv"
+      className={'shpv shader-lab'+(showCode?'':' focus-preview')}
       data-template={tpl}
       data-stage={stage}
       data-mesh={mesh}
-      data-compiled={compiled ? '1' : '0'}
+      data-compiled={pending?'pending':compiled?'1':'0'}
       data-issues={blocking}
       data-lint={lints.length}
       data-param={param.toFixed(2)}
     >
-      <div className="shpvedit">
+      <header className="shader-header">
+        <h2><Icon d="M4 7l8-4 8 4-8 4zM4 12l8 4 8-4M4 17l8 4 8-4" size={21}/>Shader lab</h2>
+        <input aria-label="Shader name" maxLength={80} value={name} placeholder="Name this shader" onChange={e=>patch({name:e.target.value})}/>
+        <span className={warning?'warning':''} role="status">{warning||'Local draft'}</span>
+        <button className="btn" aria-pressed={showCode} onClick={()=>setShowCode(!showCode)}>
+          <Icon d="M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/>{showCode?'Hide code':'Show code'}
+        </button>
+        <button className="btn primary save-shader-piece" onClick={savePiece} disabled={!canSave}
+          title={!name.trim()?'Name this shader':!compiled?'Compile the shader before saving':'Save both stages and settings as a reusable game piece'}>
+          <Icon d={ICONS.plus}/>Save as piece
+        </button>
+      </header>
+
+      <section className="shpvedit">
         <div className="shpvtabs">
-          <Segmented
-            label="stage"
-            value={stage}
-            options={[
-              { id: 'fragment', label: 'Fragment' },
-              { id: 'vertex', label: 'Vertex' },
-            ]}
-            onPick={(v) => setStage(v as Stage)}
-          />
-          <span className={'shpvstate ' + (compiled ? 'ok' : 'bad')}>
-            {compiled ? 'compiles' : 'does not compile'}
-          </span>
+          <Segmented label="Stage" value={stage} options={[{id:'fragment',label:'Fragment'},{id:'vertex',label:'Vertex'}]}
+            onPick={v=>setStage(v as Stage)}/>
+          <div className="shader-source-actions">
+            <input ref={fileInput} type="file" accept=".glsl,.vert,.frag" hidden onChange={e=>{
+              const file=e.target.files?.[0];
+              e.target.value='';
+              if (file) void importStage(file);
+            }}/>
+            <button className="copy-text" title={'Load a local file into the '+stage+' stage'} onClick={()=>fileInput.current?.click()}>
+              <Icon d={ICONS.folder} size={13}/>Open
+            </button>
+            <CopyText value={draft[stage]}/>
+          </div>
         </div>
-        <div className="codehost" ref={editorRef} />
+        <div className="codehost" ref={editorRef}/>
         <div className="shpvissues">
-          {issues.length === 0 ? (
-            <span className="shpvclean">The compiler has nothing to report.</span>
-          ) : (
-            issues.map((i, n) => (
-              <div key={n} className={'shpvissue' + (i.blocking ? ' bad' : '')}>
-                <b>{i.where}</b> {i.message}
-              </div>
-            ))
-          )}
-        </div>
-      </div>
-
-      <div className="shpvstage" ref={hostRef} />
-      {failed && <div className="view3dfail">{failed}</div>}
-
-      <aside className="shpvside">
-        <span className="flabel">templates</span>
-        <div className="tpllist">
-          {SHADER_TEMPLATES.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              data-id={t.id}
-              className={'tplbtn' + (t.id === tpl ? ' on' : '')}
-              onClick={() => pickTemplate(t.id)}
-            >
-              {t.title}
+          <div className="shader-status">
+            <span>GLSL · WebGL 2</span>
+            <span role="status" className={'shpvstate '+(pending?'':compiled?'ok':'bad')}>{state}</span>
+          </div>
+          {issues.map((i,n)=>(
+            <button key={n} className={'shpvissue'+(i.blocking?' bad':'')} disabled={!i.line} onClick={()=>goToIssue(i)}>
+              <b>{i.where}</b> {i.message}
             </button>
           ))}
+          {!!lints.length&&<details>
+            <summary>{lints.length} compiler {lints.length===1?'note':'notes'}</summary>
+            <ul className="shpvlints">{lints.map((l,i)=><li key={i} className={l.level}>{l.text}</li>)}</ul>
+          </details>}
         </div>
-        <p className="footnote">{template.note}</p>
+      </section>
 
-        <Segmented
-          label="mesh"
-          value={mesh}
-          options={[
-            { id: 'sphere', label: 'Sphere' },
-            { id: 'cube', label: 'Cube' },
-            { id: 'plane', label: 'Plane' },
-            { id: 'character', label: 'Character' },
-          ]}
-          onPick={(v) => setMesh(v as MeshKind)}
-        />
+      <section className="shader-monitor" aria-label="Shader preview">
+        <div className="shader-camera">
+          <button aria-pressed={grid} onClick={()=>patch({grid:!grid})}><Icon d="M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18"/>Grid</button>
+          <button aria-pressed={spin} onClick={()=>patch({spin:!spin})}><Icon d="M16 7c10 2 6 10-4 10S-2 9 8 7M5 4l4 3-4 3M12 2v20"/>Orbit</button>
+          <button title="Reset camera" onClick={()=>resetCamera.current()}><Icon d="M3 9V4h5M21 9V4h-5M21 15v5h-5M3 15v5h5M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0"/>Recenter</button>
+        </div>
+        <div className="shpvstage" ref={hostRef}/>
+        {failed&&<div className="view3dfail">{failed}</div>}
+        {!!blocking&&<button className="shader-error" onClick={()=>setShowCode(true)}>Compilation failed · Showing last valid shader</button>}
+        <div className="shader-clock">
+          <button title={playing?'Pause':'Play'} aria-label={playing?'Pause':'Play'} onClick={()=>patch({playing:!playing})}>
+            <Icon d={playing?'M8 5v14M16 5v14':'M6 4l13 8-13 8z'} size={18}/>
+          </button>
+          <button title="Restart animation" aria-label="Restart animation" onClick={restart}><Icon d={ICONS.refresh}/></button>
+          <output ref={clock} aria-label="Shader time" aria-live="off"/>
+          <select value={speed} aria-label="Playback speed" onChange={e=>patch({speed:Number(e.target.value)})}>
+            {rates.map(r=><option key={r} value={r}>{r}×</option>)}
+          </select>
+        </div>
+      </section>
 
-        <span className="flabel">uniforms</span>
-        <label className="urow">
-          <span>uParam</span>
-          <input
-            className="scrub"
-            type="range"
-            min="0"
-            max="1"
-            step="0.01"
-            value={param}
-            onChange={(e) => setParam(Number(e.target.value))}
-          />
-        </label>
-        <label className="urow">
-          <span>uColorA</span>
-          <input type="color" value={colorA} onChange={(e) => setColorA(e.target.value)} />
-        </label>
-        <label className="urow">
-          <span>uColorB</span>
-          <input type="color" value={colorB} onChange={(e) => setColorB(e.target.value)} />
-        </label>
-        <label className="checkrow">
-          <input
-            type="checkbox"
-            checked={playing}
-            onChange={(e) => setPlaying(e.target.checked)}
-          />
-          <span>Run uTime</span>
-        </label>
-        <p className="footnote">
-          uTime and uResolution are set every frame as well. Declare the ones you use.
-        </p>
-
-        <span className="flabel">lint</span>
-        <ul className="shpvlints">
-          {lints.length === 0 ? (
-            <li className="shpvclean">Nothing to flag.</li>
-          ) : (
-            lints.map((l, i) => (
-              <li key={i} className={l.level}>
-                {l.text}
-              </li>
-            ))
-          )}
-        </ul>
-
-        <div className="shpvfoot">
-          <div className="pactions">
-            <button
-              type="button"
-              className="btn subtle"
-              onClick={() => save(false)}
-              disabled={saving}
-              title={projectName ? 'Saves into ' + projectName : 'Select a project first'}
-            >
-              {saving ? 'Saving…' : 'Save to project'}
-            </button>
-            {needsReplace && (
-              <button type="button" className="btn subtle" onClick={() => save(true)}>
-                Replace existing files
+      <aside className="shpvside">
+        <div className="shader-tools">
+          <span className="flabel">Presets</span>
+          <div className="tpllist">
+            {SHADER_TEMPLATES.map(t=>(
+              <button key={t.id} data-id={t.id} className={'tplbtn'+(t.id===tpl?' on':'')}
+                aria-pressed={t.id===tpl} disabled={saving} onClick={()=>{
+                  if(t.id===tpl)return;
+                  patch(scratch.current.get(t.id)??loadShader(key,initial,t).draft);
+                  restart();
+                }}>
+                <i aria-hidden="true"/>{t.title}
               </button>
-            )}
+            ))}
           </div>
-          {status && <p className="pstatus">{status}</p>}
+          <p>{template.note}</p>
+
+          <Segmented label="Preview mesh" value={mesh} options={meshOptions} onPick={v=>patch({mesh:v as MeshKind})}/>
+
+          <div className="shader-parameters">
+            <span className="flabel">Uniforms</span>
+            <label title="uParam">{template.parameter}<output>{param.toFixed(2)}</output>
+              <input className="scrub" type="range" aria-label="uParam" min="0" max="1" step="0.01" value={param} onChange={e=>patch({param:Number(e.target.value)})}/>
+            </label>
+            <div className="shader-palette">
+              <label>uColorA<input type="color" value={colorA} onChange={e=>patch({colorA:e.target.value})}/></label>
+              <button className="iconbtn" title="Swap colors" aria-label="Swap colors" onClick={()=>patch({colorA:colorB,colorB:colorA})}>
+                <Icon d="M4 8h16l-4-4M20 16H4l4 4"/>
+              </button>
+              <label>uColorB<input type="color" value={colorB} onChange={e=>patch({colorB:e.target.value})}/></label>
+            </div>
+            <small>uTime runs in seconds. uResolution tracks the canvas in pixels.</small>
+          </div>
+
+          {reset?<div className="shader-restore">
+            <small>Discard this preset’s edits?</small>
+            <button className="btn" onClick={restoreTemplate}>Reset preset</button>
+            <button className="btn" onClick={()=>setReset(false)}>Cancel</button>
+          </div>:<button className="btn subtle" onClick={()=>setReset(true)}><Icon d={ICONS.refresh}/>Reset preset</button>}
+        </div>
+        <div className="shpvfoot">
+          {projectId!==null?<><small title={base}>{base}.vert.glsl + .frag.glsl</small>
+            <button className="btn" onClick={()=>save(false)} disabled={!canSave} title={'Export both GLSL stages to '+projectName}>
+              <Icon d={ICONS.folder}/>{saving?'Saving…':'Save to project'}
+            </button>
+            {needsReplace&&<button className="btn" disabled={!canSave} onClick={()=>save(true)}>Replace existing files</button>}
+          </>:<small>Choose a project to export GLSL files.</small>}
+          {status&&<p className="pstatus" role="status">{status}</p>}
         </div>
       </aside>
     </div>

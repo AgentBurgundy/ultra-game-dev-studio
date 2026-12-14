@@ -1,4 +1,5 @@
 import {QualityReview} from './QualityReview';
+import {layoutIssue,planEngine,recoveryDraft} from './buildReadiness';
 import {reviewFacts} from './quality';
 import {providedPrefix} from './attachments';
 import {conceptLabel} from './conceptArt';
@@ -11,7 +12,7 @@ import {call} from './game';
 import {Portrait} from './pixel';
 import {isActive,roleOf,type Job} from './specialists';
 import type {Builds} from './useBuilds';
-import {jobLabel,stepName,taskSummary,findLinks,finished,taskTitle,interruptedRig,rigFiles,primaryRigs,timedOut} from './workflow';
+import {blockedReason,jobLabel,stepName,taskSummary,findLinks,finished,taskTitle,interruptedRig,rigFiles,primaryRigs,timedOut} from './workflow';
 import {Markdown} from './markdown';
 import {PermCard} from './panels';
 import {activity} from './activity';
@@ -92,6 +93,8 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
  const run=builds.get(job);
  const planning=isActive(job);
  const items=job.status==='review'?builds.steps(job,run):[];
+ const layout=items.length?layoutIssue(planEngine(job,items,builds.index?.profile.engine||'Auto'),items):undefined;
+ const recovery=layout&&prepare?recoveryDraft(job,localStorage.getItem('engine-'+run.project)||'Auto'):undefined;
  const sent=run.linked?run.links:findLinks(job,items,board.rows,run.links);
  const reviewing=run.review==='pending';
  const tasks=items.map(item=>{
@@ -111,7 +114,7 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
  const rigIssue=canResume&&(!run.issue||run.issue.includes(interrupted.activity))?
    (timedOut(interrupted)?'An earlier Studio build timed out this task. The Rigger can now run without a time limit.':'The Rigger was interrupted before the handoff.')+
    (saved.length?' Continue to check the saved files and finish the handoff.':' Continue to check for partial work and resume rigging.'):'';
- const issue=rigIssue||run.issue||(!planning&&!items.length?(job.status==='review'?'The Director returned an incomplete plan. No tasks were started.':job.activity):'');
+ const issue=rigIssue||run.issue||(!complete&&layout)||(!planning&&!items.length?(job.status==='review'?'The Director returned an incomplete plan. No tasks were started.':job.activity):'');
  const [err,setErr]=useState('');
  const [notice,setNotice]=useState('');
  const [editing,setEditing]=useState<{plan:number;slot:number;text:string}>();
@@ -121,7 +124,8 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
  const expanded=showTasks??(!inChat||!complete);
  const busy=saving||run.changing||run.deciding;
  const otherBuild=[builds.active,builds.pending].some(b=>b&&b.id!==job.id);
- const canEdit=!complete&&!run.complete&&!otherBuild&&job.spec.agent!=='imported';
+ const canEdit=!layout&&!otherBuild&&!run.testOnly&&job.spec.agent!=='imported'&&
+   [builds.active,builds.pending,builds.lastBuild].some(b=>b?.id===job.id);
  const canStop=run.active||live||reviewing||(!run.planOnly&&!run.stopped&&!complete&&!run.complete&&items.length>0);
  async function change(action:()=>Promise<string>){
    if(busy)return;
@@ -162,6 +166,7 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
      const editable=canEdit&&item.role!=='concept'&&(!t?.tree||t.applied);
      const draft=editable&&editing?.plan===job.id&&editing.slot===item.slot?editing:undefined;
      const feedback=run.revisions?.[item.slot];
+     const reason=t?.status==='review'?blockedReason(t):'';
      const saveOnly=reviewing||!!run.planOnly;
      const needsFeedback=saveOnly||!t;
      const editLabel=t&&!saveOnly?'Edit & retry':'Edit task';
@@ -174,6 +179,7 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
            <span><b>{i+1}. {stepName(item)}{item.scope.startsWith('Art/UI/')?' · HUD only':item.role==='textures'&&items.some(t=>t.role==='model-3d')?' · Effects':''}</b><small>{checking&&t&&isActive(t)?'Checking saved rigs from task #'+checking+' and finishing the handoff.':taskSummary(item)}</small>
             <small className="model-caption" title={t?'Requested '+model!.requested:planned.reason}>{t?model!.label:'Planned'} · {t?t.spec.agent:planned.agent} · {t?model!.model:planned.blocked?'Selection unavailable':planned.model||'Provider default'}</small>
             {t&&isActive(t)&&<small className="step-update">{activity(t).summary}</small>}
+             {reason&&<small className="step-update">{reason.slice(0,250)}</small>}
             {!t&&waiting.length>0&&!run.stopped&&!run.planOnly&&<small className="needs-steps">Waiting for {waiting.length>3?waiting.length+' tasks':waiting.map(n=>stepName(items[n-1])).join(', ')}</small>}</span>
            <span className="step-state"><em data-state={label}>{label}</em>
              {editable&&<button type="button" className="deck-btn edit-step" disabled={busy} aria-label={editLabel+' · '+stepName(item)+' · Step '+(i+1)}
@@ -232,7 +238,7 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
      {j.approvals.map(perm=><PermCard key={perm.requestId} perm={perm} onRespond={(requestId,optionId)=>board.command('answer_job',j.id,{requestId,optionId})}/>)}
    </fieldset>)}
    {job.spec.inputs?.some(p=>p.startsWith(providedPrefix))&&<p className="build-note">Using your concept art</p>}
-   {run.entry&&<p className="build-note">{verdict==='Untested'?'Unverified build':'Game found'} · <code>{run.entry}</code></p>}
+   {run.entry&&<p className="build-note">{verdict==='Untested'?'Unverified build':/\.(?:uproject|umap|unity)$/i.test(run.entry)?'Project source':'Game found'} · <code>{run.entry}</code></p>}
    {run.recovered&&<p className="build-note">Recovered plan #{job.id} with {items.length} assignments. Continue to start the team.</p>}
    {err&&(!editing||!expanded||!canEdit)?<p className="build-issue" role="alert">{err}</p>:
      issue&&issue!==err&&<p className="build-issue" role="alert">{issue}</p>}
@@ -253,7 +259,9 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
          {verdict==='Needs fixes'?'Draft fixes':'Draft retest'}</button>}
      </div>
    </div>}
-   {!run.active&&!live&&!reviewing&&!complete&&!!items.length&&job.spec.agent!=='imported'&&!run.testOnly&&
+   {recovery&&prepare&&!run.active&&!live&&!reviewing&&!complete&&
+     <button className="deck-btn" disabled={busy||!!builds.active||!!builds.pending} onClick={()=>prepare(recovery.text)}>{recovery.label}</button>}
+   {!layout&&!run.active&&!live&&!reviewing&&!complete&&!!items.length&&job.spec.agent!=='imported'&&!run.testOnly&&
      <button className="deck-btn resume-build" disabled={busy||!!builds.active} onClick={()=>{try{setErr('');setNotice('');builds.begin(job)}catch(e){setErr(String(e))}}}>{canResume&&saved.length?'Verify rigs and continue':done||run.issue||run.stopped||run.recovered?'Continue build':'Run plan'}</button>}
  </section>;
 }

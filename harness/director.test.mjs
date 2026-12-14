@@ -2,9 +2,12 @@
 import './crew-cases.mjs';
 import './engine-cases.mjs';
 import './revision-commands.mjs';
+import './revision-context.mjs';
+import './blocked-reports.mjs';
 import './idea-chat.mjs';
 import './idea-storage.mjs';
 import './motion-cases.mjs';
+import './piece-cases.mjs';
 import './world-cases.mjs';
 import './quality-cases.mjs';
 import './no-prose-cases.mjs';

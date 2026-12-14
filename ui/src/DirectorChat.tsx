@@ -120,6 +120,9 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const showReview=()=>{stick.current=true;setAway(false);if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight};
   const empty=!lines.length&&!d.pending&&!current;
   const action=d.preview(draft,!!details.planning,existing,discuss);
+  const revisionRoles=action.control?.roles??(action.control?.role?[action.control.role]:[]);
+  const revisionHint=revisionRoles.length?'Revise '+revisionRoles.map(r=>roleOf(r).name).join(' + ')+' and recheck dependent work.':
+    action.control?.revisionSource?'Choose an assignment first. No work starts yet.':'Revises the assignment and rechecks dependent work.';
   const asset=assetOrder(draft);
   const needsFile=asset?.source==='Attachment'&&(d.files.length!==1||d.files[0].name!==asset.path);
   useEffect(()=>{if(!draft)setEditAsset(false)},[draft]);
@@ -348,7 +351,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
           {!!d.provided.length&&<button className="pinned-link" onClick={()=>{setPane('Details');toggle(true)}} title="View concept art for new builds">{d.provided.length} pinned reference{d.provided.length===1?'':'s'}</button>}
           <button className="chat-toggle" disabled={d.busy} aria-pressed={discuss} onClick={toggleChat}
             title="Keep this conversation in chat. No builds, approvals or team commands.">{discuss?'✓ Chat only':'Chat only'}</button>
-          <span>{cleanup.explicit?'Local preview · No agent will run.':discuss?'Chat only is on. Turn it off to start work.':action.motion?project&&action.motion.download?'Saves the best matching CC0 pack in Art/MotionSources.':'Search the free animation library locally.':action.control?.team?'Stops this build and keeps existing files.':action.control?.revise?'Revises the assignment and rechecks dependent work.':action.interview?'Review the game plan before sending.':action.mode!=='chat'||action.approve||action.control?
+          <span>{cleanup.explicit?'Local preview · No agent will run.':discuss?'Chat only is on. Turn it off to start work.':action.motion?project&&action.motion.download?'Saves the best matching CC0 pack in Art/MotionSources.':'Search the free animation library locally.':action.control?.team?'Stops this build and keeps existing files.':action.control?.revise?revisionHint:action.interview?'Review the game plan before sending.':action.mode!=='chat'||action.approve||action.control?
             project?'Runs in '+project.name+'.':'Choose a project before the team starts.':action.mayResume&&!d.files.length?'The Director can resume the paused build.':draft.trim()?'Discussion only. No assignments will start.':'Chat and game details go to '+(d.selected?.name||'your provider')+'.'}</span>
           {draft.length>draftLimit-500&&<span>{draft.length} / {draftLimit}</span>}
         </div>

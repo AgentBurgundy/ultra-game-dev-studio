@@ -286,6 +286,26 @@ mod tests {
     use super::probe_is_due;
 
     #[test]
+    fn piece_chats_have_separate_private_workspaces() {
+        let base = std::env::temp_dir().join(format!("ugds-piece-test-{:x}", getrandom::u64().unwrap()));
+        let make = |project, id: &str| super::piece_directory(&base, project, id);
+        for id in ["", ".", "..", "../game", r"C:\game", "a/b", "a:b", &"a".repeat(97)] {
+            assert!(make(0, id).is_err());
+        }
+        assert!(!base.exists());
+        let path = make(0, "fire-8").unwrap();
+        assert!(path.is_dir() && path.starts_with(base.join("pieces")));
+        assert_eq!(path, make(0, "fire-8").unwrap());
+        assert_ne!(path, make(0, "Fire-8").unwrap());
+        assert_ne!(path, make(1, "fire-8").unwrap());
+        std::fs::remove_dir_all(base).unwrap();
+        let providers = super::Providers::default();
+        let piece = providers.chat("piece").unwrap();
+        assert!(!std::ptr::eq(piece, providers.chat("director").unwrap()));
+        assert!(providers.get("piece").is_err(), "cannot change piece permissions via direct chat");
+    }
+
+    #[test]
     fn a_probe_runs_only_when_it_is_worth_paying_for() {
         assert!(!probe_is_due(false, false, false, -1, 86400), "missing agent");
         assert!(!probe_is_due(true, true, false, -1, 86400), "probing disabled");
@@ -327,8 +347,59 @@ async fn director_connect(
     project_id: i64,
     model: Option<String>,
 ) -> Result<acp::ConnectInfo, String> {
+    discussion(app, &providers, &store, agent_id, project_id, model, None).await
+}
+
+fn piece_directory(base: &std::path::Path, project: i64, id: &str) -> Result<std::path::PathBuf, String> {
+    use sha2::{Digest, Sha256};
+    if id.is_empty() || id.len() > 96 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+        return Err("Invalid piece identifier.".into());
+    }
+    // Hash even valid IDs so case-insensitive filesystems and Windows device
+    // names never alias another workspace. Check each parent before use.
+    let hash: String = Sha256::digest(id.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    let name = format!("{project}-{hash}");
+    let mut dir = base.to_owned();
+    std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
+    for part in ["pieces", &name] {
+        dir.push(part);
+        if let Err(e) = std::fs::create_dir(&dir) {
+            if e.kind() != std::io::ErrorKind::AlreadyExists { return Err(e.to_string()); }
+        }
+        let meta = dir.symlink_metadata().map_err(|e|e.to_string())?;
+        if !meta.is_dir() || !sources::regular(&meta) {
+            return Err("The piece chat folder must be an ordinary directory.".into());
+        }
+    }
+    Ok(dir)
+}
+
+#[tauri::command]
+async fn piece_connect(
+    app: tauri::AppHandle,
+    providers: tauri::State<'_, Providers>,
+    store: tauri::State<'_, Store>,
+    agent_id: String,
+    project_id: i64,
+    model: Option<String>,
+    piece_id: String,
+) -> Result<acp::ConnectInfo, String> {
+    // Before session/new finishes there is no Conn for disconnect() to take.
+    // Cancelling the handshake drops the process tree, even for a silent CLI.
+    let mut stop = providers.piece_stop.subscribe();
+    tokio::select! {
+        biased;
+        _ = stop.changed() => Err("Piece chat stopped.".into()),
+        result = discussion(app, &providers, &store, agent_id, project_id, model, Some(&piece_id)) => result,
+    }
+}
+
+async fn discussion(
+    app: tauri::AppHandle, providers: &Providers, store: &Store,
+    agent_id: String, project_id: i64, model: Option<String>, piece: Option<&str>,
+) -> Result<acp::ConnectInfo, String> {
     if !detect::BUILTINS.contains(&agent_id.as_str()) {
-        return Err("Choose an installed Director provider.".into());
+        return Err("Choose an installed chat provider.".into());
     }
     // Zero is the pre-project sketchbook. Project row IDs start at one.
     if project_id != 0 { store.project(project_id)?; }
@@ -337,26 +408,35 @@ async fn director_connect(
         Some(path) => std::path::PathBuf::from(path),
         None => app.path().app_local_data_dir().map_err(|e| e.to_string())?,
     };
-    let dir = base.join("ideas").join(project_id.to_string());
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let manager = providers.chat("director")?;
+    let channel = if piece.is_some() { "piece" } else { "director" };
+    let manager = providers.chat(channel)?;
+    let events = acp::ProviderSink(app, channel.into(), project_id);
+    let (dir, sink): (_, std::sync::Arc<dyn acp::EventSink>) = if let Some(id) = piece {
+        let dir = piece_directory(&base, project_id, id)?;
+        let key = format!("piece-{:016x}", getrandom::u64().map_err(|e|e.to_string())?);
+        manager.disconnect().await?;
+        (dir, std::sync::Arc::new(acp::PieceSink(events, key)))
+    } else {
+        let dir = base.join("ideas").join(project_id.to_string());
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        (dir, std::sync::Arc::new(events))
+    };
     manager.set_policy("deny").await;
-    let sink = std::sync::Arc::new(acp::ProviderSink(app, "director".into(), project_id));
     let mode=if matches!(agent_id.as_str(),"deepseek"|"ollama"){"plan"}else{"default"};
     let opts = acp::ConnectOptions {
         agent_id, project_id, model, cwd: dir.display().to_string(),
         effort: Some("medium".into()), permission_mode: Some(mode.into()),
         context_window: None, command_override: None,
     };
-    tokio::time::timeout(std::time::Duration::from_secs(60), manager.connect_for(&store,sink,opts))
-        .await.map_err(|_| "Director connection timed out. Check the provider's sign-in.".to_string())?
+    tokio::time::timeout(std::time::Duration::from_secs(60), manager.connect_for(store,sink,opts))
+        .await.map_err(|_| "Chat connection timed out. Check the provider's sign-in.".to_string())?
 }
 
 /// Check existing transports only. Never launch probes or spend tokens for a badge.
 #[tauri::command]
 async fn chat_sessions(providers: tauri::State<'_, Providers>, project_id: i64) -> Result<Vec<String>, String> {
     let mut live = Vec::new();
-    for id in ["director","imported"].into_iter().chain(detect::BUILTINS) {
+    for id in ["director","piece","imported"].into_iter().chain(detect::BUILTINS) {
         if providers.chat(id)?.connected_to(project_id).await { live.push(id.to_string()); }
     }
     Ok(live)
@@ -372,6 +452,9 @@ async fn acp_prompt(
     project_id:i64,
     session_id:String,
 ) -> Result<acp::PromptOutcome, String> {
+    if agent_id == "piece" && attachments.as_ref().is_some_and(|files| !files.is_empty()) {
+        return Err("Piece chats accept text only.".into());
+    }
     let files=media::decode(attachments.unwrap_or_default())?;
     providers.chat(&agent_id)?.prompt_files(&text,&store,&pricing,Some((project_id,&session_id)),files,false).await
 }
@@ -410,6 +493,7 @@ async fn acp_respond_permission(
 
 #[tauri::command]
 async fn acp_disconnect(providers: tauri::State<'_, Providers>, agent_id:String) -> Result<(), String> {
+    if agent_id == "piece" { providers.piece_stop.send_replace(()); }
     providers.chat(&agent_id)?.disconnect().await
 }
 
@@ -688,6 +772,7 @@ pub fn run() {
             preview_motion,
             install_motion,
             export_world,
+            unreal::unreal_installations,
             unreal::unreal_status,
             unreal::background::engine_control,
             save_inputs,
@@ -719,6 +804,7 @@ pub fn run() {
             project_totals,
             acp_connect,
             director_connect,
+            piece_connect,
             chat_sessions,
             acp_prompt,
             acp_set_config,

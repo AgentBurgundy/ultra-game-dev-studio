@@ -81,7 +81,8 @@ export function requestedEngine(input:string){
   if(assetOrder(input))return;
   const s=input.trim().toLowerCase().replace(/[’]/g,"'");
   if(/\b(?:unreal(?:\s+engine)?|ue\s?5)(?:\s*5)?(?:\.\d+)?\b/.test(s)){
-    if(/^(?:what|which|why|can unreal|does|how|should|is |would)|\b(?:avoid|without|skip|not|don't|no|instead of|compare|from|vs|unity|roblox|three\.js)\b/.test(s))return;
+    if(/^(?:what|which|why|can unreal|does|how|should|is |would)|\b(?:compare|vs|unity|roblox|three\.js)\b/.test(s))return;
+    if(/\b(?:avoid|without|skip|not|don't|no|instead of|from)\s+(?:(?:use|using|build|building|in|with|the|a|an)\s+)*(?:unreal|ue\s?5)\b/.test(s))return;
     if(/^(?:unreal|ue\s?5)\b|\b(?:in|using|use|with|to|for|on|engine\s*[:=-]?)\s+(?:the\s+)?(?:unreal|ue\s?5)\b|\bunreal(?: engine)?(?: 5(?:\.\d+)?)? (?:game|project|prototype)\b/.test(s))return 'Unreal';
     return;
   }

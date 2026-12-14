@@ -194,6 +194,12 @@ const handlers: Record<string, (args: any) => any> = {
   create_project: async ({ name, path }: any) => ({ id: Date.now(), name, path }),
   get_ledger: async () => ledger,
   chat_sessions:()=>Array.from(sessions.keys()),
+  piece_connect:async({agentId,model})=>{
+    const current=model||agentId+'-preview';
+    sessions.set('piece',{model:current,effort:'medium',aborted:false});
+    return {agent:agentId,session_id:'piece-preview-'+Date.now(),warnings:[],applied:[],settings:[],current_model:current,
+      models:[current]};
+  },
   director_connect:async({agentId,model})=>{
     const current=model||agentId+'-preview';
     sessions.set('director',{model:current,effort:'medium',aborted:false});
@@ -213,8 +219,21 @@ const handlers: Record<string, (args: any) => any> = {
     applied: ['permissionMode=default'],
     warnings: [],
   }},
-  acp_prompt: async ({agentId,projectId}) => {
+  acp_prompt: async ({agentId,projectId,sessionId,text}) => {
     const session=sessions.get(agentId)!;
+    if(agentId==='piece'){
+      const answer=text.startsWith('Studio piece discussion · Shader')?
+        'Try a warm amber edge against a cool violet core. Preview both in the lab before saving.\n<<<CHANGES>>>{"colorA":"#6937b9","colorB":"#ffb752"}':
+        text.startsWith('Studio piece discussion · Post-processing')?
+        'Lift the exposure slightly and blend at 80% to preserve detail in bright areas.\n<<<CHANGES>>>{"exposure":0.25,"mix":80}':
+        'Try a short, bright pulse followed by a slower fade. Keep the center clear so the player can still read the action. What should trigger the effect?';
+      for(let i=0;i<answer.length;i+=20){
+        if(session.aborted)throw Error('Stopped');
+        emit('acp://update',{agentId,projectId,sessionId,kind:'agent_message_chunk',update:{content:{type:'text',text:answer.slice(i,i+20)}}});
+        await delay(40);
+      }
+      return {stop_reason:'end_turn',model:session.model,input_tokens:100,output_tokens:40,cache_read_tokens:0,cache_write_tokens:0,cost_usd:null};
+    }
     if(agentId==='director'){
       const answer='**Make every delivery a race against the tide.** Players choose a fast, risky canal or a longer route through the harbor. Let the water rise halfway through each run.\n\nWould you rather compete for a shared contract or work together to finish a route?\n<<<DETAILS>>>{"genre":"Arcade racing","loop":"Pick a contract, race the tide, upgrade your boat.","art":"Deep indigo water and bright harbor lights."}';
       for(let i=0;i<answer.length;i+=20){

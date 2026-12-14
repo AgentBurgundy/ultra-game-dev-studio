@@ -6,6 +6,49 @@ import {schedule,stepSpec,unityPlanIssue} from '../ui/src/workflow.ts';
 import {suggest} from '../ui/src/specialists.ts';
 import {installMock} from '../ui/src/mock.ts';
 import {fixRequest,playtestEvidence} from '../ui/src/iteration.ts';
+import {conversationEngine,engineBrief,layoutIssue,planEngine,recoveryDraft} from '../ui/src/buildReadiness.ts';
+import {testContext,readyStep} from '../ui/src/workflow.ts';
+
+test('new plans carry engine choices, installation evidence and a reviewable recovery draft',()=>{
+  const plan={spec:{engine:'Auto',goal:'Build · Unreal Demo'}};
+  const proposal={who:'director',text:'Use Unity.'};
+  const opening={who:'you',text:'I want to make a game in Unreal Engine 5.9, help me come up with ideas.'};
+  assert.equal(conversationEngine('Build it',[opening,proposal]),'Unreal');
+  assert.equal(conversationEngine('Build it',[opening,{...proposal,planId:123}]),undefined);
+  assert.equal(conversationEngine('Build in Unreal from scratch. Skip the questions.',[]),'Unreal');
+  assert.equal(conversationEngine('Do not build in Unreal.',[]),undefined);
+  const draft=recoveryDraft(plan,'Auto');
+  assert.equal(draft.label,'Draft Unreal plan');
+  assert.equal(intent(draft.text),'plan');
+  assert.equal(conversationEngine(draft.text,[]),'Unreal');
+  assert.equal(recoveryDraft(plan,'Unity').label,'Draft Unity plan');
+  const tools=[{version:'5.9',editor:'C:/Dev/UE_5.9/UnrealEditor.exe',uat:'C:/Dev/UE_5.9/RunUAT.bat'}];
+  for(const engine of ['Auto','Unreal']){
+    const brief=engineBrief(engine,tools);
+    assert.match(brief,/UE_5.9\/UnrealEditor.exe/);
+    assert.match(brief,/RunUAT.bat/);
+  }
+  assert.doesNotMatch(engineBrief('Unity',tools),/UnrealEditor/);
+  assert.doesNotMatch(engineBrief('Unreal',tools),/Unity/);
+});
+
+test('Auto validates native layout before spending turns and accepts a verified package outside the source scan',()=>{
+  const plan={spec:{engine:'Auto'}};
+  const tasks=scope=>[{role:'code',scope,goal:'Integrate the game.'}];
+  const nested=tasks('MyGame/Assets/Scenes/Main.unity, MyGame/ProjectSettings');
+  assert.equal(planEngine(plan,nested,'Auto'),'Unity');
+  assert.match(layoutIssue('Unity',nested),/MyGame.*root/);
+  assert.match(layoutIssue('Unreal',tasks('Game/Demo.uproject, Source')),/subfolder/);
+  assert.equal(planEngine(plan,tasks('Demo.uproject, Content, Source/Game.Target.cs'),'Auto'),'Unreal');
+  assert.equal(planEngine(plan,tasks('Tools/Editor.cs'),'Auto'),'Auto');
+  const index={entries:[{path:'Demo.uproject',bytes:55}],profile:{engine:'Unreal'}};
+  const output={spec:{role:'code',scope:'Builds/Windows'}};
+  assert.throws(()=>testContext('F:/Game',index,[output]),/Builds/);
+  assert.match(testContext('F:/Game',index,[output],'Unreal','Builds/Windows/Demo.exe'),/Demo.exe/);
+  assert.throws(()=>testContext('F:/Game',index,[output],'Unreal','Builds/WindowsOther/Demo.exe'),/Builds/);
+  const blocked={spec:{role:'code'},status:'review',reply:'Finished checking.BLOCKED: No runtime.'};
+  assert.equal(readyStep([{role:'code',dependsOn:[]},{role:'review',dependsOn:[]}],[blocked],[]),-1);
+});
 
 test('Unreal build rules are valid C# files inside a native integration scope',()=>{
   const paths=['Demo.uproject','Config','Source/Demo.Target.cs','Source/DemoEditor.Target.cs',

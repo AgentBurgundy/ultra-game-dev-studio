@@ -61,6 +61,9 @@ const version = pick('version', 'FAKE_VERSION', '0.0.1-harness');
 const sessionId = pick('sessionId', 'FAKE_SESSION_ID', 'fake-session-1');
 const models = pick('models', 'FAKE_MODELS', ['claude-opus-5-5', 'claude-sonnet-5-5']);
 const baseReply = pick('reply', 'FAKE_REPLY', DEFAULT_REPLY);
+// Script follow-ups in the same ACP process. Reconnecting replays turn one.
+const turnReplies = Array.isArray(fileCfg.turnReplies) ? fileCfg.turnReplies : [];
+let promptIndex = 0;
 const replyChunk = Number(pick('replyChunk', 'FAKE_REPLY_CHUNK', 24));
 const replyDelayMs = Number(pick('replyDelayMs', 'FAKE_REPLY_DELAY_MS', 5));
 const usageVariant = pick('usageVariant', 'FAKE_USAGE_VARIANT', 'acp');
@@ -180,7 +183,8 @@ const askHost = (method, params) =>
 async function handlePrompt(id, params) {
   const prompt=params.prompt?.[0]?.text||'';
   const role=prompt.split('\n')[0].match(/^Role [-—] (.+?) on a game development team/)?.[1];
-  const reply=(role&&fileCfg.teamReplies?.[role])||baseReply;
+  const scripted=turnReplies[promptIndex++];
+  const reply=(role&&fileCfg.teamReplies?.[role])||scripted||baseReply;
   if (wantNoise) {
     // Plain text on stdout must be ignored by the client, and a response with
     // an id we never sent must not be mistaken for one of ours.

@@ -11,7 +11,7 @@
 
 import { spawn, execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -235,6 +235,23 @@ const shot = async (name) => {
   writeFileSync(join(artifacts, name + '.png'), Buffer.from(r.data, 'base64'));
 };
 
+// A canvas of the right size can still be blank. Sample both the palette
+// and the pixel values so an effect toggle can be tested on the live image.
+const pixels = selector => evalJs(`(() => {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const g = canvas.getContext('2d');
+  g.drawImage(document.querySelector(${q(selector)}), 0, 0, 64, 64);
+  const data = g.getImageData(0, 0, 64, 64).data;
+  const seen = new Set();
+  let warmth = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    seen.add((data[i] >> 3) + ',' + (data[i+1] >> 3) + ',' + (data[i+2] >> 3));
+    warmth += data[i] - data[i+2];
+  }
+  return {colours: seen.size, warmth: warmth / 4096};
+})()`);
+
 const readAgentLog = () => {
   if (!existsSync(agentLog)) return [];
   return readFileSync(agentLog, 'utf8')
@@ -368,6 +385,191 @@ async function designSecondGame() {
   check('an existing working title is offered when choosing a folder',
     await evalJs('document.querySelector(\'.modal [data-field="name"]\').value') === 'Second Project');
   return restored;
+}
+
+async function gamePieces(designRestored) {
+  // Work in Second Project, which already has a Director conversation, an
+  // unsent Director draft and an unrelated unsent Direct chat message.
+  const original = readFileSync(agentConfig, 'utf8');
+  const from = readAgentLog().length;
+  const events = method => readAgentLog().slice(from).filter(e => e.method === method);
+  const prompts = () => events('session/prompt').map(e => e.params.prompt[0].text);
+  const files = () => JSON.stringify(readdirSync(projectDir2, {recursive: true}).sort());
+  const before = files();
+  const shader = 'Ion veil';
+  const post = 'Dusk glow';
+  const shadeQuestion = 'Can the outer rim pulse twice?';
+  const shadeReply = 'Offset the second pulse by a quarter second.';
+  const postQuestion = 'How do I keep detail in the clouds?';
+  const postReply = 'Use softer highlights for the cloud layer.';
+  const followUp = 'Suggest a lower exposure for that scene.';
+  const proposal = 'Try a quarter stop below neutral.';
+  const directorOnly = /game about a lighthouse|hidden path through the mist|lighthouse keeper/;
+  const value = selector => 'document.querySelector(' + q(selector) + ')?.value';
+  const selected = (kind, name) => waitFor('!!document.querySelector(' + q('.piece-workspace[data-kind="' + kind + '"]') +
+    ') && ' + value('.piece-title') + ' === ' + q(name), {label: name + ' selected in Game pieces'});
+  const scriptChat = (...turnReplies) => {
+    writeFileSync(agentConfig, JSON.stringify({
+      ...JSON.parse(original), turnReplies, teamReplies: {'Post-processing': 'Checked highlights in the arrival scene.'},
+    }));
+  };
+  const discuss = async (question, reply) => {
+    await typeInto('.piece-chat-input', question);
+    await click('.piece-chat-send');
+    await waitFor('document.querySelector(".piece-log")?.textContent.includes(' + q(reply) +
+      ') && !document.querySelector(".piece-chat-input").disabled', {label: 'answer to ' + question});
+  };
+
+  try {
+    await click('[data-page="shader"]');
+    await waitFor('!!document.querySelector(".shpvstage[data-ready]")', {label: 'Shader lab reopened'});
+    await click('.tplbtn[data-id="dissolve"]');
+    await waitFor('!!document.querySelector(\'.shpv[data-template="dissolve"][data-compiled="0"]\')',
+      {label: 'unfinished shader draft restored after leaving the lab'});
+    check('the broken draft survives navigation and cannot be saved as a piece or exported',
+      (await textOf('.shpvedit .cm-content')).includes('oops') &&
+      await evalJs('!!document.querySelector(".save-shader-piece:disabled") && !!document.querySelector(".shpvfoot .btn:disabled")'));
+    const compiled = id => '!!document.querySelector(' + q('.shpv[data-compiled="1"][data-template="' + id + '"]') + ')';
+    for (const id of ['liquid', 'pulse', 'shield', 'plasma']) {
+      await click('.tplbtn[data-id="' + id + '"]');
+      await waitFor(compiled(id), {label: id + ' template compiles'});
+    }
+    await clearAndType('input[aria-label="Shader name"]', shader);
+    await shot('14a-shader-plasma');
+    await click('.save-shader-piece');
+    await selected('shader', shader);
+    check('saving a shader as a piece does not start a task or save new game files', !prompts().length && files() === before);
+    scriptChat(shadeReply);
+    await discuss(shadeQuestion, shadeReply);
+    const chats = prompts();
+    check('the shader has a dedicated discussion with its source and no Director history',
+      chats.length === 1 && chats[0].startsWith('Studio piece discussion') && chats[0].includes(shader) &&
+      chats[0].includes(shadeQuestion) && chats[0].includes('gl_FragColor') && !directorOnly.test(chats[0]));
+    await click('.piece-edit');
+    await waitFor(compiled('plasma') + ' && ' + value('input[aria-label="Shader name"]') + ' === ' + q(shader),
+      {label: 'reopened named plasma shader'});
+
+    await click('[data-page="post"]');
+    const preview = '.post-preview canvas[data-ready="1"]';
+    const rendered = look => '!!document.querySelector(' + q(preview + '[data-look="' + look + '"]') + ')';
+    await waitFor(rendered('neon'), {label: 'Post-processing preview', timeout: 30000});
+    const neon = await pixels(preview);
+    await click('.post-look[data-look="amber"]');
+    await waitFor(rendered('amber'), {label: 'Amber hour preset rendered'});
+    const amber = await pixels(preview);
+    check('the post-processing preset changes the preview pixels',
+      neon.colours > 12 && amber.colours > 12 && amber.warmth > neon.warmth + 1, JSON.stringify({neon, amber}));
+    const exposure = '.post-controls input[aria-label="Exposure"]';
+    await evalJs('document.querySelector(' + q(exposure) + ').focus()');
+    for (const type of ['keyDown','keyUp']) await cdp.send('Input.dispatchKeyEvent', {
+      type, key:'ArrowRight', code:'ArrowRight', windowsVirtualKeyCode:39, nativeVirtualKeyCode:39,
+    });
+    await waitFor('Number(' + value(exposure) + ') === 0.4 && !!document.querySelector(' + q(preview + '[data-exposure="0.4"]') + ')',
+      {label: 'custom exposure reaches the live preview'});
+    await clearAndType('.post-name', post);
+    await shot('14b-post-studio');
+    await click('.post-compare');
+    await waitFor('!!document.querySelector(".post-divider")', {label: 'before and after comparison'});
+    await shot('14c-post-compare');
+    // Load a local screenshot from this run. Save the look, leaving the
+    // screenshot and filename out of the piece and its agent requests.
+    const screenshot = '14a-shader-plasma.png';
+    const {root} = await cdp.send('DOM.getDocument');
+    const {nodeId} = await cdp.send('DOM.querySelector', {nodeId:root.nodeId,selector:'.post-tools input[type=file]'});
+    await cdp.send('DOM.setFileInputFiles', {nodeId,files:[join(artifacts, screenshot)]});
+    await waitFor('document.querySelector(".post-tools").textContent.includes(' + q(screenshot) + ') && ' +
+      rendered('amber') + ' && !!document.querySelector(".post-divider")', {label: 'grade on a local screenshot'});
+    check('the adjusted exposure also works on local images', (await pixels(preview)).colours > 12 &&
+      await evalJs('document.querySelector(' + q(preview) + ').dataset.exposure === "0.4"'));
+    await click('.post-save');
+    await selected('post', post);
+    check('the second piece opens with its own empty history', !(await textOf('.piece-log') || '').includes(shadeReply));
+    scriptChat(postReply, proposal + '\n<<<CHANGES>>>{"exposure":-0.25}');
+    await discuss(postQuestion, postReply);
+    const second = prompts();
+    const folders = events('session/new').map(e => e.params.cwd);
+    check('a separate session discusses only the post-processing piece',
+      second.length === 2 && new Set(folders).size === 2 && folders.every(dir => dir.startsWith(join(dataDir, 'pieces'))) &&
+      second[1].startsWith('Studio piece discussion') &&
+      second[1].includes(post) && second[1].includes(postQuestion) && !directorOnly.test(second[1]) &&
+      [shader, shadeQuestion, shadeReply].every(s => !second[1].includes(s)));
+    await discuss(followUp, proposal);
+    const denied = readAgentLog().slice(from).filter(e => e.kind === 'host-response' && e.body?.result?.outcome?.optionId === 'reject_once');
+    check('a follow-up reuses the piece session, rejects file access and leaves the saved version unchanged',
+      events('session/new').length === 2 && denied.length === 3 && prompts().at(-1).includes(followUp) &&
+      await evalJs('!!document.querySelector(\'.piece-workspace[data-version="1"] .piece-try\')'));
+    await shot('14d-game-pieces');
+    await click('.piece-edit');
+    await waitFor(rendered('amber') + ' && Number(' + value(exposure) + ') === 0.4 && ' + value('.post-name') + ' === ' + q(post),
+      {label: 'saved grade, exposure and name restored'});
+    await click('[data-page="pieces"]');
+    await waitFor('!!document.querySelector(\'.piece-row[data-kind="shader"]\')', {label: 'saved shader in library'});
+    await click('.piece-row[data-kind="shader"]');
+    await selected('shader', shader);
+    const log = await textOf('.piece-log');
+    check('reopening a saved shader restores only its own chat', log?.includes(shadeReply) && !log.includes(postReply));
+    await click('.piece-row[data-kind="post"]');
+    await selected('post', post);
+    await click('.piece-try');
+    await waitFor(rendered('amber') + ' && Number(' + value(exposure) + ') === -0.25', {label: 'preview proposed exposure'});
+    await click('.post-save');
+    await waitFor('!!document.querySelector(\'.piece-workspace[data-kind="post"][data-version="2"]\')', {label: 'new saved look version'});
+
+    const placement = 'Apply only to the camera in the arrival scene.';
+    await click('.piece-implement');
+    await waitFor('!!document.querySelector(".piece-confirm[open] .piece-placement")', {label: 'review piece placement'});
+    check('the implementation needs a placement', await evalJs('document.querySelector(".piece-submit").disabled'));
+    await clearAndType('.piece-placement', placement);
+    await typeInto('.piece-confirm[open] input', 'src/effects');
+    check('editing, discussing and reviewing pieces does not dispatch work or add project files',
+      prompts().length === 3 && files() === before && await evalJs('!document.querySelector(".piece-task")'));
+    await click('.piece-submit');
+    await waitFor('!!document.querySelector(\'.piece-task[data-status="review"]\')', {label: 'standalone post-processing task'});
+    const requests = prompts();
+    const task = requests.at(-1);
+    // Native engines can append host guidance after the serialized piece.
+    const settings = task.split('Piece data\n').at(-1);
+    const data = JSON.parse(settings.slice(0, settings.lastIndexOf('}') + 1));
+    check('the local image stays out of piece discussions and the implementation task',
+      requests.every(text => !text.includes(screenshot) && !text.includes('data:image/')) &&
+      events('session/prompt').every(e => e.params.prompt.length === 1 && e.params.prompt[0].type === 'text'));
+    check('implementation sends exactly one scoped Post-processing task with the saved settings and placement',
+      requests.length === 4 && task.startsWith('Role - Post-processing ') && task.includes('Implement one Studio piece') &&
+      task.includes(placement) && task.includes('src/effects') && !task.includes(postQuestion) && !task.includes(followUp) &&
+      data.format === 'ultra-post-processing' && data.name === post && data.preset === 'amber' && data.effects.grade.exposure === -0.25 &&
+      !task.includes(shader) && !directorOnly.test(task));
+    await shot('14e-piece-task');
+    await clickText('.piece-use .deck-btn', 'Export JSON to project');
+    await waitFor('document.querySelector(".piece-notice")?.textContent.includes("Exported")', {label: 'version exported'});
+    const relative = (await textOf('.piece-notice')).slice('Exported '.length);
+    check('the exported version matches the exact settings sent to the specialist',
+      /^Art\/StudioPieces\/[\w-]+-v2\.json$/.test(relative) &&
+      JSON.stringify(JSON.parse(readFileSync(join(projectDir2, relative), 'utf8'))) === JSON.stringify(data) &&
+      prompts().length === requests.length);
+    await clickText('.piece-library .launch','New piece');
+    await waitFor('!!document.querySelector(".piece-types")',{label:'choose a standalone feature'});
+    await shot('14f-new-piece');
+    await click('.piece-types [data-kind="effect"]');
+    await selected('effect','');
+    await typeInto('.piece-title','Landing sparks');
+    const brief='.piece-inspector textarea';
+    await typeInto(brief,'Spawn a brief blue burst on landing.');
+    await clickText('.piece-inspector .deck-btn','Save version');
+    await clearAndType(brief,'Try a ring of embers.');
+    await clickText('.piece-inspector .deck-btn','Save version');
+    await click('.piece-history summary');
+    await clickText('.piece-history .piece-link','Restore');
+    await waitFor(value(brief)+' === "Spawn a brief blue burst on landing."',{label:'restored first brief'});
+    check('an independent effect keeps both experiments when restoring the original brief',
+      await evalJs('!!document.querySelector(\'.piece-workspace[data-kind="effect"][data-version="3"]\')') &&
+      !await evalJs('!!document.querySelector(".piece-task")') && prompts().length === requests.length);
+    await click('[data-page="director"]');
+    await waitFor(designRestored, {label: 'unchanged Director transcript and draft'});
+    check('implementing a piece leaves the Director conversation untouched',
+      !(await textOf('.director-log')).includes(post) && !await evalJs('!!document.querySelector(".brief-interview, .build-card")'));
+  } finally {
+    writeFileSync(agentConfig, original);
+  }
 }
 
 async function pivotGameIdea() {
@@ -579,23 +781,30 @@ async function reviseLiveBuild() {
   const audioId = await evalJs(task(1));
   check('the running plan has a completed animation and two active jobs', !!audioId && prompts().length === 4);
 
-  await direct('Redo the animations. Keep the feet planted.');
+  await direct('The walk cycle looks weightless. Keep the feet planted.');
+  await waitFor('!document.querySelector(".director-box textarea").disabled && document.querySelector(".director-box textarea").value === ""',
+    { label: 'Director finished discussing the feedback' });
+  await typeInto('.director-box textarea', 'I want a revision');
+  await waitFor('document.querySelector(".send-director").textContent.includes("Revise task") && document.querySelector(".director-foot").textContent.includes("Revise Animator")',
+    { label: 'revision preview names the Animator' });
+  check('discussion alone leaves the original assignments intact',prompts().length === 5 && await evalJs(state(0,'Complete')+' && '+pending(2)));
+  await pressEnter();
   await waitFor([pending(0), pending(1), state(2, 'Waiting')].join(' && '), { label: 'Animator restarted and dependent gameplay waiting' });
   const retry = await evalJs(task(0));
   const afterChat = prompts();
   check('Director sends the feedback to the Animator without restarting audio',
-    !!retry && await evalJs(task(1)) === audioId && afterChat.length === 5 &&
+    !!retry && await evalJs(task(1)) === audioId && afterChat.length === 6 &&
     afterChat.at(-1).startsWith('Role - Animator ') && afterChat.at(-1).includes('Keep the feet planted.'));
 
   await edit(2, 'Use the heel strike for each step.');
   check('editing queued Gameplay saves feedback without launching it',
     (await textOf(step(2) + ' .step-revision'))?.includes('heel strike') && await evalJs(state(2, 'Waiting')) &&
-    await evalJs(task(0)) === retry && prompts().length === 5);
+    await evalJs(task(0)) === retry && prompts().length === 6);
   await edit(0, 'Add a longer toe lift.');
   await waitFor(pending(0) + ' && ' + task(0) + ' !== ' + q(retry), { label: 'a replacement for the running Animator' });
   const afterEdit = prompts();
   check('editing a running assignment sends one new brief and keeps dependent work queued',
-    afterEdit.length === 6 && afterEdit.at(-1).startsWith('Role - Animator ') && afterEdit.at(-1).includes('Add a longer toe lift.') &&
+    afterEdit.length === 7 && afterEdit.at(-1).startsWith('Role - Animator ') && afterEdit.at(-1).includes('Add a longer toe lift.') &&
     await evalJs(task(1)) === audioId && await evalJs(state(2, 'Waiting')) &&
     (await textOf(step(2) + ' .step-revision'))?.includes('heel strike'));
 
@@ -608,7 +817,7 @@ async function reviseLiveBuild() {
   check('the stale Gameplay job and both Animator retries stopped, along with the independent job on cancellation',
     stopped.filter(name => name === 'Animator').length === 2 && stopped.includes('Gameplay') && stopped.includes('Sound designer'), stopped.join(', '));
   check('cancelling preserves project files and the queued Playtester never starts',
-    readFileSync(join(projectDir, 'motion.ts'), 'utf8') === script && prompts().length === 6);
+    readFileSync(join(projectDir, 'motion.ts'), 'utf8') === script && prompts().length === 7);
   await click('[data-page="director"]');
   await waitFor('!!document.querySelector(".make-brand")');
 }
@@ -669,7 +878,7 @@ const run = async () => {
   await shot('00-director');
   // Exercise demo viewers before a project is selected.
   const tabs = await evalJs('Array.from(document.querySelectorAll("nav [data-page]")).map((e) => e.textContent.trim())');
-  check('the stage offers the preview tabs', tabs.join('|') === 'Director|Command deck|Game map|Playtests|Direct chat|Prompt library|3D models|Rig & animation|Sprite sheets|Shader lab|Code', tabs.join(', '));
+  check('the stage offers the preview tabs', tabs.join('|') === 'Director|Game pieces|Command deck|Game map|Playtests|Direct chat|Prompt library|3D models|Rig & animation|Sprite sheets|Shader lab|Post-processing|Code', tabs.join(', '));
 
   await click('[data-page="3d"]');
   await waitFor('!!document.querySelector(".view3dstage[data-ready=\'1\']")', { label: '3D viewport', timeout: 30000 });
@@ -1152,7 +1361,6 @@ const run = async () => {
   // 14b. the shader workbench: compile, switch template and mesh, a broken
   // shader, and a save into the project folder
   await click('[data-page="shader"]');
-  await clickText('.file-browser .deck-btn', 'Create a shader');
   await waitFor('!!document.querySelector(".shpvstage[data-ready=\'1\']") && document.querySelector(".shpv").dataset.compiled === "1"', {
     label: 'shader workbench',
     timeout: 30000,
@@ -1181,13 +1389,7 @@ const run = async () => {
       shLayout.side.r <= shLayout.vw + 1 && shLayout.side.b <= shLayout.vh + 1,
     JSON.stringify(shLayout)
   );
-  // A canvas of the right size can still be blank, so the pixels are counted.
-  const countColours = () =>
-    evalJs(
-      '(() => { const c = document.querySelector(".shpvstage canvas"); const t = document.createElement("canvas"); t.width = 64; t.height = 64;' +
-        ' const g = t.getContext("2d"); g.drawImage(c, 0, 0, 64, 64); const d = g.getImageData(0, 0, 64, 64).data; const seen = new Set();' +
-        ' for (let i = 0; i < d.length; i += 4) seen.add((d[i] >> 3) + "," + (d[i + 1] >> 3) + "," + (d[i + 2] >> 3)); return seen.size; })()'
-    );
+  const countColours = async () => (await pixels('.shpvstage canvas')).colours;
   const colours = await countColours();
   check('the shader draws on the canvas', colours > 12, 'distinct colours in a 64x64 sample: ' + colours);
 
@@ -1210,7 +1412,7 @@ const run = async () => {
       '          text: document.querySelector(".shpvedit .cm-content").textContent }; })()'
   );
   check(
-    'every template compiles on the sample character',
+    'the dissolve template compiles on the sample character',
     dissolve.tpl === 'dissolve' && dissolve.mesh === 'character' && dissolve.issues === 0 && /uniform float uParam/.test(dissolve.text),
     JSON.stringify(dissolve)
   );
@@ -1376,6 +1578,9 @@ const run = async () => {
     '(() => { const t = document.querySelector(".transcript"); return !!t && t.getBoundingClientRect().height > 0; })()'
   );
   check('the conversation comes back with its messages', transcriptBack === true, String(transcriptBack));
+
+  // 14d. Save, discuss, reopen and implement individual pieces outside the Director.
+  await gamePieces(designRestored);
 
   // 15. A folder name alone does not turn a design discussion into a build.
   await pivotGameIdea();

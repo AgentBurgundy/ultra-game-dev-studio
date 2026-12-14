@@ -1,4 +1,4 @@
-import {bytes} from './briefContext.ts';
+import {bytes,shorten} from './briefContext.ts';
 import {isActive,type Job} from './specialists.ts';
 import type {Assignment} from './staffing.ts';
 import type {Links,QueueCommand} from './workflow.ts';
@@ -16,6 +16,15 @@ export function revisionSlots(items:Assignment[],slot:number){
 export function revisionTargets(items:Assignment[],links:Links,rows:Job[],command:QueueCommand,clips:boolean){
   if(command.job)return items.filter(t=>links[t.slot]===command.job);
   if(command.step)return items.filter((_,i)=>i+1===command.step);
+  if(command.roles?.length){
+    const roles=command.roles;
+    if(roles.length===1)return revisionTargets(items,links,rows,{role:roles[0]},false);
+    // A combined request must be satisfiable in full. Never silently drop
+    // a missing role or select one of two assignments with the same role.
+    if(roles.some(role=>!items.some(item=>item.role===role)))return [];
+    return items.filter(item=>roles.includes(item.role));
+  }
+  if(command.revisionSource)return [];
   const writers=items.filter(t=>!t.integration&&t.role!=='review'&&t.role!=='concept');
   if(command.role||clips){
     const role=command.role||'animation';
@@ -29,6 +38,22 @@ export function revisionTargets(items:Assignment[],links:Links,rows:Job[],comman
   const live=items.filter(t=>rows.some(j=>j.id===links[t.slot]&&isActive(j)));
   if(live.length===1&&!live[0].integration&&live[0].role!=='review')return live;
   return writers.length?writers:items;
+}
+
+export function exactRevision(matches:Assignment[],command:QueueCommand){
+  return matches.length===(command.roles?.length||1)&&new Set(matches.map(m=>m.role)).size===matches.length;
+}
+
+// Integration and review may be several dependency edges away. Preserve
+// acceptance criteria even if the intermediate handoffs are very short.
+export function revisionChecks(items:Assignment[],step:Assignment,revisions?:Record<number,string>){
+  if(!revisions||!(step.integration||step.role==='review'||step.role==='technical-art'))return '';
+  const notes=new Set<string>();
+  for(const item of items){
+    const note=revisions[item.slot];
+    if(note&&step.slot!==item.slot&&revisionSlots(items,item.slot).has(step.slot))notes.add(note);
+  }
+  return notes.size?'Revision criteria for verification only. Check the revised result in play within your own assignment. Report missing evidence honestly.\n'+shorten([...notes].join('\n'),2400):'';
 }
 
 export function revisionGoal(item:Assignment,feedback:string){
