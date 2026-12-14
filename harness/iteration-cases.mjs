@@ -1,7 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {appendDraft,directorAction,loadDraft,saveDraft,draftLimit} from '../ui/src/directorAction.ts';
-import {cleanAdvice,intent,planBrief} from '../ui/src/design.ts';
+import {cleanAdvice,intent,planBrief,fillDetails,saveInterviewDetails,saveDetails,getDetails} from '../ui/src/design.ts';
+import {applyJobDetails,importDetailsSpec} from '../ui/src/detailJobs.ts';
+import {conceptFiles,conceptLabel,conceptIssue} from '../ui/src/conceptArt.ts';
 import {compileBrief,parsePlan,planProblem} from '../ui/src/specialists.ts';
 import {RECIPE_BY_ID} from '../ui/src/promptdata.ts';
 import {assemble} from '../ui/src/promptassemble.ts';
@@ -17,6 +19,67 @@ import {results} from '../ui/src/searchIndex.ts';
 const scene={kind:'Scene',bytes:500,path:'Assets/Levels/Metro.unity'};
 const game={profile:{engine:'Unity',markers:[],checks:[]},entries:[scene,{kind:'Script',bytes:100,path:'Assets/Game/MetroSpawner.cs'}]};
 const state={project:true,planned:false,started:true,active:false,paused:false,pending:false};
+
+test('auto-filled details follow design decisions while manual edits, clears and other projects survive',()=>{
+  const previous=globalThis.localStorage;
+  const data=new Map([['design-20',JSON.stringify({title:'Legacy name'})],['direction-20','Keep my notes']]);
+  globalThis.localStorage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+  try{
+    fillDetails(20,{title:'Ignore',genre:'Racer',art:'Neon',notes:'Changed notes',loop:'Run a lap',planning:{release:'Web'}});
+    assert.deepEqual(getDetails(20),{title:'Legacy name',genre:'Racer',art:'Neon',loop:'Run a lap',notes:'Keep my notes'});
+    saveDetails(20,{...getDetails(20),art:'Ink',loop:''});
+    fillDetails(20,{art:'Change it',loop:'Change it',genre:'Arcade racer',platform:'x'.repeat(101)});
+    assert.equal(getDetails(20).art,'Ink');
+    assert.equal(getDetails(20).loop,undefined);
+    assert.equal(getDetails(20).genre,'Arcade racer');
+    assert.equal(getDetails(20).platform,undefined);
+    const answer=saveInterviewDetails(20,{release:'Steam',desktop:'Windows',visuals:'Pixel art',progress:'Unlocks',sdk:'Rewarded ads'});
+    assert.equal(answer.art,'Ink');
+    assert.equal(answer.platform,'Steam · Windows');
+    assert.equal(answer.planning.sdk,undefined);
+    assert.equal(answer.progression,'Unlocks');
+    const project={id:21,name:'Docks'};
+    const spec=importDetailsSpec(project,game,'test',null);
+    assert.equal(spec.role,'import');
+    assert.match(spec.prompt,/Read only/);
+    assert.match(spec.prompt,/<<<DETAILS>>>/);
+    const imported={id:501,started:20,status:'review',spec,reply:'Read the scripts.\n<<<DETAILS>>>{"title":"Night Ferry","loop":"Transport cargo","art":"Rain","planning":{"sdk":"Both ad formats"}}'};
+    applyJobDetails(20,imported);
+    assert.equal(getDetails(20).title,'Legacy name');
+    applyJobDetails(21,{...imported,status:'running'});
+    assert.equal(getDetails(21).title,undefined);
+    applyJobDetails(21,imported);
+    assert.deepEqual(getDetails(21),{title:'Night Ferry',loop:'Transport cargo',art:'Rain',notes:''});
+    const plan={...imported,id:502,started:21,spec:{...spec,role:'orchestrator'},reply:JSON.stringify({
+      details:{title:'Last Crossing',genre:'Adventure'},tasks:[{role:'code',goal:'Create docks',scope:'Assets/Docks'}]})};
+    applyJobDetails(21,plan);
+    applyJobDetails(21,imported);
+    assert.equal(getDetails(21).title,'Last Crossing');
+    fillDetails(21,{title:'Harbor'});
+    applyJobDetails(21,{...plan,id:503});
+    assert.equal(getDetails(21).title,'Harbor');
+  }finally{globalThis.localStorage=previous}
+});
+
+test('each named concept has a safe independent path, a review label and a distinct delivery',()=>{
+  const subjects=['Hero','Market Guard','Sky/bridge','../../Rival.png','Dock','Airship','Water Tower','Ferry','HERO.png','market-guard'];
+  const plan={id:9,spec:{project_id:2,prompt:'',engine:'Unity'},reply:JSON.stringify({tasks:[
+    {role:'concept',goal:'Design the cast and world',scope:'elsewhere',subjects},
+    {role:'code',scope:'Assets/Player',goal:'Integrate the character',dependsOn:[1]}]})};
+  const steps=schedule(plan,true);
+  const files=conceptFiles(steps[0]);
+  assert.equal(files.length,8);
+  assert.equal(files[3],'Art/References/plan-9/04-Rival.png');
+  assert.equal(conceptLabel(files[1]),'Market Guard');
+  const spec=stepSpec(plan,steps[0],[],'/game',game,'',[]);
+  assert.match(spec.prompt,/separate original PNG/);
+  for(const file of files)assert.ok(spec.prompt.includes(file));
+  assert.match(conceptIssue(files,{references:files.slice(0,7),distinct:7}),/Ferry/);
+  assert.match(conceptIssue(files,{references:files,distinct:7}),/identical/);
+  assert.equal(conceptIssue(files,{references:files,distinct:8}),'');
+  const revised=conceptFiles(schedule(plan,true,[],{revision:1})[0]);
+  assert.equal(revised[0],'Art/References/plan-9/revision-1/01-Hero.png');
+});
 
 test('the gameplay animation preset dispatches on an existing rig and the live Animator gets the same principles',()=>{
   const recipe=RECIPE_BY_ID['gameplay-animation'];

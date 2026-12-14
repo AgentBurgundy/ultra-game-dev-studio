@@ -137,7 +137,13 @@
 .concept-sheets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:8px;margin-top:13px}
 .concept-sheets button{border:1px solid #ffffff14;background:#10111a;color:#bcbbd2;border-radius:10px;padding:0;overflow:hidden;height:clamp(128px,32vh,380px);cursor:zoom-in}
 .concept-sheets button:hover{border-color:#bca4fc}
-.concept-sheets img{width:100%;height:100%;object-fit:contain;display:block}
+.concept-sheets button{display:flex;flex-direction:column;align-items:stretch}
+.concept-sheets:has(button:nth-child(4)){grid-template-columns:repeat(auto-fit,minmax(min(164px,100%),1fr));max-height:min(52vh,480px);overflow:auto}
+.concept-sheets:has(button:nth-child(4)) button{height:clamp(144px,22vh,208px)}
+.concept-sheets img{width:100%;flex:1;min-height:0;object-fit:contain;display:block}
+.concept-sheets button>span:last-child{display:block;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;padding:8px 11px;text-align:left;font-size:12px;font-weight:600;color:#ece9ff;background:#1e1d30}
+.concept-target{display:flex;align-items:center;gap:10px;font-size:12px;color:#ccc6e0;margin:10px 0}
+.concept-target select{min-width:0;max-width:70%;padding:7px 10px;background:#161624;color:#eeeaff;border:1px solid #39384c;border-radius:8px}
 .concept-review textarea{resize:vertical;min-height:50px;max-height:150px;display:block;background:#10111a;color:#eeeaff;border:1px solid #39384c;border-radius:9px;width:100%;padding:10px 12px;font:13px/1.45 var(--sans)}
 .concept-review>footer{margin-top:10px;justify-content:flex-end;flex-wrap:wrap}
 .concept-review>footer .launch,.concept-review>footer .deck-btn{min-height:34px;height:auto;width:auto;font-size:12px;padding:8px 13px}

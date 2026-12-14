@@ -1,4 +1,5 @@
 import {providedPrefix} from './attachments.ts';
+import {conceptFiles,subjectNames} from './conceptArt.ts';
 import {clipBoundary,clipSteps,type ClipOrder} from './animationWork.ts';
 import {motionIntegration,motionPlayback,motionReview} from './motionDirection.ts';
 import {withCinematics} from './cinematics.ts';
@@ -38,7 +39,7 @@ export function taskSummary(t:Step){
   const first=concise(t.goal,500);
   if(safe(first))return first;
   return ({
-    concept:'Draw a reference sheet to guide the shapes, colors and materials.',
+    concept:'Create individual references for the characters, props and locations.',
     'model-3d':'Turn the approved designs into game-ready 3D models.',
     textures:'Draw the animation frames and define how they play in the game.',
     review:'Play the build, capture screenshots and check for broken interactions.',
@@ -134,9 +135,11 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
   const result:Step[]=[];
   const remap=new Map<number,number>();
   if(art){
+    const subjects=subjectNames(sheets.flatMap(t=>t.subjects??[]));
     result.push({role:'concept',scope:'Art/References/plan-'+plan.id+(options.revision?'/revision-'+options.revision:''),dependsOn:[],
-      summary:sheets[0]?.summary,
-      goal:sheets.map(t=>t.goal).join(' ').slice(0,2450)||'Generate a reference sheet for the main character and game world. Establish silhouettes, palette, proportions, materials and scale for the production team.'});
+      summary:subjects.length?'Create '+subjects.length+(subjects.length===1?' concept image.':' individual concept images.'):sheets[0]?.summary,
+      ...(subjects.length?{subjects}:{}),
+      goal:sheets.map(t=>t.goal).join(' ').slice(0,2450)||'Generate separate reference images for the requested subjects. Establish silhouettes, palette, proportions, materials and scale for the production team.'});
     raw.forEach((t,i)=>{if(t.role==='concept')remap.set(i+1,1)});
   }
   for(const role of assets){
@@ -427,7 +430,8 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
     review&&has('interface')?'Test HUD legibility, state updates and menu inputs in the running build. Capture the HUD over the busiest action.':'',
     has('post-process')?(review?'Compare the same scene with post-processing enabled and disabled. Check readability and frame cost.':wiring?'Connect the post-processing pass with resize, cleanup and low-cost toggle. Preserve UI clarity.':''):'',
     role==='post-process'?'Leave the renderer entry point untouched. Provide a standalone module, renderer requirements and integration instructions.':'',
-    role==='concept'?'Write final images only in '+scope+'/. This overrides proposed paths. Leave previous versions intact and list all final paths.':
+    role==='concept'?'Write final images only in '+scope+'/. This overrides proposed paths. Leave previous versions intact and list all final paths.'+
+      (step.subjects?.length?' Create one distinct PNG at least 256 pixels per side at each exact path. Filenames identify the subjects. '+JSON.stringify(conceptFiles(step)):' Use a different descriptive filename per subject.'):
       references.length?'Open the approved references before production. These paths supersede proposed concept paths: '+JSON.stringify(references):'',
     wiring&&unityEngine(engine)?'Import finished art into Assets without removing the originals. Preserve GUIDs. Own the playable Unity scene, build settings, project manifests and build scripts within scope. Produce and verify the requested player now. Report BLOCKED: if build tools, licensing or imports prevent it.':'',
     wiring?'You own final integration within your scope. Confirm every required module and asset is reachable from the entry point and survives a fresh start. Check live feedback, state changes and retry. If a required runtime artifact is absent, identify the responsible task and return BLOCKED: instead of silently substituting a placeholder.':

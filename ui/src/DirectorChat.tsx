@@ -2,7 +2,8 @@ import {ProvidedArt,SentFiles,useAttachments} from './AttachmentTray';
 import {isArt} from './attachments';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {Artwork,Banner,brandDraft,type Branding} from './branding';
-import {fields,keys,getDetails,saveDetails,intent,type Details,type Key} from './design';
+import {detailsEvent,fields,keys,getDetails,parseReply,saveDetails,saveInterviewDetails,intent,type DetailChange,type Details,type Key} from './design';
+import {finished} from './workflow';
 import {buildEngine,requestedEngine,saveEngine,seedAnswers,readInterview,type Answers,type Interview} from './planning';
 import {hasGame,nextSteps} from './iteration';
 import {appendDraft,draftLimit} from './directorAction';
@@ -64,6 +65,16 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const [open,setOpen]=useState(()=>localStorage.getItem('details-open')!=='no');
   const [confirmClear,setConfirm]=useState(false);
   const [undo,setUndo]=useState<Details>();
+  const [filled,setFilled]=useState(0);
+  useEffect(()=>{
+    const filledIn=(event:Event)=>{
+      const change=(event as CustomEvent<DetailChange>).detail;
+      if(change.id!==id)return;
+      setDetails(change.after);setUndo(change.before);setFilled(change.changed.length);setSaveError('');
+    };
+    window.addEventListener(detailsEvent,filledIn);
+    return ()=>window.removeEventListener(detailsEvent,filledIn);
+  },[id]);
   const [saved,setSaved]=useState(false);
   const scroll=useRef<HTMLDivElement>(null);
   const composer=useRef<HTMLTextAreaElement>(null);
@@ -75,6 +86,9 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const review=builds.pending;
   const current=builds.active?builds.board.rows.find(j=>j.id===builds.active!.id):review??builds.paused;
   const specialists=builds.board.running;
+  const lastImport=builds.board.rows[0]?.spec.role==='import'?builds.board.rows[0]:undefined;
+  const incompleteImport=lastImport&&!specialists.some(j=>j.id===lastImport.id)&&
+    (!finished(lastImport)||!Object.keys(parseReply(lastImport.reply).suggestions??{}).length);
   const teamStatus=specialists.some(j=>j.approvals.length)?'Waiting for permission':
     specialists.length===1?roleOf(specialists[0].spec.role).name+' working':
     specialists.length?specialists.length+' specialists working':current?.status==='review'?'Checking the build':'Planning';
@@ -122,7 +136,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
     }
   },[project,lines,d.selected,d.busy]);
   const suggest=lines[lines.length-1]?.suggestions;
-  const changes=keys.filter(k=>suggest?.[k]&&details[k]?.trim()!==suggest[k]);
+  const changes=keys.filter(k=>suggest?.[k]&&details[k]?.trim()!==suggest[k]?.trim());
   const title=details.title?.trim()||project?.name||'Untitled game';
   const toggle=(show:boolean)=>{setOpen(show);localStorage.setItem('details-open',show?'yes':'no')};
   useEffect(()=>{if(review){if(!draft)composer.current?.blur();showReview();refresh()}},[review?.id,!!interview]);
@@ -145,7 +159,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   },[draft,open,!!interview]);
   useEffect(()=>{if(!d.busy&&!confirmClear&&!review)composer.current?.focus()},[d.busy,confirmClear,!!interview]);
   function save(next:Details){
-    setDetails(next);setUndo(undefined);
+    setDetails(next);setUndo(undefined);setFilled(0);
     try{saveDetails(id,next);setSaved(true);setSaveError('')}
     catch{setSaveError('Could not save these details. Check local storage.')}
   }
@@ -166,10 +180,10 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   }
   function finishInterview(a:Answers){
     const {engine:choice='Auto',...planning}=a;
-    const next={...details,planning};
-    try{saveEngine(id,choice);saveDetails(id,next)}
+    let next:Details;
+    try{saveEngine(id,choice);next=saveInterviewDetails(id,planning)}
     catch{setSaveError('Could not save the game plan.');return}
-    setEngine(choice);setDetails(next);setSaved(true);setSaveError('');setUndo(undefined);
+    setEngine(choice);setDetails(next);setSaved(true);setSaveError('');setUndo(undefined);setFilled(0);
     endInterview();
     if(interview?.mode==='ask'){
       if(!d.selected||discuss){setNotice('Game plan saved. Check your chat settings to send the request.');return}
@@ -219,6 +233,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
           <div className="director-cover"><Banner art={art}/></div>
           <div className="director-kicker">{art.icon&&<img src={art.icon} alt=""/>}{project?title:'New concept'}</div>
           <h1>{existing?'What should we improve next?':details.pitch?'Where should we take it next?':'What game do you want to make?'}</h1>
+          {incompleteImport&&<p role="status">Project opened. The review returned no game details. <button className="deck-btn" onClick={()=>showActivity(lastImport.id)}>View task</button></p>}
           {existing&&index?<p className="project-facts"><span>{actual==='Auto'?'Existing game':actual}</span>
             <span>{index.entries.length.toLocaleString()}{index.truncated?'+':''} files</span>
             <span>{fileCount} art assets</span><span>{index.profile.checks.length} checks found</span></p>:
@@ -322,7 +337,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
         <div className="details-pair">{edit('genre')}{edit('platform')}</div>
         {keys.slice(3).map(edit)}
       </div>
-      <div className="details-footer" role="status">{saveError||<><Icon d={ICONS.check}/>{saved?'Saved locally':'Changes save automatically'}</>}
+      <div className="details-footer" role="status">{saveError||<><Icon d={ICONS.check}/>{specialists.some(j=>j.spec.role==='import')?'Director is reading the project…':filled?'Director updated '+filled+(filled===1?' field':' fields'):saved?'Saved locally':'Director fills details · Your edits take priority'}</>}
         {undo&&<button className="deck-btn" onClick={()=>save(undo)}>Undo</button>}
       </div></>}
     </aside>}

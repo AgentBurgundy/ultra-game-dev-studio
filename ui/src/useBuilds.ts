@@ -1,6 +1,8 @@
 import {providedPrefix,saveInputs} from './attachments';
 import {animationBuildProblem,clipBoundary,clipOrder,clipProblem,freshClips,type UnityTarget} from './animationWork';
 import {motionPlan} from './motionDirection';
+import {applyJobDetails} from './detailJobs';
+import {conceptFiles,conceptIssue,conceptLimit} from './conceptArt';
 import {sceneDirective,sceneRequest,sceneBoundary} from './cinematicIntent';
 import {readShots,sceneRoot} from './cinematics';
 import {hasGame,existingWork,iterationGuide,playtestEvidence} from './iteration';
@@ -56,7 +58,7 @@ async function checkSheets(id:number,index:GameIndex,scope:string,panels?:string
   const verified:string[]=[];
   const hashes:string[]=[];
   const paths=panels??targetFiles(index,scope).filter(path=>!/^\/revision-\d+\//i.test(path.slice(scope.length))).sort();
-  for(const path of paths.filter(p=>/\.(?:png|webp|jpe?g)$/i.test(p)).slice(0,panels?12:6)){
+  for(const path of paths.filter(p=>/\.(?:png|webp|jpe?g)$/i.test(p)).slice(0,conceptLimit)){
     try{
       const bytes=await call<ArrayBuffer>('read_asset',{projectId:id,path});
       const image=await createImageBitmap(new Blob([bytes]));
@@ -69,6 +71,11 @@ async function checkSheets(id:number,index:GameIndex,scope:string,panels?:string
     }catch{ /* skip broken or unsupported images */ }
   }
   return {references:verified,fingerprint:JSON.stringify([verified,hashes]),distinct:new Set(hashes).size};
+}
+async function checkConcept(id:number,index:GameIndex,step:{scope:string;subjects?:string[]}){
+  const expected=conceptFiles(step);
+  const files=await checkSheets(id,index,step.scope,expected.length?expected:undefined);
+  return {...files,issue:conceptIssue(expected,files)};
 }
 async function checkScene(projectId:number,role:string,plan:number,index:GameIndex){
   const root=sceneRoot(plan);
@@ -177,8 +184,8 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const artist=board.rows.find(j=>j.id>latest.id&&j.spec.role==='concept'&&j.spec.scope===sheet.scope);
     if(!artist||isActive(artist)||artist.tree&&!artist.applied)return;
     let live=true;
-    void checkSheets(project.id,index,sheet.scope).then(files=>{
-      if(!live||!files.references.length||get(latest)!==run||run.active||run.review)return;
+    void checkConcept(project.id,index,sheet).then(files=>{
+      if(!live||files.issue||get(latest)!==run||run.active||run.review)return;
       run.links[sheet.slot]=artist.id;
       present(run,latest,files);
     });
@@ -222,7 +229,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const run=get(plan);
     const step=steps(plan,run).find(t=>t.slot===slot);
     if(!step||run.complete||run.deciding)throw Error('This task is no longer available.');
-    if(step.role==='concept')throw Error('Review the reference sheet or stop the team to pause art production.');
+    if(step.role==='concept')throw Error('Review the concept art or stop the team to pause art production.');
     const linked=run.links[slot];
     const rows=linked?await board.refresh():board.rows;
     const child=rows?.find(j=>j.id===linked&&j.spec.project_id===run.project&&j.spec.role===step.role);
@@ -271,6 +278,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const requested=new Set<number>();
     const recovery=new Map<number,string>();
     const attempted=new Set<number>();
+    let detailsChecked=false;
     try{
       while(!run.stopped){
         const rows=await board.refresh();
@@ -287,6 +295,10 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
         const mismatch=unityPlanIssue(parent.spec.engine,items);
         if(mismatch)throw Error(mismatch);
         if(run.testOnly&&items.some(t=>t.role!=='review'))throw Error('This was a playtest request. I declined an unexpected implementation step.');
+        if(!detailsChecked&&!run.testOnly){
+          detailsChecked=true;
+          try{applyJobDetails(p.id,parent)}catch{board.setError('Could not save game details. Check local storage.')}
+        }
         if(run.planOnly)return;
         if(retry){
           if(!run.linked)run.links=findLinks(parent,items,rows,run.links);
@@ -324,12 +336,12 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
           // Wait for the artist to finish checking and revising the full sheet set.
           if(isActive(artist)){await delay();continue}
           if(run.review!=='approved'){
-            const files=await checkSheets(p.id,await inspect(p),items[sheet].scope);
+            const files=await checkConcept(p.id,await inspect(p),items[sheet]);
             if(run.stopped)return;
-            if(files.references.length){present(run,parent,files);return}
+            if(!files.issue){present(run,parent,files);return}
             delete run.links[items[sheet].slot];
             if(blockedReport(artist))throw Error('Concept artist paused. '+artist.reply.trim().slice(0,360));
-            throw Error('No readable reference sheet was found in '+items[sheet].scope+'. Check image generation and continue to retry.');
+            throw Error(files.issue);
           }
           // The developer approved a verified artifact even if Studio closed
           // before the artist could send its final message.
@@ -356,8 +368,8 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
         const index=await inspect(p);
         if(run.stopped)return;
         if(artist&&run.review==='approved'){
-          const files=await checkSheets(p.id,index,items[sheet].scope);
-          if(!files.references.length)throw Error('The approved reference sheet is missing. Restore it before continuing.');
+          const files=await checkConcept(p.id,index,items[sheet]);
+          if(files.issue)throw Error(files.issue);
           if(files.fingerprint!==run.fingerprint){present(run,parent,files);return}
         }
         const engine=parent.spec.engine==='Auto'?index.profile.engine:parent.spec.engine;
@@ -430,7 +442,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
         if(children.every(finished)){run.complete=true;return;}
         const step=items[i];
         const previous=step.dependsOn.map(n=>children[n-1]!);
-        const assignment=step.role==='concept'&&run.feedback?{...step,goal:step.goal+'\nRevise the previous design. Open '+JSON.stringify(run.prior)+' and preserve those originals. Developer feedback:\n'+run.feedback}:step;
+        const assignment=step.role==='concept'&&run.feedback?{...step,goal:step.goal+'\nRevise the previous design. Open '+JSON.stringify(run.prior)+' and preserve those originals. Deliver a complete new set. Copy unmodified subjects unchanged into the new folder and regenerate only the requested images. Developer feedback:\n'+run.feedback}:step;
         const earlier=run.links[step.slot];
         const resumeBrief=recovery.get(earlier);
         const spec=stepSpec(parent,assignment,previous,p.path,index,direction(getDetails(p.id)),run.references,run.iteration,resumeBrief,!!run.clips);
@@ -488,11 +500,11 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const sheet=steps(plan,run).find(t=>t.role==='concept')!;
     run.deciding=true;render();
     try{
-      const files=await checkSheets(project.id,await inspect(project),sheet.scope);
-      if(!files.references.length)throw Error('The sheet is no longer readable. Restore it and retry.');
+      const files=await checkConcept(project.id,await inspect(project),sheet);
+      if(files.issue)throw Error(files.issue);
       if(files.fingerprint!==run.fingerprint){
         present(run,plan,files);
-        throw Error('The artwork changed. Please review the updated sheet.');
+        throw Error('The artwork changed. Please review the updated images.');
       }
       const artist=board.rows.find(j=>j.id===run.links[sheet.slot]);
       if(artist&&isActive(artist)){
@@ -616,7 +628,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
       sceneBoundary(cinematics),
       iteration&&'For changes to gameplay, integrate into the existing entry point, refresh the requested build and finish with a regression playtest.',
       references.length?'The developer provided approved concept art and excluded concept generation. Skip the concept artist and use these images as the visual source of truth. Retain the originals. '+JSON.stringify(references):
-      artwork?'Start with a 2D concept sheet for the project.':'Reuse existing art and preserve working files. Skip new art production unless requested.',
+      artwork?'Start with individual 2D references. List each character, enemy type, key prop and location needed for this slice in the concept task’s subjects array. Each subject gets a separate image.':'Reuse existing art and preserve working files. Skip new art production unless requested.',
       'For parallel work give independent tasks separate, non-overlapping folders or files. Depend only on actual prerequisites. Reserve changes to shared entry points for integration.',
       post&&'Post-processing is handled by a dedicated specialist. Leave an integration point in the render loop.',
       ui&&'Include a dedicated interface task before gameplay integration. The UI designer implements the HUD, start and pause menus, player feedback and retry flow. The final gameplay task connects the UI to live game state.',

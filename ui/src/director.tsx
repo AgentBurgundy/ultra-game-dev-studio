@@ -1,4 +1,5 @@
 import {providedPrefix} from './attachments';
+import {conceptLabel} from './conceptArt';
 import {useRef,useState} from 'react';
 import {modelStatus,roleKey} from './modelRouting';
 import {CopyText} from './CopyText';
@@ -41,6 +42,7 @@ export function ChangeReview({job,refresh}:{job:Job;refresh:()=>void}){
 export function ConceptReview({job,builds}:{job:Job;builds:Builds}){
  const run=builds.get(job);
  const [comment,setComment]=useState('');
+ const [subject,setSubject]=useState('');
  const [error,setError]=useState('');
  const [zoom,setZoom]=useState('');
  const dialog=useRef<HTMLDialogElement>(null);
@@ -54,18 +56,25 @@ export function ConceptReview({job,builds}:{job:Job;builds:Builds}){
  };
  return <section className="concept-review" aria-label="Review concept art">
    <header><Portrait role="concept" size={32}/><div><strong>Review concept art</strong>
-     <small>{taskTitle(job)} · Version {(run.revision||0)+1}</small></div></header>
+     <small>{taskTitle(job)} · {run.references.length} {run.references.length===1?'image':'images'} · Version {(run.revision||0)+1}</small></div></header>
    {run.feedback&&<p>Requested changes · {run.feedback}</p>}
    <div className="concept-sheets" key={run.fingerprint}>
      {run.references.map(path=><button type="button" key={path} title={'Enlarge '+path} onClick={()=>{setZoom(path);dialog.current?.showModal()}}>
        <Picture id={run.project} path={path}/>
+       <span>{conceptLabel(path)}</span>
      </button>)}
    </div>
-   <p>Production is paused for your review. Select a sheet to enlarge it.</p>
+   <p>Select an image to enlarge it. Approve the set to start production.</p>
+   {run.references.length>1&&<label className="concept-target">Feedback for
+     <select value={subject} disabled={busy} onChange={e=>setSubject(e.target.value)}>
+       <option value="">Entire set</option>
+       {run.references.map(path=><option key={path} value={path}>{conceptLabel(path)}</option>)}
+     </select>
+   </label>}
    {offerHud&&<label className="hud-option"><input type="checkbox" checked={!!hud} disabled={busy} onChange={e=>builds.setHud(job,e.target.checked)}/>Add a Pixel artist for HUD icons only</label>}
    <textarea aria-label="Concept feedback" placeholder="What should the artist change?" rows={2} maxLength={1800} value={comment} onChange={e=>setComment(e.target.value)}/>
    <footer>
-     <button className="deck-btn" disabled={busy||!comment.trim()} onClick={()=>decide(comment)}>Request changes</button>
+     <button className="deck-btn" disabled={busy||!comment.trim()} onClick={()=>decide(subject&&run.references.includes(subject)?'Change only '+subject.split('/').pop()+'. '+comment:comment)}>Request changes</button>
      <button className="launch" disabled={busy||!!comment.trim()} onClick={()=>decide()}>Approve &amp; continue</button>
    </footer>
    {error&&<p role="alert">{error}</p>}

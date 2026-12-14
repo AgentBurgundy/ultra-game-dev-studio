@@ -8,7 +8,7 @@ import {directorAction,loadDraft,saveDraft} from './directorAction';
 import {jobLabel,stepName,taskSummary} from './workflow';
 import {characterEvidence} from './characterEvidence';
 import {activityReply} from './activity';
-import {canDelegate,cleanAdvice,conversation,direction,parseReply,resumeToken,type Details,type Line} from './design';
+import {canDelegate,cleanAdvice,conversation,direction,fillDetails,parseReply,resumeToken,type Details,type Line} from './design';
 import {roleOf} from './specialists';
 import type {AgentStatus,ConnectInfo,Project,PromptOutcome} from './types';
 
@@ -301,6 +301,10 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       }
       const reply=parseReply(raw);
       if(!reply.text)throw Error('The provider returned no text ('+result.stop_reason+'). Retry or choose another provider.');
+      if(result.stop_reason==='end_turn'&&reply.suggestions){
+        try{fillDetails(id,reply.suggestions)}
+        catch{setError('Could not save the Director’s game details. Check local storage.')}
+      }
       setFiles([]);
       update({provider,draft:'',lines:[...lines,reply]});
       if(result.stop_reason!=='end_turn')setError('Reply interrupted ('+result.stop_reason+'). Ask the Director to continue.');

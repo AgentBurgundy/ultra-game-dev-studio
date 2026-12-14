@@ -1,5 +1,6 @@
 import {Banner,type Branding} from './branding';
-import {direction,getDetails} from './design';
+import {direction,getDetails,parseReply,saveDetails} from './design';
+import {applyJobDetails} from './detailJobs';
 import {saveEngine,buildEngine} from './planning';
 import type {Builds} from './useBuilds';
 import {jobLabel,taskTitle,testContext} from './workflow';
@@ -57,6 +58,11 @@ export function useBoard(pid:number|null, onDone:()=>void) {
    return ()=>{open=false;seq.current++};
  },[pid]);
  const rows=jobs.filter(j=>j.spec.project_id===pid);
+ const profileJob=rows.find(j=>j.status==='review'&&(j.spec.role==='orchestrator'||j.spec.role==='import'));
+ useEffect(()=>{
+   if(!pid||!profileJob)return;
+   try{applyJobDetails(pid,profileJob)}catch{setError('Could not save the game details. Check local storage.')}
+ },[pid,profileJob?.id]);
  const running=rows.filter(isActive);
  useEffect(()=>{
    if(!running.length)return;
@@ -95,7 +101,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
  const [rawNotes,setNotes]=useState(()=>localStorage.getItem('direction-'+project?.id)??'');
  const [engine,setEngine]=useState(()=>localStorage.getItem('engine-'+project?.id)??'Auto');
  const details=getDetails(project?.id??0);
- const notes=direction({...details,notes:rawNotes});
+ const notes=direction(details);
  const actual=buildEngine(engine,details.planning,profile.engine);
  const artReview=builds.pending&&Object.values(builds.get(builds.pending).links);
  const label=(j:Job)=>builds.missingOutput(j.id)?'Missing output':jobLabel(j,j.spec.role==='concept'&&artReview?.includes(j.id));
@@ -138,7 +144,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
      <div className="hero-buttons">
       <button className="launch" onClick={()=>compose()}><Icon d={ICONS.plus} size={17}/>{project?'New task':'Add a project'}</button>
       {!project&&<button className="deck-btn" onClick={openImport}>Import game</button>}
-      {project&&<button className="deck-btn" onClick={()=>setSheet({kind:'brief'})}><Icon d={settings}/>Game brief</button>}
+      {project&&<button className="deck-btn" onClick={()=>{setNotes(details.notes??'');setSheet({kind:'brief'})}}><Icon d={settings}/>Game brief</button>}
      </div>
    </div></div>
    {!sheet&&warning}
@@ -181,7 +187,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
        <label>Specialist spend limit in USD<input type="number" min="0" step="0.1" value={budget} onChange={e=>setBudget(e.target.value)} placeholder="No limit"/></label>
        <p>Blocks new specialist launches once recorded estimates reach the limit or a turn is unpriced. In-flight tasks can exceed it. Leave blank to disable.</p>
        <p>Detected files and folders</p><div className="markers">{profile.markers.length?profile.markers.map(f=><code key={f}>{f}</code>):'No known project markers yet'}</div>
-       <div className="deck-actions"><button className="launch" onClick={()=>{localStorage.setItem('budget-'+project?.id,budget);localStorage.setItem('direction-'+project?.id,rawNotes);saveEngine(project!.id,engine);close()}}>Save brief</button></div>
+       <div className="deck-actions"><button className="launch" onClick={()=>{localStorage.setItem('budget-'+project?.id,budget);saveDetails(project!.id,{...getDetails(project!.id),notes:rawNotes});saveEngine(project!.id,engine);close()}}>Save brief</button></div>
      </div>}
      {sheet?.kind==='task'&&project&&<LaunchForm git={git} initial={sheet.draft} {...{project,agents,profile,notes,models,rows,starting}} engine={actual}
        launch={async (s,isolate)=>{if(starting)return;setStarting(true);try{
@@ -204,7 +210,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
        {selected.tree&&<ChangeReview key={'patch'+selected.id} job={selected} refresh={()=>{void board.refresh();refresh()}}/>}
        {planning?<DirectorPlan key={selected.id} job={selected} builds={builds}/>:isActive(selected)?
         <ActivityDetails key={selected.id} job={selected}/>:<>
-         {selected.reply&&<div className="deck-reply"><Markdown text={selected.reply}/></div>}
+         {selected.reply&&<div className="deck-reply"><Markdown text={selected.spec.role==='import'?parseReply(selected.reply).text:selected.reply}/></div>}
          {!!selected.progress?.updated&&<details><summary>Activity history</summary><ActivityDetails key={selected.id} job={selected}/></details>}
        </>}
        {selected.outcome&&<p>{selected.outcome.model} · {selected.outcome.input_tokens.toLocaleString()} in / {selected.outcome.output_tokens.toLocaleString()} out · {selected.outcome.cost_usd===null?'Unpriced':usd(selected.outcome.cost_usd)+' est.'}</p>}

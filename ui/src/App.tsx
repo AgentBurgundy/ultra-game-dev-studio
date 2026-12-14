@@ -15,6 +15,7 @@ import {builtinNames,useProviderSetup} from './providerSetup';
 import {GameMap} from './gamemap';
 import {Playtests} from './playtest';
 import {ImportGame} from './importgame';
+import type {Spec} from './specialists';
 import {call,type GameIndex,type Adapter,type Draft,type Check,type Route} from './game';
 import './game.css';
 import {TeamReview} from './teamreview';
@@ -235,9 +236,17 @@ export default function App(){
     if(switching||director.busy||pending||Object.values(channels).some(c=>c.busy)){setError('Finish or stop the active chat before importing.');return}
     setImport(true)
   };
-  const imported=async(p:Project,d?:Draft,issue?:string)=>{
+  const [importReview,setImportReview]=useState<Spec>();
+  useEffect(()=>{
+    if(!importReview)return;
+    setImportReview(undefined);
+    if(importReview.project_id!==pid)return;
+    void board.launch(importReview).catch(e=>setError('Imported the project. The Director could not start the review. '+String(e)));
+  },[pid,importReview]);
+  const imported=async(p:Project,d?:Draft,issue?:string,profile?:Spec)=>{
     setImport(false);setProjects(old=>[p,...old.filter(x=>x.id!==p.id)]);
     if(p.id!==pid){if(!await switchProject(p.id))return}else refresh();
+    setImportReview(profile);
     if(issue)setError(issue);
     if(d)assign(d);else setTab('director');
   };
@@ -443,7 +452,9 @@ export default function App(){
         </>}
       </main>
     </div>
-    {showImport&&<ImportGame projects={projects} agents={agents} close={()=>setImport(false)} done={imported}/>}
+    {showImport&&<ImportGame projects={projects} agents={agents} close={()=>setImport(false)} done={imported}
+      director={director.selected&&(director.selected.catalogReady||director.selected.auth?.startsWith('signed in')||director.selected.auth==='configured')?
+        {provider:director.selected,model:director.thread.model||null}:undefined}/>}
     {showNew&&<NewProjectDialog onClose={()=>{director.cancelCreation();setShowNew(false)}} onCreated={created}/>}
   </div></Motion.Provider>;
 }

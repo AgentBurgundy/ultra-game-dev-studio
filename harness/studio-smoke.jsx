@@ -8,7 +8,8 @@ import {TeamModels} from '../ui/src/TeamModels';
 import {Connections} from '../ui/src/Connections';
 import {builtinNames,canDiscover,hostTool,loginCommand,ollamaTunnel,tunnelUrl} from '../ui/src/providerSetup';
 import {chooseModel} from '../ui/src/modelRouting';
-import {DirectorPlan} from '../ui/src/director';
+import {ConceptReview,DirectorPlan} from '../ui/src/director';
+import {getDetails} from '../ui/src/design';
 import {strict as assert} from 'node:assert';
 import {useAttachments} from '../ui/src/AttachmentTray';
 import {Composer} from '../ui/src/stage';
@@ -272,6 +273,69 @@ async function stopScenario(style){
   assert.deepEqual(remaining.map(t=>t.role),['shaders','code','review']);
   assert.deepEqual(remaining[1].dependsOn,[1]);
 }
+async function designScenario(){
+  storage.clear();
+  const agents=[{id:'p',name:'Demo',installed:true,auth:'signed in'}];
+  const rows=[];
+  const local={...index,profile:{...index.profile,markers:['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json']}};
+  const subjects=['Hero','Market Guard','Merchant','Door','Lantern','Market','Temple'];
+  const data={details:{loop:'Collect tokens and trade them for rides.'},tasks:[
+    {role:'concept',scope:'Art/References',goal:'Draw separate images.',subjects},
+    {role:'code',scope:'Assets/Jump.cs',goal:'Integrate references.',dependsOn:[1]},
+    {role:'review',scope:'',goal:'Check the fair.',dependsOn:[2]},
+  ]};
+  const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
+    const j={id:rows.length+1,started:Math.floor(Date.now()/1000),status:'review',approvals:[],models:[],spec,
+      reply:spec.role==='orchestrator'?JSON.stringify(data):spec.role==='review'?'PASS: loop tested':'done'};
+    rows.unshift(j);return j;
+  }};
+  let listener;
+  globalThis.createImageBitmap=async()=>({width:512,height:512,close(){}});
+  globalThis.window={__TAURI__:{event:{listen:async(_,fn)=>{listener=fn;return()=>{}}},core:{invoke:async(cmd,args)=>{
+    if(cmd==='director_connect')return {session_id:'s'};
+    if(cmd==='acp_prompt'){
+      const text='Welcome to the fair.\n<<<DETAILS>>>{"title":"Ice Fair","art":"Ink"}';
+      listener({payload:{agentId:'director',projectId:14,kind:'agent_message_chunk',update:{content:{text}}}});
+      return {stop_reason:'end_turn'};
+    }
+    if(cmd==='inspect_game')return local;
+    if(cmd==='read_asset')return new TextEncoder().encode(args.path.split('/').pop()).buffer;
+    if(cmd==='latest_build')return {kind:'Windows',path:'Builds/Snow.exe'};
+    throw Error(cmd);
+  }}}};
+  let team,director;
+  function Team(){
+    team=useBuilds(project,board,local,agents,{current:{}});
+    director=useDirector(project,agents,()=>{},team,local);
+    return null;
+  }
+  storage.set('director-draft-14','Our game is an icy fair.');
+  render(<Team/>);
+  await director.send({},'Unity');
+  assert.equal(getDetails(14).title,'Ice Fair');
+  const id=await team.request('build','Draw concept art for the market.',[],'','Ice Fair','Unity','p',null);
+  const plan=rows.find(j=>j.id===id);
+  async function wait(){
+    for(let i=0;team.get(plan).active&&i<100;i++)await new Promise(r=>setTimeout(r,10));
+    assert.equal(team.get(plan).issue,'');
+  }
+  await wait();
+  assert.equal(team.get(plan).review,'pending');
+  assert.equal(team.get(plan).references.length,7);
+  assert.deepEqual(rows.map(j=>j.spec.role),['concept','orchestrator']);
+  const review=render(<ConceptReview job={plan} builds={team}/>);
+  assert.ok(review.includes('Market Guard')&&review.includes('Feedback for'));
+  await team.decide(plan,'Change only 02-Market-Guard.png. Red scarf.');
+  await wait();
+  assert.match(rows[0].spec.prompt,/Copy unmodified subjects/);
+  assert.ok(team.get(plan).references.every(p=>p.includes('/revision-1/')));
+  await team.decide(plan);
+  await wait();
+  assert.equal(team.get(plan).complete,true);
+  const wired=rows.find(j=>j.spec.role==='code');
+  assert.ok(wired.spec.prompt.includes(data.details.loop)&&wired.spec.prompt.includes('revision-1/07-Temple.png'));
+  delete globalThis.createImageBitmap;
+}
 async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=[],attachments=[],lines=[]){
   const local={...index,entries:[...index.entries],profile:{...index.profile,markers:['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json']}};
   const rows=[];
@@ -331,6 +395,7 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   return [...rows].reverse().map(j=>j.spec);
 }
 (async()=>{
+  await designScenario();
   for(const mode of ['upgrade','restart','auto','stale','damaged','partial','repeat'])await rigScenario(mode);
   const tasks=[{role:'review',scope:'',goal:'Check the level.'}];
   for(const request of ['good builf the new animations','alright build the new animations now']){

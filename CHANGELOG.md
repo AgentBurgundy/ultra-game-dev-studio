@@ -15,6 +15,8 @@ All notable changes to Ultra Game Dev Studio. The format follows
 
 ### Added
 
+- The Director fills game details from design chats, planning answers and builds. Import a project with a read-only Director review or keep it local. Manual edits take priority.
+- Concept art now uses one named image per subject. Enlarge any image, request changes to a specific subject or approve the full set for production.
 - Animators now get guidance on weight transfer, fluid timing and connected movement. The editable **Weighty gameplay animation** prompt opens in the Director for a full production pass.
 - Ollama setup distinguishes connection failures and includes a copyable SSH command for servers listening on localhost.
 - Optional cutscene production with six specialists, editable prompts and a timed storyboard viewer in the Director. Prototypes and first builds skip cutscenes by default.
