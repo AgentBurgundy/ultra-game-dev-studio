@@ -1,4 +1,5 @@
 import {SentFiles,useAttachments} from './AttachmentTray';
+import {useNoProse} from './NoProsePreview';
 import type { RefObject } from 'react';
 import { Markdown } from './markdown';
 import { ICONS, Icon, tintFor } from './kit';
@@ -140,7 +141,7 @@ export function Transcript({
 }
 
 export function Composer({
-  files, onFiles, channel,
+  files, onFiles, channel, projectId=0,
   value,
   onChange,
   onSend,
@@ -153,6 +154,7 @@ export function Composer({
   files: File[];
   onFiles: (files: File[]) => void;
   channel: string;
+  projectId?:number;
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
@@ -163,8 +165,11 @@ export function Composer({
   taRef: RefObject<HTMLTextAreaElement>;
 }) {
   const media=useAttachments(files,onFiles,disabled||busy,channel);
+  const cleanup=useNoProse(projectId,value,busy,onChange);
+  const submit=()=>{if(!cleanup.previewOnly())onSend()};
   return (
     <div className="composer" {...media.events}>
+      {cleanup.preview}
       {media.tray('Sent to this agent with your message.')}
       <div className={'composerbox' + (connected ? '' : ' off')}>
         {media.button}
@@ -180,20 +185,20 @@ export function Composer({
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              onSend();
+              submit();
             }
           }}
         />
         <button
           className="btn primary send"
-          onClick={onSend}
+          onClick={submit}
           disabled={disabled || busy || (!value.trim() && !files.length)}
         >
           <Icon d={ICONS.send} size={14} />
-          {busy ? 'Working…' : 'Send'}
+          {busy ? 'Working…' : cleanup.explicit?'Preview only':'Send'}
         </button>
       </div>
-      <div className="composerhint">Enter to send · Shift+Enter for a new line</div>
+      <div className="composerhint">{cleanup.setting} Enter to send · Shift+Enter for a new line</div>
     </div>
   );
 }

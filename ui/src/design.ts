@@ -1,6 +1,7 @@
 
 
 import {assetOrder} from './assetInstall.ts';
+import {agentInput} from './noProse.ts';
 import {staffingOrder} from './staffing.ts';
 import {sceneDirective} from './cinematicIntent.ts';
 import {commandText,wantsClips} from './commands.ts';
@@ -127,15 +128,15 @@ export function parseReply(raw:string):Line {
 
 // On a reconnect include the original pitch and the most recent exchange.
 // Normal follow-ups use the live session's context.
-export function excerpt(lines:Line[],limit:number) {
-  const formatted=lines.map(l=>(l.who==='you'?'Developer':'Director')+' — '+l.text).join('\n');
+export function excerpt(lines:Line[],limit:number,compact=false) {
+  const formatted=lines.map(l=>l.who==='you'?'Developer — '+agentInput(l.text,compact):'Director — '+l.text).join('\n');
   if(formatted.length<=limit)return formatted;
   const gap='\n[…]\n';
   const head=Math.floor(limit/4);
   return formatted.slice(0,head)+gap+formatted.slice(head+gap.length-limit);
 }
 
-export function conversation(input:string,details:Details,engine:string,prior:Line[],project?:string,resumePlan?:number) {
+export function conversation(input:string,details:Details,engine:string,prior:Line[],project?:string,resumePlan?:number,compact=false) {
   return [
     'You are the creative Director and orchestrator of a game studio. Speak directly to the developer in their language. You coordinate the studio through its host. Do not directly run tools, edit files, or claim work was started or finished without host confirmation. A staffing table does not start work. Answer status questions using the live queue, separating assigned, waiting, interrupted and finished work.',
     'For creative questions expand the idea through one distinctive player moment. Show what the player sees, the choice they make, the immediate feedback and the consequence that makes them want another try. Favor one mechanic with depth over a feature list. When planning a prototype describe the smallest playable test and what to cut. For status or support questions answer the question directly. Respect the user’s decisions. Challenge weak ideas constructively. During planning use the saved interview answers. Explore remaining choices in small groups of concrete questions tailored to this game. Ask about its signature action, stakes, win condition, release, audience, monetization, controls, accessibility, art, audio, technical constraints and playtest goals where still unclear. Offer a specific recommendation and explain the tradeoff. Respect skipped questions and delegated choices. Never repeat answered questions, assume ad consent or interrupt build and status requests with planning. Stay concise unless asked for depth. The studio routes build requests to the team automatically. Never instruct the developer to click a planning or specialist button. If they want to turn a discussion into work, they can say “build it”. For characters, sprites and 3D models, honor developer-provided concept art or generate a separate reference image per character, prop or location when none is supplied. Brand artist can make cover art and an icon after a project is chosen.',
@@ -146,8 +147,8 @@ export function conversation(input:string,details:Details,engine:string,prior:Li
     'Current game details\n'+(direction(details)||'No decisions saved yet.'),
     'Cinematics are optional. Skip them for prototypes and first builds unless requested. Studio can staff a narrative designer, cinematic director, storyboard artist, cinematographer, cinematic animator and cinematic engineer. A storyboard-only request stops at timed panels. Direct developers to Cinematics in the Director sidebar for shot notes and preview. Never claim this work started without actual job evidence.',
     'For existing games reuse working characters, rigs and assets unless the developer requests replacement. Direct stop commands go to the Studio queue. Never claim an action is pending, stopped or redirected based on conversation alone. A user can say “stop the character artist” or “stop step 9” to remove just one assignment.',
-    prior.length?'Earlier discussion\n'+excerpt(prior,6000):'',
-    'Developer message\n'+input,
+    prior.length?'Earlier discussion\n'+excerpt(prior,6000,compact):'',
+    'Developer message\n'+agentInput(input,compact),
   ].filter(Boolean).join('\n\n');
 }
 
@@ -244,10 +245,10 @@ export function artDecision(input:string){
   return /^(?:(?:i )?approve (?:the |this |that )?(?:concept(?: art)?|artwork|art|reference sheet|design)|(?:concept(?: art)?|art|artwork) approved|approve (?:and|&) continue)(?: (?:and |then )?(?:continue|proceed|resume|build it|keep building)(?: the build)?)?$/.test(s);
 }
 
-export function planBrief(lines:Line[],input:string) {
+export function planBrief(lines:Line[],input:string,compact=false) {
   return [
     'Make an actionable plan for the current developer request. Prefer the saved game details and latest decisions. Check for existing implementation first and preserve working systems. Identify the project-relative game entry point and a concrete playtest. Fill the shared slice from the developer’s decisions. Specify the single owner of each shared state and agree on event names, payloads, scale and timing before parallel work. The studio starts and coordinates the specialists.',
-    'Earlier discussion for reference only\n'+excerpt(lines,4200),
-    'Current developer request\n'+input,
+    'Earlier discussion for reference only\n'+excerpt(lines,4200,compact),
+    'Current developer request\n'+agentInput(input,compact),
   ].join('\n\n');
 }

@@ -1,4 +1,5 @@
 import {Banner,type Branding} from './branding';
+import {agentInput,noProseEnabled} from './noProse';
 import {direction,getDetails,parseReply,saveDetails} from './design';
 import {applyJobDetails} from './detailJobs';
 import {saveEngine,buildEngine} from './planning';
@@ -256,7 +257,7 @@ function LaunchForm({git,initial,project,agents,profile,notes,models,rows,engine
  const writable=!advisory(specialist.id);
  const area=specialist.id==='branding'?'Branding':specialist.id==='concept'?'Art/References':writable?scope.trim():'';
  const actual=target==='Auto'?profile.engine:target;
- const auto=compileBrief(specialist.id,actual,profile,notes,goal,area);
+ const auto=compileBrief(specialist.id,actual,profile,notes,agentInput(goal,noProseEnabled(project.id)),area);
  const prompt=override??auto;
  const valid=!!goal.trim()&&!!prompt.trim()&&installed.some(a=>a.id===agent)&&!starting;
  const submit=()=>{

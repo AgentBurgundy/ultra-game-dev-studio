@@ -1,6 +1,7 @@
 import {ProvidedArt,SentFiles,useAttachments} from './AttachmentTray';
 import {isArt} from './attachments';
 import {assetOrder,assetRole} from './assetInstall';
+import {useNoProse} from './NoProsePreview';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {Artwork,Banner,brandDraft,type Branding} from './branding';
 import {detailsEvent,fields,keys,getDetails,parseReply,saveDetails,saveInterviewDetails,intent,type DetailChange,type Details,type Key} from './design';
@@ -94,6 +95,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const composer=useRef<HTMLTextAreaElement>(null);
   const stick=useRef(true);
   const {lines,draft}=d.thread;
+  const cleanup=useNoProse(id,draft,d.busy,d.draft);
   const actual=buildEngine(engine,details.planning,detected);
   const options=Array.from(new Set(d.session?.models??models[d.provider]?.models??[]));
   const unavailable=!!d.thread.model&&!options.includes(d.thread.model);
@@ -114,7 +116,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const asset=assetOrder(draft);
   const needsFile=asset?.source==='Attachment'&&(d.files.length!==1||d.files[0].name!==asset.path);
   useEffect(()=>{if(!draft)setEditAsset(false)},[draft]);
-  const ready=!!(draft.trim()||d.files.length)&&(!!action.control||!!d.selected&&d.selected.auth!=='signed out')&&!d.busy;
+  const ready=!!(draft.trim()||d.files.length)&&(cleanup.explicit||!!action.control||!!d.selected&&d.selected.auth!=='signed out')&&!d.busy;
   const draftArt=d.files.filter(isArt);
   const media=useAttachments(d.files,d.setFiles,d.busy||!!interview,id);
   async function pinArt(){
@@ -187,6 +189,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   }
   function send(){
     if(!ready)return;
+    if(cleanup.previewOnly()){setQuick(false);setNotice('Preview only. Nothing sent.');return}
     setConfirm(false);stick.current=true;setAway(false);setQuick(false);setNotice('');
     if(action.interview){startInterview('ask');return}
     const explicit=action.mode==='build'||action.mode==='plan'?requestedEngine(draft):undefined;
@@ -298,6 +301,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
         {quick&&<div className="idea-buttons quick-steps">{nextSteps.map(([label,icon,text])=>
           <button className="deck-btn" key={label} onClick={()=>prepare(text)}><Glyph name={icon} size={15}/>{label}</button>)}</div>}
         <div className="director-box" {...media.events}>
+          {!asset&&!action.control&&!action.approve&&cleanup.preview}
           {media.tray(action.mode==='chat'?'Sent with this message.':'Saved in your project and shared with the build team.',
             !asset&&!!draftArt.length&&(draftArt.every(d.isPinned)?<strong>Concept art pinned</strong>:<button className="deck-btn" disabled={d.busy||!!interview} onClick={()=>void pinArt()}
               title="Save these images as approved references and skip concept generation on new builds">
@@ -329,10 +333,11 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
           </div>
         </div>
         <div className="director-foot">
+          {cleanup.setting}
           {!!d.provided.length&&<button className="pinned-link" onClick={()=>{setPane('Details');toggle(true)}} title="View concept art for new builds">{d.provided.length} pinned reference{d.provided.length===1?'':'s'}</button>}
           <button className="chat-toggle" disabled={d.busy} aria-pressed={discuss} onClick={toggleChat}
             title="Keep this conversation in chat. No builds, approvals or team commands.">{discuss?'✓ Chat only':'Chat only'}</button>
-          <span>{discuss?'Chat only is on. Turn it off to start work.':action.interview?'Review the game plan before sending.':action.mode!=='chat'||action.approve||action.control?
+          <span>{cleanup.explicit?'Local preview · No agent will run.':discuss?'Chat only is on. Turn it off to start work.':action.interview?'Review the game plan before sending.':action.mode!=='chat'||action.approve||action.control?
             project?'Runs in '+project.name+'.':'Choose a project before the team starts.':action.mayResume&&!d.files.length?'The Director can resume the paused build.':draft.trim()?'Discussion only. No assignments will start.':'Chat and game details go to '+(d.selected?.name||'your provider')+'.'}</span>
           {draft.length>draftLimit-500&&<span>{draft.length} / {draftLimit}</span>}
         </div>

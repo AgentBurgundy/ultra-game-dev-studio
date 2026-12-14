@@ -50,9 +50,17 @@
 .quick-steps {margin:2px auto 12px}
 .director-foot {justify-content:center;min-width:0;line-height:1.4;padding-block:8px 12px}
 .director-foot>span {min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.director-foot .chat-toggle {background:none;border:1px solid #56476e;border-radius:12px;font-size:11px;color:#c7b8e4;padding:2px 9px;flex:none}
-.director-foot .chat-toggle:hover {border-color:#9d87ca}
-.director-foot .chat-toggle[aria-pressed=true] {color:#92f6df;border-color:#41766f;background:#173731}
+:is(.director-foot,.composerhint) .chat-toggle {background:none;border:1px solid #56476e;border-radius:12px;font-size:11px;color:#c7b8e4;padding:2px 9px;flex:none}
+:is(.director-foot,.composerhint) .chat-toggle:hover {border-color:#9d87ca}
+:is(.director-foot,.composerhint) .chat-toggle[aria-pressed=true] {color:#92f6df;border-color:#41766f;background:#173731}
+.brief-preview {min-width:0;padding:6px 14px;background:#19182b;border-bottom:1px solid #38364f;font-size:12px;line-height:1.5;text-align:left;color:#e5e1f8}
+.brief-preview header {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.brief-preview header>button:first-child {border:0;background:none;color:#cdbbff;font-size:12px;text-align:left;opacity:1;padding:1px}
+.brief-preview header>button span,.brief-preview small {color:#abaac5;font-size:11px}
+.brief-body {max-height:min(20vh,160px);overflow:auto;user-select:text;overflow-wrap:anywhere;margin-top:4px}
+.brief-part {display:grid;grid-template-columns:62px 1fr;gap:6px;margin-bottom:3px;white-space:pre-wrap}
+.brief-part b {color:#87e7d5;font-weight:500}
+.brief-preview p {margin:4px 0}
 .brief-interview .brief-progress {padding-block:6px}
 .brief-progress button {flex:1;height:25px;padding:0;border:0;background:none}
 .brief-progress button::after {content:'';display:block;height:4px;border-radius:5px;background:#393350}

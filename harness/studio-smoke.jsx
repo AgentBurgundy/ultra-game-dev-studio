@@ -117,6 +117,12 @@ assert.deepEqual(selection,draftFiles);
 events.onDrop({dataTransfer:{files:[draftFiles[1]]},preventDefault(){}});
 assert.deepEqual(selection,[draftFiles[1]]);
 const direct=render(<Composer channel="test" value="" files={draftFiles} connected hasProject/>);
+const compactDraft='/no-prose Hey Director, please make the stride heavier. Keep the scarf. Thanks!';
+storage.set('director-draft-14',compactDraft);
+const preview=render(<TestChat project={project} index={index}/>);
+storage.delete('director-draft-14');
+for(const label of ['Preview only','No prose preview','bytes shorter','Copy brief','make the stride heavier.','Keep the scarf.'])
+  assert.ok(preview.includes(label),label);
 assert.ok(direct.includes('Remove hero.png')&&direct.includes('Attach images or files')&&!direct.includes('Use as concept art'));
 const art='Art/References/Provided/'+'a'.repeat(64)+'-hero.png';
 storage.set('provided-14',JSON.stringify([art]));
@@ -300,6 +306,7 @@ async function designScenario(){
   globalThis.window={__TAURI__:{event:{listen:async(_,fn)=>{listener=fn;return()=>{}}},core:{invoke:async(cmd,args)=>{
     if(cmd==='director_connect')return {session_id:'s'};
     if(cmd==='acp_prompt'){
+      assert.ok(args.text.includes('Developer message\nmake our game an icy fair.')&&!args.text.includes('Hey Director'));
       const text='Welcome to the fair.\n<<<DETAILS>>>{"title":"Ice Fair","art":"Ink"}';
       listener({payload:{agentId:'director',projectId:14,kind:'agent_message_chunk',update:{content:{text}}}});
       return {stop_reason:'end_turn'};
@@ -315,9 +322,15 @@ async function designScenario(){
     director=useDirector(project,agents,()=>{},team,local);
     return null;
   }
-  storage.set('director-draft-14','Our game is an icy fair.');
+  storage.set('director-draft-14','/no-prose please build a game.');
   render(<Team/>);
   await director.send({},'Unity');
+  assert.equal(rows.length,0);
+  assert.equal(storage.get('director-14'),undefined);
+  storage.set('director-draft-14','Hey Director, please make our game an icy fair. Thanks!');
+  render(<Team/>);
+  await director.send({},'Unity',undefined,true);
+  assert.equal(JSON.parse(storage.get('director-14')).lines[0].text,'Hey Director, please make our game an icy fair. Thanks!');
   assert.equal(getDetails(14).title,'Ice Fair');
   const id=await team.request('build','Draw concept art for the market.',[],'','Ice Fair','Unity','p',null);
   const plan=rows.find(j=>j.id===id);
@@ -382,6 +395,7 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
     storage.set('run-plan-14-42-1',JSON.stringify({issue:'Error: I couldn’t read a complete plan. No specialists started. Ask me to build again.',
       reuseActors:true,iteration:'change',assets:[],links:{},artFirst:false,linked:true}));
   }
+  if(mode==='verbatim')storage.set('no-prose-14','off');
   storage.set('director-draft-14',mode==='recover'?'continue':request);
   render(<Team/>);
   let id;
@@ -413,7 +427,9 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   for(const request of ['good builf the new animations','alright build the new animations now']){
     const sent=await runScenario('dispatch',request,tasks);
     assert.deepEqual(sent.map(t=>t.role),['orchestrator','animation','code','review']);
-    assert.ok(sent[0].prompt.includes(request));
+    const body=request.startsWith('good')?'build the new animations':'build the new animations now';
+    assert.equal(JSON.parse(storage.get('director-14')).lines[0].text,request);
+    assert.ok(sent.every(s=>s.prompt.includes(body)&&!s.prompt.includes(request)));
     assert.match(sent[0].prompt,/independent joint timing/);
     assert.match(sent[1].prompt,/native Unity \.anim/);
     assert.match(sent[1].prompt,/center of mass/);
@@ -424,6 +440,9 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
     assert.match(sent[3].prompt,/Leave fixes to the implementation team/);
     assert.match(sent[3].prompt,/data 5, gameplay 4/);
   }
+  const unedited='alright build the new animations now';
+  const original=await runScenario('verbatim',unedited,tasks);
+  assert.ok(original[0].prompt.includes(unedited)&&original[1].prompt.includes(unedited));
   const longScope=['Assets/Jump.cs',...Array.from({length:16},(_,i)=>'Assets/Characters/Runtime/HeroAnimation'+i+'.cs')].join(',');
   const recovered=await runScenario('recover','you gotta make new beautiful animations',[
     {role:'animation',scope:'Assets/Animations/Hero',goal:'Author a new walk cycle.'},

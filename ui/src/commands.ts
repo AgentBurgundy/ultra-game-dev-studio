@@ -1,12 +1,13 @@
 // Keep the original message for chat history and agent briefs. Normalize only
 // the command at the start, never search quoted text or old chat for an order.
 const lead=/^(?:(?:alright|all right|sounds good|good|great|nice|perfect|awesome|cool|thanks|okay|ok|yeah|yep|yes|sure|please|now|hey|director|go ahead(?: and)?|let'?s|(?:can|could|would) you|you (?:gotta|need to|have to)|i (?:want|need) you to|i'd like you to)[,!.: ]+)+/;
+export const fixBuildTypo=(s:string)=>s.replace(/^(?:builf|buidl|biuld|buld|builld|buils)(?= (?:the|this|that|it|me|a|an|my|our|new|some|these|those)\b)/i,'build');
 export function commandText(input:string){
   const text=input.trim().toLowerCase().replace(/[’‘]/g,"'").replace(/\s+/g,' ');
   const body=text.replace(lead,'');
   if(!body||/^(?:good|great|nice|awesome|perfect|cool) build(?:[.!?,]|$)/.test(text))return text;
   if(/^go[.!?]*$/.test(body)&&/let'?s go[.!?]*$/.test(text))return "let's go";
-  return body.replace(/^(?:builf|buidl|biuld|buld|builld|buils)(?= (?:the|this|that|it|me|a|an|my|our|new|some|these|those)\b)/,'build');
+  return fixBuildTypo(body);
 }
 
 // An order for new clips is different from a request to fix playback, tune

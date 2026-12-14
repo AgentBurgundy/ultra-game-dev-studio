@@ -44,6 +44,16 @@
   <br><sub>The Director workspace with a sample project and simulated provider data.</sub>
 </p>
 
+### Preview the request an agent receives
+
+**No prose** is on by default for each project. Type `/no-prose` followed by a request in the desktop Director to see a local preview. For example, try the following.
+
+> /no-prose Hey Director, please improve the landing. Keep the current rig. No new player model. Verify at 0.25x. Thanks!
+
+The preview separates the requested change, constraints and checks. Press Enter once to return to the original draft without sending anything. You can also expand **Agent input** while typing normally. Switch **No prose** off to keep the wording unchanged.
+
+Studio uses local rules to trim greetings, repeated constraints and sign-offs. It leaves recognized code, quotes, asset recipes and transcripts alone. Chat history and action selection use your original wording. The preview covers your text only. The Director also supplies project context and role instructions. No extra model call is required.
+
 ## Connect your AI
 
 The setup screen appears automatically on a fresh install. Open **AI providers** in the top bar to add another provider, refresh after signing in or turn off automatic connections. **Ready** means Studio opened a session and received a response. The provider can still reject a turn because of account limits or model access.

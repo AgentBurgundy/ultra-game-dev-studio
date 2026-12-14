@@ -1,4 +1,5 @@
 import {call,type GameIndex} from './game';
+import {previewRequest} from './noProse';
 import {frames} from './captures';
 import {getDetails} from './design';
 import {buildEngine,readInterview,requestedEngine} from './planning';
@@ -92,6 +93,7 @@ export async function respond(c:Context,a:Action){
       const blocked=snapshot(c).blocked;
       if(blocked)throw Error(blocked);
       if(!text||text.length>3000)throw Error('Enter up to 3,000 characters.');
+      if(previewRequest(text)!==undefined)throw Error('Open /no-prose in the desktop Director for a local preview. No message sent.');
       const details=getDetails(project.id);
       const chat=a.direct!==true;
       const engine=localStorage.getItem('engine-'+project.id)||'Auto';

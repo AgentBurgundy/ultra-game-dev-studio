@@ -8,6 +8,7 @@ import {directorAction,loadDraft,saveDraft} from './directorAction';
 import {jobLabel,stepName,taskSummary} from './workflow';
 import {characterEvidence} from './characterEvidence';
 import {assetOrder} from './assetInstall';
+import {noProseEnabled,previewRequest} from './noProse';
 import {buildEngine} from './planning';
 import {activityReply} from './activity';
 import {canDelegate,cleanAdvice,conversation,direction,fillDetails,getDetails,parseReply,resumeToken,type Details,type Line} from './design';
@@ -31,7 +32,7 @@ let queuedConcept:string|undefined;
 let creationHandoff:{id:number;request:string}|undefined;
 export function carryConcept(id:number,failure?:string) {
   creationHandoff=undefined;
-  for(const key of ['director-','director-draft-','chat-only-','interview-','design-','engine-','direction-','routing-']){
+  for(const key of ['director-','director-draft-','chat-only-','no-prose-','interview-','design-','engine-','direction-','routing-']){
     const value=localStorage.getItem(key+'0');
     if(value!==null){
       localStorage.setItem(key+id,value);
@@ -190,6 +191,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     const outgoing=asset?.files??files;
     const input=typed||(files.length?fileQuestion:'');
     if(!input||busy)return;
+    if(previewRequest(input)!==undefined)return;
     if(!project)queuedConcept=undefined;
     const lines:Line[]=queued?thread.lines.slice(0,-1):[...thread.lines,{who:'you',text:input,files:outgoing.map(f=>f.name)}];
     function showPlan(planId:number,text:string){
@@ -296,7 +298,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       const assets=project&&/\b(?:characters?|models?|rigs?|rigging|riggers?|skeletons?|animations?|glb|meshes|avatar|procedural)\b/i.test(input)
         ?await characterEvidence(project):'';
       if(ticket!==turn.current)return;
-      const text=[conversation(input,details,engine,session?[]:thread.lines,project?.name,handoff?.id),project&&index?gameSummary(index):'',status,assets,
+      const text=[conversation(input,details,engine,session?[]:thread.lines,project?.name,handoff?.id,noProseEnabled(id)),project&&index?gameSummary(index):'',status,assets,
         provided.length?'The developer has pinned '+provided.length+' approved concept image(s) for new builds. They replace generated concept sheets. Only describe visual details you can actually see in this chat.':'',
         discuss?'Chat only is enabled. Discuss the request without executing it or promising to start the team.':''].filter(Boolean).join('\n\n');
       const attachments=await readFiles(files);

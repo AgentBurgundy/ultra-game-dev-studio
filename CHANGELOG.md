@@ -17,6 +17,7 @@ All notable changes to Ultra Game Dev Studio. The format follows
 
 ### Added
 
+- **No prose** trims conversational filler locally for the Director, specialist assignments and agent chats. Preview a request with `/no-prose`. Your original words stay in chat and control what starts. Long handoffs reserve space for constraints and playtest checks.
 - **Add to game** starts the Director from 14 asset recipes. Create from an edited prompt, import a finished file or use a project asset. Specify placement and let integration and playtesting follow automatically.
 - All 28 roles receive task-specific checks. Expand **Agent instructions** on assignments to see the brief. Compare QA reports, record player observations and draft the next improvement.
 - Inspect silhouettes, materials and game motion with new model and sprite controls. See [100 workflow, prompt and review improvements](docs/studio-quality.md).

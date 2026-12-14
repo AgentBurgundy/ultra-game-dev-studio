@@ -1,6 +1,7 @@
 import {Mobile} from './Mobile';
 import {checkFiles,fileQuestion,readFiles} from './attachments';
 import {assetOrder} from './assetInstall';
+import {agentInput,noProseEnabled,previewRequest} from './noProse';
 import {Mark,Wordmark,Glyph} from './PixelBrand';
 import {Motion,Portrait,useStudioMotion} from './pixel';
 import {ApprovalBar} from './ApprovalBar';
@@ -217,7 +218,7 @@ export default function App(){
     setProjects(remaining);
     if(!remaining.length)localStorage.removeItem('last-project');
     for(const id of ids)for(const key of Object.keys(localStorage)){
-      if(['provided','direction','director','director-draft','chat-only','interview','design','engine','routing','art','budget','reconnect','shot-notes'].some(prefix=>key===prefix+'-'+id)||
+      if(['provided','direction','director','director-draft','chat-only','no-prose','interview','design','engine','routing','art','budget','reconnect','shot-notes'].some(prefix=>key===prefix+'-'+id)||
           ['worker','plan','run-plan','player-notes'].some(prefix=>key.startsWith(prefix+'-'+id+'-')))localStorage.removeItem(key);
     }
     rescan(n=>n+1);void usage();
@@ -294,6 +295,7 @@ export default function App(){
     // Team review shares this sender but never consumes a private chat draft.
     const files=clear?channel?.files??[]:[];
     const original=text;
+    if(clear&&previewRequest(text)!==undefined)return;
     if(!text.trim()&&files.length)text=fileQuestion;
     if(!text.trim()||!session||channel.busy||switching)return;
     const stamp=generation.current;
@@ -301,7 +303,8 @@ export default function App(){
     patch(id,{busy:true,turn:'Working',...(clear?{prompt:''}:{})});
     write(id,'you',text,files.map(f=>f.name));
     try{
-      const r:PromptOutcome=await invoke('acp_prompt',{text,attachments:await readFiles(files),agentId:id,projectId:pid,sessionId:session.session_id});
+      const outgoing=agentInput(text,clear&&noProseEnabled(pid??0));
+      const r:PromptOutcome=await invoke('acp_prompt',{text:outgoing,attachments:await readFiles(files),agentId:id,projectId:pid,sessionId:session.session_id});
       if(!valid())return;
       write(id,'usage',[r.stop_reason,r.model,'in '+r.input_tokens.toLocaleString(),'out '+r.output_tokens.toLocaleString(),'cache r/w '+r.cache_read_tokens+'/'+r.cache_write_tokens,r.cost_usd===null?'unpriced':usd(r.cost_usd)].join(' · '));
       update(id,c=>{
@@ -457,7 +460,7 @@ export default function App(){
           <PreviewTabs tab={tab} project={!!active} onPick={t=>{setTarget('');setTab(t)}}/>
           <Transcript log={log} busy={busy} agentId={conn?.agent??''} hasProject={!!active} hasConn={!!conn} logRef={logRef} hidden={tab!=='chat'}/>
           {tab!=='chat'&&<PreviewPane key={pid+'-'+tab+'-'+target} onAsk={draftChange} refresh={refresh} game={index} target={target} tab={tab} onUsePrompt={text=>{patch(focus,{prompt:text});setTab('chat');setTimeout(()=>taRef.current?.focus(),0)}} projectId={pid} projectName={active?.name??null}/>}
-          {tab==='chat'&&<Composer channel={focus} files={current.files} onFiles={files=>patch(focus,{files})} value={prompt} onChange={v=>patch(focus,{prompt:v})} onSend={send} disabled={!conn||busy} connected={!!conn} hasProject={!!active} busy={busy} taRef={taRef}/>}
+          {tab==='chat'&&<Composer key={pid??0} projectId={pid??0} channel={focus} files={current.files} onFiles={files=>patch(focus,{files})} value={prompt} onChange={v=>patch(focus,{prompt:v})} onSend={send} disabled={!conn||busy} connected={!!conn} hasProject={!!active} busy={busy} taRef={taRef}/>}
         </>}
       </main>
     </div>
