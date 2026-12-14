@@ -358,7 +358,7 @@ export default function App(){
       setError('Finish the Director conversation or planning questions first.');return;
     }
     const combined=appendDraft(current,text);
-    if(combined===undefined){setError('Shorten your Director draft before adding a file.');return}
+    if(combined===undefined){setError('Shorten your Director draft before adding more text.');return}
     director.draft(combined);setError('');setTab('director');
   }
   function navigate(page:Screen,file=''){

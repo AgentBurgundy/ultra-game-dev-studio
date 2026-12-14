@@ -9,13 +9,13 @@ These are the recipes in the Prompt studio of Ultra Game Dev Studio. Each one na
 | Category | Recipes |
 | --- | --- |
 | 3D model | 5 |
-| Rigging | 3 |
+| Rigging | 4 |
 | Shader | 4 |
 | 2D art | 5 |
 | Code | 5 |
 | Cinematics | 6 |
 
-Total: 28 recipes.
+Total: 29 recipes.
 
 ## 3D model
 
@@ -292,6 +292,51 @@ Studio rules:
 Sources:
 
 - MeshyRig: agent-driven rigging: https://huggingface.co/blog/meshy-ai-team/meshyrig-agent-driven-rigging
+
+### Weighty gameplay animation
+
+- For: Studio Director and Animator
+- Engines: Unity, three.js, Roblox
+- Limit: For an existing game with a rigged character. Edit the moves to fit your game.
+
+Template:
+
+```text
+Build new animations for {{character}} on the existing rig. Keep the model, skeleton, sockets, controls and gameplay timing. Assign the Animator, runtime engineer, integration and playtester.
+
+Act as a senior gameplay animator specializing in expressive, physics-informed motion. Make the character feel like {{weight}}.
+
+Animation principles
+Drive weight from the center of mass. Load the supporting leg and lead with the pelvis. Stagger the spine, chest, shoulders and head. Use asymmetry, clear silhouettes and purposeful arcs. Let loose parts such as a scarf lag, overshoot and settle last.
+Shape timing per joint. Carry velocity through passing poses and contact. Replace uniform smoothstep easing at every key with individual curves. Reserve stops for intentional holds or reversals. Use anticipation, compression, extension and overlapping follow-through while keeping input immediate.
+For locomotion, lean into turns, plant the braking foot and let the hips drop as the chest carries forward. Absorb landings through ankles, knees and hips. Match stride length and cadence to travel speed. Check planted feet for drift in world space.
+For combos, give each beat a distinct full-body silhouette, rhythm and recovery. Carry momentum into the next anticipation without resetting to idle. Check an interrupted chain as well as a complete one. Preserve input buffering and gameplay contact timing.
+
+Movement
+Author {{moves}}. Make acceleration explosive and deceleration physical.
+
+Action sequence
+{{sequence}}
+
+Technical requirements
+Inspect the current motion generator, timing sheet, clip selector and pose blending code. {{pipeline}} Verify that moving attacks preserve the authored weight shift and the new clips reach the player.
+
+Quality control
+Capture the existing movement first. Rebuild {{target}} and record a continuous sprint, pivot, action sequence, dodge and landing. Compare the same continuous sequence from the gameplay camera at normal and quarter speed. Inspect the silhouette with effects off where available. Look for sliding feet, sudden stops, synchronized joints, repeated poses, clipping and visible resets. Compare contact frames to gameplay events. Fix the weakest transition and repeat the review. Return the animation files, build path, before and after captures and observed results. Mark any unverified checks UNTESTED.
+```
+
+Slots:
+
+- Character (Name or rig path): `the playable character`
+- Weight and intent (How the character moves): `a heavy machine with explosive acceleration and precise control`
+- Movement (Actions supported by the game): `expressive idle, acceleration, sprint, braking, pivots, jumping, falling, landing, wall running, dodging and recovery`
+- Action sequence (Beat count, rhythm and transitions): `Create five distinct full-body combo attacks. Flow from each ending into the next windup with a quick recovery on interruption.`
+- Motion and timing (Travel owner, authoring rate and export settings): `Keep the gameplay motor in charge of travel. Author at 30 fps and bake at 60 Hz.`
+- Build target (Use the project’s selected platform): `the current game target`
+
+Studio rules:
+
+- Match the action sequence to the mechanics already in the game. Review a continuous input sequence so transitions between moves are visible.
 
 ### Roblox animation clip
 

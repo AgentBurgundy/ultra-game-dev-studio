@@ -1,5 +1,6 @@
 import {providedPrefix} from './attachments.ts';
 import {clipBoundary,clipSteps,type ClipOrder} from './animationWork.ts';
+import {motionIntegration,motionPlayback,motionReview} from './motionDirection.ts';
 import {withCinematics} from './cinematics.ts';
 import {cinematicIds} from './cinematicRoles.ts';
 import {sceneBoundary,type SceneRequest} from './cinematicIntent.ts';
@@ -398,6 +399,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
   const has=(role:string)=>previous.some(j=>j.spec.role===role);
   const boundaries=plan.spec.prompt.split(planningBoundary).pop()?.split('\n')??[];
   const clips=clipRun||boundaries.includes(clipBoundary);
+  const motion=clips||has('animation');
   const runtime=!clips&&runtimeMotion(step);
   const runtimeClips=previous.some(j=>runtimeMotion(j.spec));
   const context=review?testContext(root,index,previous,engine):'Project root: '+root;
@@ -418,7 +420,9 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
     modelRoles.includes(role)||role==='rigging'||role==='animation'&&!runtime&&!clips?'Deliver a self-contained .glb file under 32 MB with embedded buffers, textures and materials. Use ordinary uncompressed nonsparse accessors backed by the binary chunk. Check a fresh load, geometry, scale and named parts. Procedural runtime shapes alone do not count.':'',
     role==='animation'&&!clips?runtime?'Deliver the scoped runtime scripts or native animation tracks. Verify transitions, foot contact, interruption, reset and attachments at normal and slow playback.':'Export the supplied skinned character with functioning skeletal animation clips. Validate the tracks against its actual joints.':'',
     wiring&&has('animation')?(clips||runtimeClips?'Keep existing actor assets and connect the updated motion logic. ':'Use the final animated GLBs for the player and relevant enemies. ')+'Bind clips to real simulation state, including recovery and restart. '+(has('technical-art')?'Use the delivered character controller.':''):'',
-    review&&has('animation')?'Check the skinned player and enemies in motion during a real playthrough. Verify transitions, foot contact and reset. Compare the on-screen model with the supplied asset, including during an interaction.':'',
+    motion&&role==='code'&&(wiring||/\b(?:clips?|blending|playback|animation|locomotion|foot plant)\b/i.test(goal))?motionPlayback:'',
+    motion&&wiring?motionIntegration:'',
+    motion&&review?motionReview:'',
     role==='interface'?'Implement working UI files with an explicit API for live state and input. Use any supplied UI atlas. No mock data or static mockups.':'',
     review&&has('interface')?'Test HUD legibility, state updates and menu inputs in the running build. Capture the HUD over the busiest action.':'',
     has('post-process')?(review?'Compare the same scene with post-processing enabled and disabled. Check readability and frame cost.':wiring?'Connect the post-processing pass with resize, cleanup and low-cost toggle. Preserve UI clarity.':''):'',

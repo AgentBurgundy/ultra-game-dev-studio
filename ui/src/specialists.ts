@@ -1,6 +1,7 @@
 import {unityEngine} from './planning.ts';
 import {pixelBrief} from './pixelArt.ts';
 import {cinematicRoles} from './cinematicRoles.ts';
+import {animatorRule,motionPlayback} from './motionDirection.ts';
 
 export type Profile = {engine:string;markers:string[];checks:string[]};
 export type Spec = {inputs?:string[]; project_id:number; role:string; agent:string; model:string|null; effort:string; goal:string; prompt:string; scope:string; engine:string};
@@ -40,9 +41,9 @@ Allowed role IDs: code, world, model-3d, character-3d, environment-3d, rigging, 
   {id:'rigging',name:'Rigger',hint:'Skeletons & skin weights',color:'#ff95ce',effort:'high',example:'Rig the playable hero and test the joints at full range.',
     rule:"Inspect existing rigs and the real mesh at rest. Reuse sound exports. When creating a rig, save a small editable source file early and verify that it can be reopened. If a write is denied, report the path and error promptly. Save each skinned GLB and required engine export as it is finished. Preserve names and axes. Define a stable root, parent order, attachment sockets and joint limits. Check inverse bind transforms, valid joint indices and normalized per-vertex weights. Weight rigid plates to a single joint where appropriate. Pose deep bends and twists, inspect pinching, gaps and sliding, then restore bind pose and reimport. Give the animator the exact bone map. Procedural posing alone is incomplete."},
   {id:'animation',name:'Animator',hint:'Movement & action clips',color:'#e5a7ff',effort:'medium',example:'Remove foot sliding from the run loop and verify the seam at half speed.',
-    rule:"Animate the actual supplied rig. Choose in-place or root motion with one owner of displacement. Establish strong readable key poses, weight transfer and a clear anticipation, contact and recovery for each relevant action. Test foot plants, loop seam, transitions and interruptions at full and half speed. For GLB exports, reimport the animated GLB and verify named clips, increasing sample times and channels targeting real joints. For runtime motion, work with existing rigs and clips in the engine. Report seconds, contacts and event markers."},
+    rule:animatorRule},
   {id:'technical-art',name:'Technical artist',hint:'Animation blending & export',color:'#77e2cd',effort:'high',example:'Verify rigged exports and connect transitions to gameplay states.',
-    rule:"Load the delivered animated asset in the project engine. Check scale, rest pose, material binding, clip names and sockets. Map real gameplay states to clips, blends and interrupt priorities. Prevent double root motion or duplicate impact events. Test repeated spawn, action interrupted by damage, retry and disposal. Deliver a reusable loader/controller with an exact call example and a visible missing-asset diagnostic."},
+    rule:"Load the delivered animated asset in the project engine. Check scale, rest pose, material binding, clip names and sockets. "+motionPlayback+" Test repeated spawn, action interrupted by damage, retry and disposal. Deliver a reusable loader/controller with an exact call example and a visible missing-asset diagnostic."},
   {id:'audio',name:'Sound designer',hint:'Sound cues & ambience',color:'#89cbff',effort:'medium',example:'Create movement cues and spatial ambience.',
     rule:"Design an identifiable cue for the most important player event. Distinguish anticipation, success and failure by rhythm or timbre. Use original assets or local synthesis. Bind one onset per real event, limit voices and vary repeats without masking the lead cue. Handle mute, pause, restart and cleanup. On web unlock audio on user input. Test rapid retriggers and muted play. Provide the event map and name the visual equivalent of any essential cue."},
   {id:'textures',name:'Pixel artist',hint:'Sprites & textures',color:'#ffdb80',effort:'medium',example:'Create an eight-frame idle sprite sheet for the courier using the project palette.',

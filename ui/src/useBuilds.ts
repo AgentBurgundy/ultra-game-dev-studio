@@ -1,5 +1,6 @@
 import {providedPrefix,saveInputs} from './attachments';
 import {animationBuildProblem,clipBoundary,clipOrder,clipProblem,freshClips,type UnityTarget} from './animationWork';
+import {motionPlan} from './motionDirection';
 import {sceneDirective,sceneRequest,sceneBoundary} from './cinematicIntent';
 import {readShots,sceneRoot} from './cinematics';
 import {hasGame,existingWork,iterationGuide,playtestEvidence} from './iteration';
@@ -610,6 +611,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const constraints=mode==='test'?['Return only a single read-only review task. No implementation or production work.']:[
       iterationGuide(iteration),
       clips?clipBoundary:reuseActors&&actorBoundary,
+      clips&&!clips.assetsOnly&&motionPlan,
       clips&&(clips.assetsOnly?'Return only the animator task. Leave gameplay and builds untouched.':'Reserve runtime controller edits, native build and verification for the integration engineer. Follow the Animator with integration and a playtest. Reproduce known initialization failures and verify the current build.'),
       sceneBoundary(cinematics),
       iteration&&'For changes to gameplay, integrate into the existing entry point, refresh the requested build and finish with a regression playtest.',

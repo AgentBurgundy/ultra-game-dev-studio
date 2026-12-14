@@ -6,7 +6,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {PlanningCard} from '../ui/src/PlanningCard';
 import {TeamModels} from '../ui/src/TeamModels';
 import {Connections} from '../ui/src/Connections';
-import {builtinNames,canDiscover,hostTool,loginCommand} from '../ui/src/providerSetup';
+import {builtinNames,canDiscover,hostTool,loginCommand,ollamaTunnel,tunnelUrl} from '../ui/src/providerSetup';
 import {chooseModel} from '../ui/src/modelRouting';
 import {DirectorPlan} from '../ui/src/director';
 import {strict as assert} from 'node:assert';
@@ -35,6 +35,11 @@ for(const [auth,expected] of [['signed out',false],['unknown',false],['signed in
   assert.equal(canDiscover({id:'grok',installed:true,auth},null),expected);
 }
 const serverAgent={id:'ollama',auth:'unknown',installed:true};
+const setupOllama=render(<Connections setup={{open:true,agents:[serverAgent],links:{},details:'ollama',automatic:false}} catalogs={{}} current=""/>);
+for(const label of ['Connect through SSH','Use tunnel address',tunnelUrl])assert.ok(setupOllama.includes(label));
+assert.equal(ollamaTunnel('player@nas.local'),'ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:11435:127.0.0.1:11434 player@nas.local');
+assert.ok(ollamaTunnel('player@192.168.1.50'));
+for(const value of ['-o@host','user:pass@host','user@host; echo','user@host -o','user@host\nx','user@local|cat','u@$(cmd)'])assert.equal(ollamaTunnel(value),'');
 assert.equal(canDiscover(serverAgent,null),false);
 assert.equal(canDiscover(serverAgent,{url:'http://nas',models:['a']}),true);
 const localDirector={agent:'ollama',model:'studio-ollama/local'};
@@ -332,8 +337,14 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
     const sent=await runScenario('dispatch',request,tasks);
     assert.deepEqual(sent.map(t=>t.role),['orchestrator','animation','code','review']);
     assert.ok(sent[0].prompt.includes(request));
+    assert.match(sent[0].prompt,/independent joint timing/);
     assert.match(sent[1].prompt,/native Unity \.anim/);
+    assert.match(sent[1].prompt,/center of mass/);
     assert.match(sent[2].prompt,/Walk.anim/);
+    assert.match(sent[2].prompt,/movement overlays preserve/);
+    assert.match(sent[2].prompt,/Fix the weakest transition/);
+    assert.match(sent[3].prompt,/gameplay camera at normal and quarter speed/);
+    assert.match(sent[3].prompt,/Leave fixes to the implementation team/);
     assert.match(sent[3].prompt,/data 5, gameplay 4/);
   }
   const longScope=['Assets/Jump.cs',...Array.from({length:16},(_,i)=>'Assets/Characters/Runtime/HeroAnimation'+i+'.cs')].join(',');
@@ -343,6 +354,8 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   assert.deepEqual(recovered.map(t=>t.role),['orchestrator','animation','code','review']);
   assert.equal(recovered[2].scope,longScope);
   assert.doesNotMatch(recovered[1].prompt,/Deliver a self-contained .glb/);
+  assert.match(recovered[1].prompt,/uniform smoothstep/);
+  assert.match(recovered[3].prompt,/Compare contact frames/);
     for(const style of ['direct','accept','stale','offline','unconfirmed'])await stopScenario(style);
     const motion=await runScenario('build',"build it lets go'",[
       {role:'character-3d',scope:'Assets/Characters',goal:'Make a new player model.'},

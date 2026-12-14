@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Icon,ICONS,tintFor} from './kit';
 import {Portrait} from './pixel';
 import {call} from './game';
-import {accountLabel,builtinNames,hostTool,loginCommand,type ProviderSetup} from './providerSetup';
+import {accountLabel,builtinNames,hostTool,loginCommand,ollamaTunnel,tunnelUrl,type ProviderSetup} from './providerSetup';
 import type {ConnectInfo} from './types';
 import './providers.css';
 export {accountLabel} from './providerSetup';
@@ -14,6 +14,8 @@ export function Connections({setup:s,catalogs,first,busy,locked,current,choose}:
   const dialog=useRef<HTMLDialogElement>(null);
   const {details,setDetails}=s;
   const [url,setUrl]=useState('');
+  const [sshTarget,setSshTarget]=useState('');
+  const tunnel=ollamaTunnel(sshTarget);
   const [working,setWorking]=useState(false);
   const [error,setError]=useState('');
   const [copied,setCopied]=useState('');
@@ -35,7 +37,7 @@ export function Connections({setup:s,catalogs,first,busy,locked,current,choose}:
   },[s.open,s.automatic]);
   useEffect(()=>{setUrl(s.server?.url||'')},[s.server?.url]);
   useEffect(()=>{
-    if(!s.open){setError('');setCopied('');waiting.current=false;return}
+    if(!s.open){setError('');setCopied('');setSshTarget('');waiting.current=false;return}
     dialog.current?.querySelector('.provider-detail')?.parentElement?.scrollIntoView({block:'nearest'});
   },[s.open,details]);
   async function guide(id:string){
@@ -105,6 +107,19 @@ export function Connections({setup:s,catalogs,first,busy,locked,current,choose}:
               </>}
               {link?.error&&<p role="alert">{link.error}</p>}
               {error&&<p role="alert">{error}</p>}
+              {ollama&&<details className="tunnel-help">
+                <summary>Connect through SSH</summary>
+                <p>For Ollama listening on the server’s localhost port 11434, enter your SSH username and host. Enter passwords only in your terminal.</p>
+                <label>SSH destination<input autoComplete="off" spellCheck={false} value={sshTarget}
+                  placeholder="user@nas.local" onChange={e=>setSshTarget(e.target.value)}/></label>
+                {sshTarget&&!tunnel&&<p>Use username@hostname or username@IPv4 with no spaces or port.</p>}
+                {tunnel&&<>
+                  <p>Run this command in your terminal. Keep it open while using Studio.</p>
+                  {command(tunnel)}
+                </>}
+                <p>With the tunnel open, use {tunnelUrl} and select Find models.</p>
+                <button className="deck-btn" disabled={working||locked} onClick={()=>{setUrl(tunnelUrl);setError('')}}>Use tunnel address</button>
+              </details>}
               {(!info||missing)&&<>
                 {missing&&<p>Install {tool} on this computer{tool==='OpenCode'?' with npm, then refresh.':'.'}</p>}
                 {missing&&tool==='OpenCode'&&command('npm install -g @opencode/cli')}

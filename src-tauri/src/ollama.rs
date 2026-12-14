@@ -47,6 +47,20 @@ fn tags(body:&[u8])->Result<Vec<String>,String>{
     Ok(names)
 }
 
+// Keep response bodies and curl's stderr out of the UI. The exit code tells
+// us which part of discovery failed without printing remote content.
+fn discovery_error(url:&str,code:Option<i32>)->String{
+    match code{
+        Some(6)=>format!("Could not resolve the host for {url}. Check the name or use the server’s IP address."),
+        Some(7)=>format!("Could not connect to {url}. Check that Ollama is running and reachable on this port. For a server listening only on localhost, use the SSH instructions below."),
+        Some(22)=>format!("The server rejected {url}/api/tags. Check the Ollama port and any proxy login requirements."),
+        Some(28)=>format!("No response from {url}/api/tags within 10 seconds. Check the network and firewall."),
+        Some(35|60)=>format!("Could not verify the HTTPS connection to {url}. Check the protocol and certificate."),
+        Some(63)=>"The Ollama model list exceeds the 1 MiB limit.".into(),
+        _=>format!("Could not read {url}/api/tags. Check the Ollama service and any active SSH tunnel."),
+    }
+}
+
 impl Server{
     pub async fn discover(input:&str)->Result<Self,String>{
         let url=address(input)?;
@@ -60,10 +74,12 @@ impl Server{
             "--max-filesize","1048576","--url",&format!("{url}/api/tags")])
             .stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped()).kill_on_drop(true)
             .spawn().map_err(|_|"Install curl to find Ollama models.")?;
-        let err="Could not list Ollama models. Check the host, port and network access from this computer.";
         let mut body=Vec::new();
-        child.stdout.take().ok_or(err)?.take(1_048_577).read_to_end(&mut body).await.map_err(|_|err)?;
-        if body.len()>1_048_576||!child.wait().await.map_err(|_|err)?.success(){return Err(err.into())}
+        child.stdout.take().ok_or_else(||discovery_error(&url,None))?.take(1_048_577)
+            .read_to_end(&mut body).await.map_err(|_|discovery_error(&url,None))?;
+        if body.len()>1_048_576{return Err(discovery_error(&url,Some(63)))}
+        let status=child.wait().await.map_err(|_|discovery_error(&url,None))?;
+        if !status.success(){return Err(discovery_error(&url,status.code()))}
         let models=tags(&body)?;
         Ok(Self{url,models})
     }
@@ -130,6 +146,16 @@ mod tests{
         request.await.unwrap();
         assert_eq!(found.models,["my-local-model:latest"]);
         assert_eq!(found.url,url);
+    }
+
+    #[test]
+    fn model_discovery_errors_distinguish_host_port_and_service(){
+        let url="http://nas.local:11434";
+        for (code,detail) in [(6,"resolve"),(7,"localhost"),(22,"rejected"),(28,"10 seconds"),(60,"certificate"),(63,"1 MiB")]{
+            assert!(discovery_error(url,Some(code)).contains(detail));
+        }
+        assert!(discovery_error(url,Some(7)).contains(url));
+        assert!(discovery_error(url,None).contains("/api/tags"));
     }
 
     #[test]

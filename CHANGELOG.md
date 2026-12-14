@@ -15,6 +15,8 @@ All notable changes to Ultra Game Dev Studio. The format follows
 
 ### Added
 
+- Animators now get guidance on weight transfer, fluid timing and connected movement. The editable **Weighty gameplay animation** prompt opens in the Director for a full production pass.
+- Ollama setup distinguishes connection failures and includes a copyable SSH command for servers listening on localhost.
 - Optional cutscene production with six specialists, editable prompts and a timed storyboard viewer in the Director. Prototypes and first builds skip cutscenes by default.
 
 - Follow running specialists from the Director, preview recent files and see when each agent last reported progress. Ask about a specific task in chat or check the Team screen on your phone.

@@ -144,6 +144,7 @@ export function PreviewPane({
           {tab === 'prompts' && (
             <PromptStudio
               onUse={onUsePrompt}
+              onDirector={projectId?onAsk:undefined}
               projectId={projectId}
               projectName={projectName}
             />

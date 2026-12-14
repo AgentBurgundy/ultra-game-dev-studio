@@ -4,6 +4,13 @@ import type {AgentStatus,ConnectInfo} from './types';
 
 export const builtinNames:Record<string,string>={codex:'Codex',claude:'Claude Code',mcode:'MiniMax',grok:'Grok',gemini:'Gemini',deepseek:'DeepSeek',ollama:'Ollama'};
 export type Server={url:string;models:string[]};
+export const tunnelUrl='http://127.0.0.1:11435';
+// Copyable instructions only. SSH authentication stays in the user's terminal.
+export function ollamaTunnel(target:string){
+  const login=target.trim();
+  if(!/^[a-z_][a-z0-9_.-]{0,63}@[a-z0-9][a-z0-9.-]{0,252}$/i.test(login))return '';
+  return 'ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:11435:127.0.0.1:11434 '+login;
+}
 export type Link={info?:ConnectInfo;busy?:boolean;error?:string};
 export const hostTool=(id:string,a?:AgentStatus)=>({
   codex:'Codex CLI',claude:'Claude Code',mcode:'MiniMax Code',grok:'Grok Build',

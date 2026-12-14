@@ -28,6 +28,9 @@
 .provider-detail p{margin:0}
 .provider-detail input,.provider-detail select,.provider-command code{font:12px var(--mono);border:1px solid #393650;background:#1b1b2c;padding:8px 10px;border-radius:7px;color:#e4e1ff;flex:1;min-width:0;overflow-wrap:anywhere}
 .provider-detail label{display:flex;align-items:center;gap:12px;font-size:12px}
+.tunnel-help{font-size:12px;min-width:0}
+.tunnel-help summary{cursor:pointer;color:#cbb2ff}
+.tunnel-help[open]>*+*{margin-top:9px}
 .provider-dialog footer{padding:15px 21px;justify-content:space-between;border-top:1px solid #38344c;background:#191926}
 .provider-dialog footer div{margin-right:auto}
 .provider-dialog footer label{display:flex;align-items:center;gap:7px;font-size:12px}

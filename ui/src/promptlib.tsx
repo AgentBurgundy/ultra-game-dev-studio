@@ -71,10 +71,12 @@ const legacyCopy = (value: string) => {
 
 export function PromptStudio({
   onUse,
+  onDirector,
   projectId,
   projectName,
 }: {
   onUse: (text: string) => void;
+  onDirector?: (text:string) => void;
   projectId: number | null;
   projectName: string | null;
 }) {
@@ -329,7 +331,9 @@ export function PromptStudio({
         </ul>
 
         <div className="pactions">
-          <button type="button" className="btn primary" onClick={() => onUse(fullText())}>
+          {onDirector&&recipe.id==='gameplay-animation'&&
+            <button type="button" className="btn primary" onClick={()=>onDirector(fullText())}>Use in Director</button>}
+          <button type="button" className={onDirector&&recipe.id==='gameplay-animation'?'btn subtle':'btn primary'} onClick={() => onUse(fullText())}>
             Use in chat
           </button>
           <button type="button" className="btn subtle" onClick={copy}>

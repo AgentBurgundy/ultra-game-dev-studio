@@ -8,6 +8,7 @@
 // 'tips' are this studio's own rules and are not claimed to come from a vendor.
 
 import {cinematicRoles} from './cinematicRoles.ts';
+import {motionPrinciples,motionComparison} from './motionDirection.ts';
 export type Engine = 'roblox' | 'unity' | 'threejs';
 export type Category = 'model3d' | 'rigging' | 'shader' | 'art2d' | 'code' | 'cinematics';
 
@@ -284,6 +285,34 @@ export const RECIPES: Recipe[] = [
         url: 'https://huggingface.co/blog/meshy-ai-team/meshyrig-agent-driven-rigging',
       },
     ],
+  },
+  {
+    id: 'gameplay-animation',
+    title: 'Weighty gameplay animation',
+    category: 'rigging',
+    engines: ['unity','threejs','roblox'],
+    target: 'Studio Director and Animator',
+    limit: null,
+    limitNote: 'For an existing game with a rigged character. Edit the moves to fit your game.',
+    template: [
+      'Build new animations for {{character}} on the existing rig. Keep the model, skeleton, sockets, controls and gameplay timing. Assign the Animator, runtime engineer, integration and playtester.',
+      'Act as a senior gameplay animator specializing in expressive, physics-informed motion. Make the character feel like {{weight}}.',
+      'Animation principles\n'+motionPrinciples,
+      'Movement\nAuthor {{moves}}. Make acceleration explosive and deceleration physical.',
+      'Action sequence\n{{sequence}}',
+      'Technical requirements\nInspect the current motion generator, timing sheet, clip selector and pose blending code. {{pipeline}} Verify that moving attacks preserve the authored weight shift and the new clips reach the player.',
+      'Quality control\nCapture the existing movement first. Rebuild {{target}} and record a continuous sprint, pivot, action sequence, dodge and landing. '+motionComparison+' Fix the weakest transition and repeat the review. Return the animation files, build path, before and after captures and observed results. Mark any unverified checks UNTESTED.',
+    ].join('\n\n'),
+    slots: [
+      {id:'character',label:'Character',hint:'Name or rig path',value:'the playable character'},
+      {id:'weight',label:'Weight and intent',hint:'How the character moves',value:'a heavy machine with explosive acceleration and precise control'},
+      {id:'moves',label:'Movement',hint:'Actions supported by the game',value:'expressive idle, acceleration, sprint, braking, pivots, jumping, falling, landing, wall running, dodging and recovery'},
+      {id:'sequence',label:'Action sequence',hint:'Beat count, rhythm and transitions',value:'Create five distinct full-body combo attacks. Flow from each ending into the next windup with a quick recovery on interruption.'},
+      {id:'pipeline',label:'Motion and timing',hint:'Travel owner, authoring rate and export settings',value:'Keep the gameplay motor in charge of travel. Author at 30 fps and bake at 60 Hz.'},
+      {id:'target',label:'Build target',hint:'Use the project’s selected platform',value:'the current game target'},
+    ],
+    negative:null,negativeNote:'',notes:[],sources:[],
+    tips:['Match the action sequence to the mechanics already in the game. Review a continuous input sequence so transitions between moves are visible.'],
   },
   {
     id: 'roblox-animation',

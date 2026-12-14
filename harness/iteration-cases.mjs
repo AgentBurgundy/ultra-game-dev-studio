@@ -2,7 +2,10 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {appendDraft,directorAction,loadDraft,saveDraft,draftLimit} from '../ui/src/directorAction.ts';
 import {cleanAdvice,intent,planBrief} from '../ui/src/design.ts';
-import {parsePlan,planProblem} from '../ui/src/specialists.ts';
+import {compileBrief,parsePlan,planProblem} from '../ui/src/specialists.ts';
+import {RECIPE_BY_ID} from '../ui/src/promptdata.ts';
+import {assemble} from '../ui/src/promptassemble.ts';
+import {existingWork} from '../ui/src/iteration.ts';
 import {animationBuildProblem,clipOrder,clipProblem,freshClips} from '../ui/src/animationWork.ts';
 import {iterationKind,iterationGuide,fixRequest,playtestEvidence,hasGame,gameSummary,nextSteps} from '../ui/src/iteration.ts';
 import {needsArt,productionAssets,playableBuild,schedule,stepSpec} from '../ui/src/workflow.ts';
@@ -14,6 +17,25 @@ import {results} from '../ui/src/searchIndex.ts';
 const scene={kind:'Scene',bytes:500,path:'Assets/Levels/Metro.unity'};
 const game={profile:{engine:'Unity',markers:[],checks:[]},entries:[scene,{kind:'Script',bytes:100,path:'Assets/Game/MetroSpawner.cs'}]};
 const state={project:true,planned:false,started:true,active:false,paused:false,pending:false};
+
+test('the gameplay animation preset dispatches on an existing rig and the live Animator gets the same principles',()=>{
+  const recipe=RECIPE_BY_ID['gameplay-animation'];
+  const fields=Object.fromEntries(recipe.slots.map(s=>[s.id,s.value]));
+  const brief=compileBrief('animation','Unity',game.profile,'','Animate the turn.','Assets/Clips');
+  for(const character of [fields.character,'ZERO']){
+    const prompt=assemble(recipe,{...fields,character});
+    assert.equal(directorAction(prompt,state).label,'Build animations');
+    assert.equal(directorAction(prompt,state,true).mode,'chat');
+    assert.equal(clipOrder(prompt).assetsOnly,false);
+    assert.equal(existingWork(prompt,[]).reuseActors,true);
+    for(const text of [brief,prompt]){
+      for(const cue of ['center of mass','uniform smoothstep','quarter speed','world space','momentum','input buffering'])assert.ok(text.includes(cue),cue);
+    }
+  }
+  // Narrow actions in other projects must not inherit the example's moves.
+  assert.doesNotMatch(brief,/ZERO|five distinct|30 fps|60 Hz|Windows/);
+  assert.doesNotMatch(compileBrief('code','Unity',game.profile,'','Change the score.','Assets/Score.cs'),/center of mass|bone masks/);
+});
 
 test('conversational animation commands start an update while questions and chat stay read-only',()=>{
   for(const input of ['good builf the new animations','alright build the new animations now',
