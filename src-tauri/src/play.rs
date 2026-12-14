@@ -83,6 +83,7 @@ fn discover(root:&Path,engine:&str)->Result<Option<Target>,String>{
             let Ok(meta)=path.symlink_metadata() else{continue};
             if !sources::regular(&meta){continue}
             let relative=||path.strip_prefix(root).unwrap().to_string_lossy().replace('\\',"/");
+            if depth==0 && lower=="studioinputs" {continue;}
             if meta.is_dir() && lower.ends_with(".app") {
                 #[cfg(target_os="macos")]
                 if !browser_only && (output || depth==0) && path.join("Contents/Info.plist").is_file() && path.join("Contents/MacOS").is_dir()
@@ -213,7 +214,7 @@ fn asset(root:&Path,request:&str)->Option<(PathBuf,&'static str)>{
     let rel=String::from_utf8(bytes).ok()?;
     let mut file=root.to_owned();
     for part in rel.split('/'){
-        if !valid(part){return None}
+        if !valid(part)||part.eq_ignore_ascii_case("StudioInputs"){return None}
         file.push(part);
         if !sources::regular(&file.symlink_metadata().ok()?){return None}
     }
@@ -333,6 +334,17 @@ mod tests{
         serve(server,root,port,recorder.as_ref()).await.unwrap();
         let mut body=String::new();
         client.read_to_string(&mut body).await.unwrap();body
+    }
+    #[test]
+    fn attachments_are_neither_a_game_nor_web_assets(){
+        let root=std::env::temp_dir().join(format!("ugds-inputs-{}-{}",std::process::id(),SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos()));
+        let inputs=root.join("StudioInputs");
+        fs::create_dir_all(&inputs).unwrap();
+        fs::write(inputs.join("index.html"),"attached sample").unwrap();
+        assert!(discover(&root,"three.js").unwrap().is_none());
+        assert!(sources::scan(&root).unwrap().0.is_empty());
+        assert!(asset(&root,"/Studio%49nputs/index.html").is_none());
+        fs::remove_dir_all(root).unwrap();
     }
     #[tokio::test]
     async fn unity_ignores_browser_prototypes_and_requires_a_real_target(){

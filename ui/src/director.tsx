@@ -1,3 +1,4 @@
+import {providedPrefix} from './attachments';
 import {useRef,useState} from 'react';
 import {modelStatus,roleKey} from './modelRouting';
 import {CopyText} from './CopyText';
@@ -150,6 +151,7 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames}:{job:J
      <p className="build-note">{roleOf(j.spec.role).name} needs permission</p>
      {j.approvals.map(perm=><PermCard key={perm.requestId} perm={perm} onRespond={(requestId,optionId)=>board.command('answer_job',j.id,{requestId,optionId})}/>)}
    </div>)}
+   {job.spec.inputs?.some(p=>p.startsWith(providedPrefix))&&<p className="build-note">Using your concept art</p>}
    {run.entry&&<p className="build-note">Game found · <code>{run.entry}</code></p>}
    {(issue||err)&&<p className="build-issue" role="alert">{issue||err}</p>}
    {complete&&last&&<div className="build-outcome">

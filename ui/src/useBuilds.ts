@@ -1,3 +1,4 @@
+import {providedPrefix,saveInputs} from './attachments';
 import {hasGame,iterationKind,iterationGuide,playtestEvidence} from './iteration';
 import {unityEngine,buildEngine} from './planning';
 import {planningBoundary} from './briefContext';
@@ -21,7 +22,7 @@ type Run=QueueOptions&{
 const steps=(job:Job,run:Run)=>schedule(job,run.artFirst,run.assets,run);
 const key=(j:Job)=>'plan-'+j.spec.project_id+'-'+j.id+'-'+j.started;
 function load(job:Job):Run {
-  const initial:Run={id:job.id,project:job.spec.project_id,artFirst:false,links:{},active:false,stopped:false,issue:'',references:[]};
+  const initial:Run={id:job.id,project:job.spec.project_id,artFirst:false,links:{},active:false,stopped:false,issue:'',references:job.spec.inputs?.filter(p=>p.startsWith(providedPrefix))??[]};
   try {
     const data=JSON.parse(localStorage.getItem('run-'+key(job))||'null');
     // A restart never silently replays a build or a chargeable step.
@@ -385,9 +386,10 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     begin(plan,{assets},agent,model);
     return plan.id;
   }
-  async function request(mode:Intent,input:string,lines:Line[],notes:string,title:string,engine:string,agent:string,model:string|null){
+  async function request(mode:Intent,input:string,lines:Line[],notes:string,title:string,engine:string,agent:string,model:string|null,files:File[]=[],provided:string[]=[]){
     if(!project)throw Error('Choose a game folder first.');
-    const reuse=mode==='resume'||(mode==='build'&&reuseCurrentBuild(input));
+    if(files.length&&mode==='resume')throw Error('Start a new build to use new files.');
+    const reuse=mode==='resume'||(mode==='build'&&!files.length&&reuseCurrentBuild(input));
     const order=mode==='resume'&&staffingOrder(input);
     if(order){
       const rows=await board.refresh();
@@ -424,7 +426,9 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
       if(!rows)throw Error('I could not check the existing team. No new build was started.');
       const previous=milestone(rows);
       const changed=previous&&(unityEngine(engine)||unityEngine(previous.spec.engine))&&engine!=='Auto'&&previous.spec.engine!==engine;
-      if(previous&&!changed&&!get(previous).complete)return resume(previous,agent,model);
+      const priorArt=previous?.spec.inputs?.filter(p=>p.startsWith(providedPrefix))??[];
+      const sameArt=mode==='resume'||JSON.stringify(priorArt)===JSON.stringify(provided);
+      if(previous&&sameArt&&!changed&&!get(previous).complete)return resume(previous,agent,model);
       if(mode==='resume'&&previous&&!changed)throw Error('The last build is finished. Tell me what to add or change next.');
       if(mode==='resume'&&/^(?:continue|resume|proceed|carry on|keep going|go ahead|do it)[.!]*$/i.test(input)&&!lines.length)
         throw Error('There is no build to resume here. Describe the game you want to build.');
@@ -442,16 +446,18 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const style=artDirection(input,description,profile.engine);
     const assets=mode==='test'?[]:productionAssets(briefRequest,description,{...index,profile});
     const ui=mode!=='test'&&playableBuild(briefRequest);
-    const artwork=mode!=='test'&&(needsArt(input,{...index,profile})||!!assets.length);
+    const references=mode==='test'?[]:provided;
+    const artwork=mode!=='test'&&!references.length&&(needsArt(input,{...index,profile})||!!assets.length);
     const post=ui&&style.format==='3d'&&!/\b(?:skip|without|no) post[- ]?processing\b/i.test(input);
     const constraints=mode==='test'?['Return only a single read-only review task. No implementation or production work.']:[
       iterationGuide(iteration),
       iteration&&'For changes to gameplay, integrate into the existing entry point, refresh the requested build and finish with a regression playtest.',
+      references.length?'The developer provided approved concept art and excluded concept generation. Skip the concept artist and use these images as the visual source of truth. Retain the originals. '+JSON.stringify(references):
       artwork?'Start with a 2D concept sheet for the project.':'Reuse existing art and preserve working files. Skip new art production unless requested.',
       'For parallel work give independent tasks separate, non-overlapping folders or files. Depend only on actual prerequisites. Reserve changes to shared entry points for integration.',
       post&&'Post-processing is handled by a dedicated specialist. Leave an integration point in the render loop.',
       ui&&'Include a dedicated interface task before gameplay integration. The UI designer implements the HUD, start and pause menus, player feedback and retry flow. The final gameplay task connects the UI to live game state.',
-      artwork&&style.format==='3d'&&!style.sprites&&'This is a 3D game. For a playable character use character-3d for a standalone neutral-pose GLB even if a temporary player is drawn in code. Use model-3d for enemies and props, environment-3d for scenery. The studio staffs rigging, animation, technical-art and separately requested HUD art. Do not assign textures. The 2D sheet is for reference only.',
+      (artwork||references.length>0)&&style.format==='3d'&&!style.sprites&&'This is a 3D game. For a playable character use character-3d for a standalone neutral-pose GLB even if a temporary player is drawn in code. Use model-3d for enemies and props, environment-3d for scenery. The studio staffs rigging, animation, technical-art and separately requested HUD art. Do not assign textures. The 2D sheet is for reference only.',
     ];
     const brief=planBrief(lines,briefRequest)+planningBoundary+[
       ...constraints,'Working directory: '+project.path,'Existing entries: '+JSON.stringify(entryPoints(index,engine).slice(0,5)),
@@ -459,9 +465,10 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     ].filter(Boolean).join('\n');
     const pick=route('orchestrator',{agent,model});
     if(pick.blocked)throw Error(pick.reason);
-    const job=await board.launch({role:'orchestrator',scope:'',project_id:project.id,agent:pick.agent,model:pick.model,engine,effort:roleOf('orchestrator').effort,goal,
+    const inputs=[...new Set([...references,...await saveInputs(project.id,files,false)])];
+    const job=await board.launch({role:'orchestrator',inputs,scope:'',project_id:project.id,agent:pick.agent,model:pick.model,engine,effort:roleOf('orchestrator').effort,goal,
       prompt:compileBrief('orchestrator',engine,index.profile,notes,brief,'')});
-    begin(job,{iteration,artFirst:artwork,assets,ui,post,staff:staffFor(undefined,input),pixelHud:style.pixelHud,allowSprites:style.sprites,testOnly:mode==='test',planOnly:mode==='plan'},agent,model);
+    begin(job,{iteration,references,artFirst:artwork,assets,ui,post,staff:staffFor(undefined,input),pixelHud:style.pixelHud,allowSprites:style.sprites,testOnly:mode==='test',planOnly:mode==='plan'},agent,model);
     return job.id;
   }
   const working=(ids:number[])=>Array.from(runs.values()).some(r=>ids.includes(r.project)&&r.active);

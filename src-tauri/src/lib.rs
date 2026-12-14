@@ -2,6 +2,7 @@ pub mod acp;
 pub mod detect;
 pub mod files;
 mod sources;
+pub mod media;
 mod play;
 pub mod workspace;
 mod changes;
@@ -352,10 +353,18 @@ async fn acp_prompt(
     store: tauri::State<'_, Store>,
     pricing: tauri::State<'_, Pricing>,
     text: String,
+    attachments:Option<Vec<media::Upload>>,
     project_id:i64,
     session_id:String,
 ) -> Result<acp::PromptOutcome, String> {
-    providers.chat(&agent_id)?.prompt_checked(&text, &store, &pricing,Some((project_id,&session_id))).await
+    let files=media::decode(attachments.unwrap_or_default())?;
+    providers.chat(&agent_id)?.prompt_files(&text,&store,&pricing,Some((project_id,&session_id)),files,false).await
+}
+
+#[tauri::command]
+async fn save_inputs(store:tauri::State<'_,Store>,project_id:i64,attachments:Vec<media::Upload>,art:bool)->Result<Vec<String>,String>{
+    let root=store.project(project_id)?.path;
+    tauri::async_runtime::spawn_blocking(move||media::save(std::path::Path::new(&root),attachments,art)).await.map_err(|e|e.to_string())?
 }
 
 #[tauri::command]
@@ -568,6 +577,8 @@ pub fn run() {
             )
             .title(concat!("Ultra Game Dev Studio v",env!("CARGO_PKG_VERSION")))
             .initialization_script(format!("window.__STUDIO_OS__ = '{}';", std::env::consts::OS))
+            // Let the HTML drop target receive user-selected files on Windows.
+            .disable_drag_drop_handler()
             .inner_size(1400.0, 900.0)
             .min_inner_size(960.0, 600.0);
 
@@ -616,6 +627,7 @@ pub fn run() {
             play::open_game_folder,
             play::launch_latest,
             read_asset,
+            save_inputs,
             project_adapter,
             choose_adapter,
             list_sources,

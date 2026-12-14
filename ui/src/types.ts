@@ -71,4 +71,4 @@ export type Ledger = {
   unpriced_turns: number;
 };
 export type Role = 'you' | 'agent' | 'sys' | 'usage' | 'config' | 'error';
-export type LogEntry = { id: number; role: Role; text: string };
+export type LogEntry = { files?: string[]; id: number; role: Role; text: string };

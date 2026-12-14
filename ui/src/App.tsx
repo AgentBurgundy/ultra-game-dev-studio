@@ -1,3 +1,4 @@
+import {fileQuestion,readFiles} from './attachments';
 import {Mark,Wordmark,Glyph} from './PixelBrand';
 import {Motion,Portrait,useStudioMotion} from './pixel';
 import {ApprovalBar} from './ApprovalBar';
@@ -35,10 +36,11 @@ import './polish.css';
 declare global {interface Window {__TAURI__?:any}}
 const invoke=(cmd:string,args?:object)=>window.__TAURI__.core.invoke(cmd,args);
 type Channel={
+  files:File[];
   conn:ConnectInfo|null; current:Record<string,string>; log:LogEntry[]; connecting:boolean; busy:boolean;
   turn?:string; policy:string; perms:{requestId:number;params:any}[]; prompt:string; error:string
 };
-const blank=():Channel=>({conn:null,current:{},log:[],connecting:false,busy:false,policy:'ask',perms:[],prompt:'',error:''});
+const blank=():Channel=>({files:[],conn:null,current:{},log:[],connecting:false,busy:false,policy:'ask',perms:[],prompt:'',error:''});
 const builtinNames:Record<string,string>={mcode:'MiniMax Code',codex:'Codex',claude:'Claude Code'};
 const configValues=(info:ConnectInfo)=>Object.fromEntries((info.settings??[]).map(x=>[x.id,x.currentValue]));
 
@@ -82,9 +84,9 @@ export default function App(){
     setChannels(prev=>({...prev,[key]:fn(prev[key]??blank())}));
   };
   const patch=(key:string,v:Partial<Channel>)=>update(key,c=>({...c,...v}));
-  const write=(key:string,role:Role,text:string)=>{
+  const write=(key:string,role:Role,text:string,files?:string[])=>{
     const id=++counter.current;
-    update(key,c=>({...c,log:[...c.log,{role,text,id}]}));
+    update(key,c=>({...c,log:[...c.log,{role,text,id,files}]}));
   };
   const scanSeq=useRef(0);
   const scan=async()=>{
@@ -130,7 +132,7 @@ export default function App(){
         if(before.director.session&&before.director.session===latest.director.session&&!live.includes('director'))latest.director.lost();
         for(const [key,c] of Object.entries(before.channels)){
           if(c.conn&&!live.includes(key))update(key,old=>old.conn!==c.conn?old:
-            {...blank(),log:old.log,prompt:old.prompt,error:'Session ended. Reconnect to continue.'});
+            {...blank(),log:old.log,prompt:old.prompt,files:old.files,error:'Session ended. Reconnect to continue.'});
         }
       }catch{ /* a missed status sample is not a disconnect */ }
     },3500);
@@ -222,10 +224,11 @@ export default function App(){
       setTab('director');
     }
     await invoke('remove_projects',{ids});
+    director.forgetFiles(ids);
     setProjects(remaining);
     if(!remaining.length)localStorage.removeItem('last-project');
     for(const id of ids)for(const key of Object.keys(localStorage)){
-      if(['direction','director','director-draft','chat-only','interview','design','engine','routing','art','budget','reconnect'].some(prefix=>key===prefix+'-'+id)||
+      if(['provided','direction','director','director-draft','chat-only','interview','design','engine','routing','art','budget','reconnect'].some(prefix=>key===prefix+'-'+id)||
           ['worker','plan','run-plan'].some(prefix=>key.startsWith(prefix+'-'+id+'-')))localStorage.removeItem(key);
     }
     rescan(n=>n+1);void usage();
@@ -233,8 +236,13 @@ export default function App(){
   const newProject=()=>{if(director.busy||pending||Object.values(channels).some(c=>c.busy)){setError('Finish or stop the chat first.');return;}setShowNew(true)};
   const created=async(p:Project)=>{
     setShowNew(false);
-    if(!active)try{carryConcept(p.id)}catch{setError('The project was created, but the concept could not be copied.')}
+    let failure='';
+    if(!active)try{
+      failure=await director.transfer(p.id)||'';
+      carryConcept(p.id,failure);
+    }catch{failure='The concept could not be copied.'}
     setProjects(old=>[p,...old]);if(await switchProject(p.id))setTab('director');
+    if(failure)setError('The project was created. '+failure);
   };
   const importGame=()=>{
     if(switching||director.busy||pending||Object.values(channels).some(c=>c.busy)){setError('Finish or stop the active chat before importing.');return}
@@ -286,13 +294,17 @@ export default function App(){
   const sendTurn=async(id:string,text:string,clear=false)=>{
     const channel=channels[id];
     const session=channel?.conn;
+    // Team review shares this sender but never consumes a private chat draft.
+    const files=clear?channel?.files??[]:[];
+    const original=text;
+    if(!text.trim()&&files.length)text=fileQuestion;
     if(!text.trim()||!session||channel.busy||switching)return;
     const stamp=generation.current;
     const valid=()=>stamp===generation.current;
     patch(id,{busy:true,turn:'Working',...(clear?{prompt:''}:{})});
-    write(id,'you',text);
+    write(id,'you',text,files.map(f=>f.name));
     try{
-      const r:PromptOutcome=await invoke('acp_prompt',{text,agentId:id,projectId:pid,sessionId:session.session_id});
+      const r:PromptOutcome=await invoke('acp_prompt',{text,attachments:await readFiles(files),agentId:id,projectId:pid,sessionId:session.session_id});
       if(!valid())return;
       write(id,'usage',[r.stop_reason,r.model,'in '+r.input_tokens.toLocaleString(),'out '+r.output_tokens.toLocaleString(),'cache r/w '+r.cache_read_tokens+'/'+r.cache_write_tokens,r.cost_usd===null?'unpriced':usd(r.cost_usd)].join(' · '));
       update(id,c=>{
@@ -301,13 +313,13 @@ export default function App(){
         for(let i=c.log.length-1;i>=0&&c.log[i].role!=='you';i--){
           if(c.log[i].role==='agent'&&c.log[i].text.trim()){replied=true;break;}
         }
-        return {...c,turn:r.stop_reason==='end_turn'?(replied?'Replied':'No reply'):'Stopped'};
+        return {...c,...(clear?{files:[]}:{}),turn:r.stop_reason==='end_turn'?(replied?'Replied':'No reply'):'Stopped'};
       });
       await usage();
     }catch(e){
       if(valid()){
         write(id,'error',String(e));
-        update(id,c=>c.conn===session?{...c,turn:'Failed'}:c);
+        update(id,c=>c.conn===session?{...c,...(clear?{prompt:original}:{}),turn:'Failed'}:c);
       }
     }finally{
       if(valid())update(id,c=>c.conn===session?{...c,busy:false,perms:[]}:c);
@@ -372,7 +384,7 @@ export default function App(){
       <div className="topright">
         <StudioUpdates version={version} busy={director.busy||switching||builds.working(projects.map(p=>p.id))||
           board.running.length>0||Object.values(channels).some(c=>c.busy||c.connecting||c.perms.length>0)}
-          draft={!!director.thread.draft.trim()||Object.values(channels).some(c=>!!c.prompt.trim())}/>
+          draft={director.hasDraftFiles||!!director.thread.draft.trim()||Object.values(channels).some(c=>!!c.prompt.trim()||!!c.files.length)}/>
         {conn&&tab==='chat'&&<ConnectedAgentButton probe={null} agentId={conn.agent} name={names[conn.agent]} version={agents.find(a=>a.id===focus)?.version??null} sessionId={conn.session_id} onDisconnect={disconnect}/>}
         <Connections agents={installed} scan={scan} scanning={scanning}/>
         <UsageButton ledger={ledger} projectName={active?.name??'New concept'} totals={totals} activeProjectId={pid} models={(tab==='director'?director.session:conn)?.models??[]} currentModel={tab==='director'?director.session?.current_model??null:current.current.model??null} onSelectProject={switchProject}/>
@@ -431,11 +443,11 @@ export default function App(){
           <PreviewTabs tab={tab} project={!!active} onPick={t=>{setTarget('');setTab(t)}}/>
           <Transcript log={log} busy={busy} agentId={conn?.agent??''} hasProject={!!active} hasConn={!!conn} logRef={logRef} hidden={tab!=='chat'}/>
           {tab!=='chat'&&<PreviewPane key={pid+'-'+tab+'-'+target} onAsk={draftChange} refresh={refresh} game={index} target={target} tab={tab} onUsePrompt={text=>{patch(focus,{prompt:text});setTab('chat');setTimeout(()=>taRef.current?.focus(),0)}} projectId={pid} projectName={active?.name??null}/>}
-          {tab==='chat'&&<Composer value={prompt} onChange={v=>patch(focus,{prompt:v})} onSend={send} disabled={!conn||busy} connected={!!conn} hasProject={!!active} busy={busy} taRef={taRef}/>}
+          {tab==='chat'&&<Composer channel={focus} files={current.files} onFiles={files=>patch(focus,{files})} value={prompt} onChange={v=>patch(focus,{prompt:v})} onSend={send} disabled={!conn||busy} connected={!!conn} hasProject={!!active} busy={busy} taRef={taRef}/>}
         </>}
       </main>
     </div>
     {showImport&&<ImportGame projects={projects} agents={agents} close={()=>setImport(false)} done={imported}/>}
-    {showNew&&<NewProjectDialog onClose={()=>setShowNew(false)} onCreated={created}/>}
+    {showNew&&<NewProjectDialog onClose={()=>{director.cancelCreation();setShowNew(false)}} onCreated={created}/>}
   </div></Motion.Provider>;
 }

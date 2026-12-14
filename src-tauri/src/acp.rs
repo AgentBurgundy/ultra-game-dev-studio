@@ -303,6 +303,7 @@ struct Conn {
     next_id: u64,
     in_turn: Arc<AtomicBool>,
     native_model: bool,
+    prompt_caps: Value,
     session_id: String,
     agent_info: Value,
     agent_id: String,
@@ -568,6 +569,7 @@ impl AcpManager {
             _tree: tree,
             in_turn: Arc::new(AtomicBool::new(false)),
             native_model: false,
+            prompt_caps: Value::Null,
             outbound,
             pending,
             alive,
@@ -590,6 +592,7 @@ impl AcpManager {
             json!({ "protocolVersion": 1, "clientCapabilities": {} }),
         )
         .await?;
+        conn.prompt_caps=init.pointer("/agentCapabilities/promptCapabilities").cloned().unwrap_or(Value::Null);
         conn.agent_info = init.get("agentInfo").cloned().unwrap_or(Value::Null);
 
         let sess = Self::call(&mut conn, "session/new", json!({ "cwd": opts.cwd, "mcpServers": [] })).await?;
@@ -784,6 +787,11 @@ impl AcpManager {
     }
 
     pub async fn prompt_checked(&self,text:&str,store:&Store,pricing:&Pricing,expected:Option<(i64,&str)>) -> Result<PromptOutcome,String> {
+        self.prompt_files(text,store,pricing,expected,Vec::new(),false).await
+    }
+
+    pub async fn prompt_files(&self,text:&str,store:&Store,pricing:&Pricing,expected:Option<(i64,&str)>,
+        files:Vec<crate::media::File>,project_files:bool) -> Result<PromptOutcome,String> {
         let mut guard = self.conn.lock().await;
         let conn = guard.as_mut().ok_or("not connected")?;
         if expected.is_some_and(|(id,sid)|id!=conn.project_id || sid!=conn.session_id){
@@ -795,8 +803,9 @@ impl AcpManager {
         let _turn = Turn(conn.in_turn.clone());
         let session_id = conn.session_id.clone();
         let (project_id, agent, selected) = (conn.project_id, conn.agent_id.clone(), conn.model.clone());
+        let prompt=crate::media::blocks(text,files,&conn.prompt_caps,project_files)?;
         let rx = Self::begin(conn, "session/prompt",
-            json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": text }] })).await?;
+            json!({ "sessionId": session_id, "prompt": prompt })).await?;
         drop(guard);
         let res = Self::wait("session/prompt", rx, 1800).await?;
 

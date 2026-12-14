@@ -1,3 +1,4 @@
+import {SentFiles,useAttachments} from './AttachmentTray';
 import type { RefObject } from 'react';
 import { Markdown } from './markdown';
 import { ICONS, Icon, tintFor } from './kit';
@@ -100,7 +101,7 @@ export function Transcript({
           if (e.role === 'you') {
             return (
               <div className="msg you" key={e.id}>
-                <div className="bubble">{e.text}</div>
+                <div className="bubble">{e.text}<SentFiles names={e.files}/></div>
               </div>
             );
           }
@@ -139,6 +140,7 @@ export function Transcript({
 }
 
 export function Composer({
+  files, onFiles, channel,
   value,
   onChange,
   onSend,
@@ -148,6 +150,9 @@ export function Composer({
   busy,
   taRef,
 }: {
+  files: File[];
+  onFiles: (files: File[]) => void;
+  channel: string;
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
@@ -157,9 +162,12 @@ export function Composer({
   busy: boolean;
   taRef: RefObject<HTMLTextAreaElement>;
 }) {
+  const media=useAttachments(files,onFiles,disabled||busy,channel);
   return (
-    <div className="composer">
+    <div className="composer" {...media.events}>
+      {media.tray('Sent to this agent with your message.')}
       <div className={'composerbox' + (connected ? '' : ' off')}>
+        {media.button}
         <textarea
           ref={taRef}
           rows={1}
@@ -170,7 +178,7 @@ export function Composer({
           disabled={disabled}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               onSend();
             }
@@ -179,7 +187,7 @@ export function Composer({
         <button
           className="btn primary send"
           onClick={onSend}
-          disabled={disabled || busy || !value.trim()}
+          disabled={disabled || busy || (!value.trim() && !files.length)}
         >
           <Icon d={ICONS.send} size={14} />
           {busy ? 'Working…' : 'Send'}

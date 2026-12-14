@@ -1,3 +1,5 @@
+import {ProvidedArt,SentFiles,useAttachments} from './AttachmentTray';
+import {isArt} from './attachments';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {Artwork,Banner,brandDraft,type Branding} from './branding';
 import {fields,keys,getDetails,saveDetails,intent,type Details,type Key} from './design';
@@ -77,7 +79,15 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const showReview=()=>{stick.current=true;setAway(false);if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight};
   const empty=!lines.length&&!d.pending&&!current;
   const action=d.preview(draft,!!details.planning,existing,discuss);
-  const ready=!!draft.trim()&&!!d.selected&&!d.busy;
+  const ready=!!(draft.trim()||d.files.length)&&!!d.selected&&!d.busy;
+  const draftArt=d.files.filter(isArt);
+  const media=useAttachments(d.files,d.setFiles,d.busy||!!interview,id);
+  async function pinArt(){
+    if(!await d.pin())return;
+    setPane('Details');toggle(true);
+    if(project)refresh();
+    else create();
+  }
   const queuedRequest=lines[lines.length-1]?.queued?lines[lines.length-2]?.text:undefined;
   function prepare(text:string){
     if(d.busy||interview){setNotice('Finish the current conversation or planning questions first.');return}
@@ -219,7 +229,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
               {line.who==='director'?<><Portrait role="orchestrator" size={30}/><div>
                 {plan?<DirectorPlan job={plan} builds={builds} inChat prepare={prepare} showFrames={showFrames}/>:<Markdown text={line.planId?'This plan is in your earlier task history.':line.queued&&project?'Project selected. Your request is saved above.':line.text}/>}
                 {!line.planId&&<div className="message-tools"><CopyText value={line.text}/></div>}
-              </div></>:<>{line.text}<div className="message-tools" aria-label="Message actions">
+              </div></>:<>{line.text}<SentFiles names={line.files}/><div className="message-tools" aria-label="Message actions">
                 <CopyText value={line.text}/>
                 <button disabled={d.busy} onClick={()=>prepare(line.text)}>{draft.trim()?'Add to draft':'Reuse'}</button>
               </div></>}
@@ -231,7 +241,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
               <button className="deck-btn" aria-label={'Apply '+fields[k][0]} onClick={()=>apply({[k]:suggest![k]})}>Apply</button></div>)}
             {changes.length>1&&<button className="deck-btn" onClick={()=>apply(Object.fromEntries(changes.map(k=>[k,suggest![k]])))}>Apply all suggestions</button>}
           </details>}
-          {d.pending&&<><article className="dir-you">{d.pending}</article>
+          {d.pending&&<><article className="dir-you">{d.pending}<SentFiles names={d.files.map(f=>f.name)}/></article>
             <article className="dir-director"><Portrait role="orchestrator" size={30}/><div>{d.partial?<Markdown text={d.partial}/>:<span className="typing">{status}</span>}</div></article></>}
           {unlisted&&<DirectorPlan job={current} builds={builds} inChat prepare={prepare} showFrames={showFrames}/>}
           {review&&<ConceptReview key={review.id} job={review} builds={builds}/>}
@@ -247,13 +257,18 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
         {!d.selected&&!scanning&&<div className="director-error">Choose an installed provider. If one is missing, check its CLI and sign-in. <button className="deck-btn" onClick={rescan}>Rescan</button></div>}
         {quick&&<div className="idea-buttons quick-steps">{nextSteps.map(([label,icon,text])=>
           <button className="deck-btn" key={label} onClick={()=>prepare(text)}><Glyph name={icon} size={15}/>{label}</button>)}</div>}
-        <div className="director-box">
+        <div className="director-box" {...media.events}>
+          {media.tray(action.mode==='chat'?'Sent with this message.':'Saved in your project and shared with the build team.',
+            !!draftArt.length&&(draftArt.every(d.isPinned)?<strong>Concept art pinned</strong>:<button className="deck-btn" disabled={d.busy||!!interview} onClick={()=>void pinArt()}
+              title="Save these images as approved references and skip concept generation on new builds">
+              {d.provided.length?'Replace concept art':'Use as concept art'}</button>))}
           <textarea ref={composer} aria-label="Message the Director" rows={2} maxLength={draftLimit} disabled={d.busy}
             placeholder={empty?existing?'Describe a change, ask a question or pick a starting point.':'Describe your game idea.':review?'Ask about the art or say “approve the concept”':builds.paused?'Say “keep going” to resume, or tell me what to change':builds.active?'Ask about progress or direct the team':'Ask a question or say “build it”'} value={draft}
             onChange={e=>{d.draft(e.target.value);setNotice('');setQuick(false)}} onKeyDown={e=>{
               if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}
             }}/>
           <div className="director-tools">
+            {media.button}
             {existing&&!empty&&<button className="iconbtn quick-open" aria-expanded={quick} aria-label="Game actions" title="Polish, add a level or playtest" disabled={d.busy} onClick={()=>setQuick(!quick)}><Icon d={quick?ICONS.x:ICONS.plus}/></button>}
             <select aria-label="Director provider" disabled={d.busy} value={d.provider} onChange={e=>void d.choose(e.target.value)}>
               {!d.selected&&<option value={d.provider} disabled>{scanning?'Scanning…':'Choose provider'}</option>}
@@ -268,6 +283,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
           </div>
         </div>
         <div className="director-foot">
+          {!!d.provided.length&&<button className="pinned-link" onClick={()=>{setPane('Details');toggle(true)}} title="View concept art for new builds">{d.provided.length} pinned reference{d.provided.length===1?'':'s'}</button>}
           <button className="chat-toggle" disabled={d.busy} aria-pressed={discuss} onClick={toggleChat}
             title="Keep this conversation in chat. No builds, approvals or team commands.">{discuss?'✓ Chat only':'Chat only'}</button>
           <span>{discuss?'No team actions or file edits.':action.interview?'Review the game plan before sending.':action.mode!=='chat'||action.approve||action.control?
@@ -285,6 +301,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
         {label}{label==='Assets'&&fileCount>0&&<small>{fileCount}</small>}{label==='Playtests'&&captures.length>0&&<small>{captures.length}</small>}
       </button>)}</div>
       {pane==='Models'?<TeamModels id={id} connect={project?connectModels:undefined} providers={builds.catalog(d.provider)} director={{agent:d.provider,model:d.thread.model||null}}/>:project&&pane!=='Details'?<DirectorAssets key={pane+(gallery?.task??'')} gallery={gallery} id={id} index={index} tests={pane==='Playtests'} testing={testing} refresh={refresh} ask={prepare}/>:<><div className="details-scroll">
+        {project&&<ProvidedArt id={id} paths={d.provided} busy={d.busy} remove={d.unpin} attach={d.attach}/>}
         {project?<Artwork art={art} working={working} create={()=>assign(brandDraft(title,lines,d.provider))}/>:<div className="concept-note"><Portrait role="concept" size={31}/>Create a project to save your game files and start making concept art.</div>}
         <button className="deck-btn interview-link" disabled={d.busy||!!interview||!!builds.active} onClick={()=>startInterview('edit')}>{details.planning?'Edit game plan':'Plan with Director'}</button>
         {details.planning?.release&&<small>{[details.planning.release,details.planning.portal,details.planning.sdk].filter(Boolean).join(' · ')}</small>}

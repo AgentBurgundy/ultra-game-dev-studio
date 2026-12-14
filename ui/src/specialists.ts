@@ -2,7 +2,7 @@ import {unityEngine} from './planning.ts';
 import {pixelBrief} from './pixelArt.ts';
 
 export type Profile = {engine:string;markers:string[];checks:string[]};
-export type Spec = {project_id:number; role:string; agent:string; model:string|null; effort:string; goal:string; prompt:string; scope:string; engine:string};
+export type Spec = {inputs?:string[]; project_id:number; role:string; agent:string; model:string|null; effort:string; goal:string; prompt:string; scope:string; engine:string};
 export type Job = {tree?:string;applied?:boolean;id:number;spec:Spec;started:number;ended:number|null;status:string;activity:string;reply:string;warnings:string[];models:string[];session_model?:string|null;model_hints?:Record<string,string>;
   approvals:{requestId:number;params:any}[];outcome:{model:string;input_tokens:number;output_tokens:number;cost_usd:number|null}|null};
 

@@ -44,6 +44,16 @@
   <br><sub>The Director workspace with a sample project and simulated provider data.</sub>
 </p>
 
+## Bring your own artwork and files
+
+In Director or an individual agent chat, use the **paperclip**, paste an image or drop files onto the message box. Remove a file with **×** before sending. You can send files without typing a question.
+
+- **Discuss a file** by sending it with a question. Studio keeps the filename in the transcript. Draft files stay in memory. The selected provider receives the content and may retain it.
+- **Use your concept art** by attaching PNG, JPEG or WebP images in Director and choosing **Use as concept art**. Studio copies the images into `Art/References/Provided`. New builds skip concept generation. Manage the references in **Game details**. Replacing or unpinning leaves existing files and running builds alone.
+- **Share files with a build** by attaching them to a new build or plan request. Studio saves copies in `StudioInputs` and shares them with the assigned agents. Keep private files out of shared projects and check your Git changes before publishing.
+
+Attach up to six files, 8 MB each and 12 MB total. Studio accepts PNG, JPEG, WebP, WAV, MP3, OGG, PDF, GLB and common UTF-8 text, code and shader files up to 256 KB each. Binary chat support depends on the provider and model. If the provider lacks the required attachment capability, Studio keeps the draft so you can switch providers. Build agents also get project-relative paths for local inspection.
+
 ## Keep working on an existing game
 
 Choose **Import game** and select the source folder. **Local scan only** opens the Director without starting an agent. Studio works in that folder, so keep a backup or a clean commit.

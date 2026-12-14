@@ -42,7 +42,7 @@ async fn main(){
     let reopened=Store::open(&db).unwrap();
     let pricing=Pricing::from_json(include_str!("../pricing.json")).unwrap();
     let hub=Hub::default();
-    let spec=Spec{project_id:id,role:"import".into(),agent:"imported".into(),model:None,effort:"medium".into(),
+    let spec=Spec{inputs:vec![],project_id:id,role:"import".into(),agent:"imported".into(),model:None,effort:"medium".into(),
         goal:"Inspect".into(),prompt:"Map the game".into(),scope:String::new(),engine:"Auto".into()};
     let job=hub.start(&reopened,spec.clone()).unwrap();
     tokio::time::timeout(Duration::from_secs(12),job.execute(&reopened,&pricing)).await.unwrap();

@@ -3,6 +3,7 @@ import './crew-cases.mjs';
 import './planning-cases.mjs';
 import './iteration-cases.mjs';
 import './studio-smoke.mjs';
+import './attachment-cases.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {conversation,direction,excerpt,getDetails,parseReply,planBrief,saveDetails,intent,cleanAdvice,reuseCurrentBuild,canDelegate,resumeToken,artDecision} from '../ui/src/design.ts';

@@ -51,6 +51,7 @@ pub fn scan(root:&Path) -> Result<(Vec<(String,u64)>,bool),String> {
             let path=entry.path();
             let Ok(meta)=path.symlink_metadata() else {continue};
             if !regular(&meta) {continue;}
+            if depth==0 && name.eq_ignore_ascii_case("StudioInputs") {continue;}
             if meta.is_dir() && depth>=14 {truncated=true;continue;}
             if meta.is_dir() {
                 dirs.push_back((path,depth+1));

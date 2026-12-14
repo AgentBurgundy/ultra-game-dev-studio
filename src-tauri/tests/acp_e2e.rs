@@ -215,6 +215,30 @@ async fn advertised_short_keys_and_session_binding_are_respected() {
 }
 
 #[tokio::test]
+async fn image_and_design_document_arrive_in_the_bound_prompt() {
+    use ugds_lib::media::{decode, Upload};
+    let dir = workdir("media");
+    let log = dir.join("wire.log");
+    let cfg = write_config(&dir, json!({"log":log}));
+    let mgr = AcpManager::default();
+    let (sink, _rx) = recorder();
+    let info = connect_ok(&mgr, sink, opts(1, "C:/work", agent_command(&cfg))).await;
+    let db = store(&dir);
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR8cAAAAASUVORK5CYII=";
+    let files = decode(vec![
+        Upload {name:"hero.png".into(),data:png.into()},
+        Upload {name:"game.md".into(),data:"SGVsbG8=".into()},
+    ]).unwrap();
+    mgr.prompt_files("Check the art", &db, &pricing(), Some((1,&info.session_id)), files, false).await.unwrap();
+    let requests = requests(&read_log(&log), "session/prompt");
+    let blocks = &requests[0]["params"]["prompt"];
+    assert_eq!(blocks[0]["text"], "Check the art");
+    assert_eq!(blocks[3], json!({"type":"image","mimeType":"image/png","data":png}));
+    assert!(blocks[4]["text"].as_str().unwrap().contains("Hello"));
+    mgr.disconnect().await.unwrap();
+}
+
+#[tokio::test]
 async fn codex_writer_uses_sandboxed_writes_only_when_advertised() {
     for (profile,expected) in [("workspace-write","workspace-write"),("agent","agent"),("","read-only")] {
         let dir = workdir(&format!("writer-mode-{expected}"));

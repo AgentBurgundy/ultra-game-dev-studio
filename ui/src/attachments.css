@@ -1,0 +1,29 @@
+.director-tools .attach-btn,.composerbox .attach-btn {
+  display:grid;place-items:center;flex:none;margin:0;width:31px;height:31px;border:1px solid #504267;
+  color:#dfccff;background:#322944;border-radius:9px
+}
+.attach-btn:hover:not(:disabled),.provided-art button:hover,.attached button:hover {background:#553e79;color:white}
+.director-box[data-dragging=true],.composer[data-dragging=true] .composerbox {outline:2px solid #c59aff;outline-offset:2px;background:#29233b}
+.attached,.attachment-error {padding:10px 12px 0;font-size:12px;line-height:1.4;text-align:left}
+.composer .attached,.composer .attachment-error {padding:0 0 9px}
+.attached-list,.attached-list>span,.attached-hint,.sent-files,.sent-files>span,.provided-art>div,.attachment-error {
+  display:flex;align-items:center;gap:7px;min-width:0
+}
+.attached-list {overflow-x:auto;scrollbar-width:thin;padding-bottom:4px}
+.attached-list>span {background:#302a43;color:#f5f0ff;padding:4px 5px 4px 7px;border:1px solid #534668;border-radius:10px;flex:none;height:44px}
+.attached-list img,.provided-art img {height:34px;width:42px;background:#100e1c;object-fit:contain;border-radius:5px}
+.attached-list>span>span,.provided-art>div>span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:155px}
+.attached-list button,.attachment-error button,.provided-art button {flex:none;display:grid;place-items:center;background:transparent;color:#d5c6f9;border:none;border-radius:6px;padding:5px;cursor:pointer}
+.attached-hint {color:#c2b9d4;font-size:11px;flex-wrap:wrap}
+.attached-hint button {font-size:12px;margin:0;color:#d9c3ff}
+.attachment-error {color:#ffbdb7;overflow-wrap:anywhere}
+.sent-files {flex-wrap:wrap;margin-top:5px;justify-content:flex-end}
+.sent-files>span {padding:2px 7px;border-radius:6px;background:#160d2b59;color:#e3d4ff;font-size:12px;overflow-wrap:anywhere}
+.sent-files svg {flex:none}
+.provided-art {background:#211c31;border:1px solid #514366;border-radius:12px;color:#f3ecff;padding:12px;font-size:13px}
+.provided-art p {color:#c7c0da;font-size:12px;line-height:1.45;margin:6px 0}
+.provided-art>div {padding:7px 0 2px;border-top:1px solid #41364f}
+.provided-art>div>span {flex:1}
+.provided-art img {width:60px;height:48px}
+.director-foot .pinned-link {background:none;color:#cfb0ff;border:0;font:inherit;white-space:nowrap;cursor:pointer}
+.composerbox textarea {min-width:0}

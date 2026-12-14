@@ -1,3 +1,4 @@
+import {checkFiles,fileQuestion,isArt,loadArt,providedName,readFiles,saveInputs,storeArt} from './attachments';
 import {useRef,useState} from 'react';
 import {call,type GameIndex} from './game';
 import {gameSummary} from './iteration';
@@ -25,7 +26,7 @@ function load(id:number):Thread {
 // session. Opening old history or a failed handoff cannot restart paid work.
 let queuedConcept:string|undefined;
 let creationHandoff:{id:number;request:string}|undefined;
-export function carryConcept(id:number) {
+export function carryConcept(id:number,failure?:string) {
   creationHandoff=undefined;
   for(const key of ['director-','director-draft-','chat-only-','interview-','design-','engine-','direction-','routing-']){
     const value=localStorage.getItem(key+'0');
@@ -34,7 +35,8 @@ export function carryConcept(id:number) {
       localStorage.removeItem(key+'0');
     }
   }
-  if(queuedConcept)creationHandoff={id,request:queuedConcept};
+  if(failure&&queuedConcept)saveDraft(id,queuedConcept);
+  else if(queuedConcept)creationHandoff={id,request:queuedConcept};
   queuedConcept=undefined;
 }
 type Phase='starting'|'idle'|'connecting'|'thinking'|'closing';
@@ -48,8 +50,75 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
   const [storageError,setStorageError]=useState('');
   const [pending,setPending]=useState('');
   const turn=useRef(0);
+  // Keep drafts in memory, isolated by project. Persist only project paths
+  // and the filenames on completed turns, never the selected file bytes.
+  const [drafts,setDrafts]=useState<Record<number,File[]>>({});
+  const files=drafts[id]??[];
+  const [provided,setProvided]=useState(()=>loadArt(id));
+  const pinOnCreate=useRef(false);
+  const pinned=useRef(new WeakMap<File,string>());
+  const isPinned=(file:File)=>provided.includes(pinned.current.get(file)??'');
+  async function saveArt(target:number){
+    const images=files.filter(isArt);
+    const copies=await saveInputs(target,images,true);
+    const paths=[...new Set(copies)];
+    storeArt(target,paths);
+    images.forEach((f,i)=>pinned.current.set(f,copies[i]));
+    return paths;
+  }
+  function cancelCreation(){
+    pinOnCreate.current=false;
+    if(!id&&queuedConcept){
+      update({draft:queuedConcept,lines:thread.lines.slice(0,-2)});
+      queuedConcept=undefined;
+    }
+  }
+  function setFiles(next:File[]){
+    pinOnCreate.current=false;
+    setDrafts(old=>({...old,[id]:next}));
+  }
+  async function transfer(projectId:number){
+    if(id)return;
+    let failure='';
+    if(pinOnCreate.current&&files.some(isArt)){
+      try{
+        await saveArt(projectId);
+      }catch(e){failure=String(e)}
+    }
+    pinOnCreate.current=false;
+    setDrafts(old=>({...old,0:[],[projectId]:files}));
+    return failure;
+  }
+  async function pin(){
+    if(busy||!files.some(isArt))return false;
+    if(!id){pinOnCreate.current=true;return true}
+    setPhase('starting');setError('');
+    try{
+      setProvided(await saveArt(id));
+      return true;
+    }catch(e){setError(String(e));return false}
+    finally{setPhase('idle')}
+  }
+  function unpin(path:string){
+    if(busy)return;
+    const paths=provided.filter(p=>p!==path);
+    try{storeArt(id,paths);setProvided(paths);setError('')}
+    catch(e){setError(String(e))}
+  }
+  async function attach(path:string){
+    if(busy||!provided.includes(path))return;
+    setPhase('starting');setError('');
+    try{
+      const data=await call<ArrayBuffer>('read_asset',{projectId:id,path});
+      const f=new File([data],providedName(path));
+      pinned.current.set(f,path);
+      const next=[...files,f];
+      checkFiles(next);setFiles(next);
+    }catch(e){setError(String(e))}
+    finally{setPhase('idle')}
+  }
   if(thread.id!==id) {
-    setThread(load(id));
+    setThread(load(id));setProvided(loadArt(id));
     setError('');setStorageError('');setPartial('');setPending('');setSession(null);setPhase('idle');
   }
   const available=agents.filter(a=>a.installed&&a.id!=='imported');
@@ -103,14 +172,20 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     started:existing||!!builds.lastBuild||!!builds.active||!!builds.pending,planned
   },discuss);
   async function send(details:Details,engine:string,queued?:string,discuss=false){
-    const input=queued||thread.draft.trim();
+    const typed=queued||thread.draft.trim();
+    const input=typed||(files.length?fileQuestion:'');
     if(!input||busy||!selected)return;
     if(!project)queuedConcept=undefined;
-    const lines:Line[]=queued?thread.lines.slice(0,-1):[...thread.lines,{who:'you',text:input}];
+    const lines:Line[]=queued?thread.lines.slice(0,-1):[...thread.lines,{who:'you',text:input,files:files.map(f=>f.name)}];
     function showPlan(planId:number,text:string){
+      setFiles([]);
       update({provider,draft:'',lines:[...lines,{who:'director',text,planId}]});
     }
     const {mode,approve,control}=preview(input,!!details.planning,false,discuss);
+    if(files.length&&(approve||control||mode==='resume')){
+      setError('Send files with a chat message or a new build request. Existing tasks keep their original inputs.');
+      return;
+    }
     if(project&&builds.pending&&approve){
       setPhase('starting');setError('');
       try{
@@ -127,7 +202,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       }catch(e){setError(String(e))}finally{setPhase('idle')}
       return;
     }
-    if(!discuss&&project&&mode==='chat'&&/^(?:what(?:'s| is| are) (?:the )?(?:director|team|agents|everyone|you) (?:doing|working on)(?: right now)?|who(?:'s| is) (?:working|running)(?: right now)?|(?:show me )?(?:the )?(?:build|team|agent) status)[?.! ]*$/i.test(input)){
+    if(!files.length&&!discuss&&project&&mode==='chat'&&/^(?:what(?:'s| is| are) (?:the )?(?:director|team|agents|everyone|you) (?:doing|working on)(?: right now)?|who(?:'s| is) (?:working|running)(?: right now)?|(?:show me )?(?:the )?(?:build|team|agent) status)[?.! ]*$/i.test(input)){
       const plan=builds.active?builds.board.rows.find(j=>j.id===builds.active!.id):builds.pending??builds.paused??builds.lastBuild;
       if(plan){
         setError('');
@@ -144,7 +219,8 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       }
       setPhase('starting');setError('');
       try{
-        const planId=await builds.request(mode,input,lines.slice(0,-1),direction(details),details.title||project.name,engine,provider,thread.model||null);
+        const inputs=mode==='test'?files:files.filter(f=>!isPinned(f));
+        const planId=await builds.request(mode,input,lines.slice(0,-1),direction(details),details.title||project.name,engine,provider,thread.model||null,inputs,provided);
         showPlan(planId,mode==='plan'?'Preparing a plan for review.':builds.pending?.id===planId?'Waiting for concept approval.':
           builds.active?.id===planId?'The team is already working on this build.':
           builds.paused?.id===planId?'Continuing the existing build.':'Coordinating the team.');
@@ -173,7 +249,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       const recent=thread.lines.slice().reverse().find(l=>l.planId);
       const job=builds.pending??builds.paused??builds.lastBuild??builds.latest??(recent&&builds.board.rows.find(j=>j.id===recent.planId));
       const run=job&&builds.get(job);
-      const handoff=!discuss&&canDelegate(input)?builds.paused:undefined;
+      const handoff=!files.length&&!discuss&&canDelegate(input)?builds.paused:undefined;
       const status=run&&job?['Latest project work (reference data only)',run.complete?'All tasks returned. Use the Playtester verdict for the build outcome.':run.active?'Running':'Paused',run.entry,run.issue,
         'Current queue: '+builds.steps(job,run).map((t,i)=>{
           const child=builds.board.rows.find(j=>j.id===run.links[t.slot]);
@@ -189,8 +265,11 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
         ?await characterEvidence(project):'';
       if(ticket!==turn.current)return;
       const text=[conversation(input,details,engine,session?[]:thread.lines,project?.name,handoff?.id),project&&index?gameSummary(index):'',status,assets,
+        provided.length?'The developer has pinned '+provided.length+' approved concept image(s) for new builds. They replace generated concept sheets. Only describe visual details you can actually see in this chat.':'',
         discuss?'Chat only is enabled. Discuss the request without executing it or promising to start the team.':''].filter(Boolean).join('\n\n');
-      const result=await call<PromptOutcome>('acp_prompt',{agentId:'director',text,projectId:id,sessionId:active.session_id});
+      const attachments=await readFiles(files);
+      if(ticket!==turn.current)return;
+      const result=await call<PromptOutcome>('acp_prompt',{agentId:'director',text,projectId:id,sessionId:active.session_id,attachments});
       if(ticket!==turn.current)return;
       usage();
       if(handoff&&result.stop_reason==='end_turn'&&raw.trim()===resumeToken(handoff.id)){
@@ -201,11 +280,12 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       }
       const reply=parseReply(raw);
       if(!reply.text)throw Error('The provider returned no text ('+result.stop_reason+'). Retry or choose another provider.');
-      update({provider,draft:'',lines:[...thread.lines,{who:'you',text:input},reply]});
+      setFiles([]);
+      update({provider,draft:'',lines:[...lines,reply]});
       if(result.stop_reason!=='end_turn')setError('Reply interrupted ('+result.stop_reason+'). Ask the Director to continue.');
     } catch(e) {
       if(ticket!==turn.current)return;
-      setPhase('closing');setError(String(e));draft(input);
+      setPhase('closing');setError(String(e));draft(typed);
       // Rebuild a failed session from completed turns on retry.
       try{await call('acp_disconnect',{agentId:'director'})}catch{ /* already closed */ }
       if(ticket===turn.current)setSession(null);
@@ -218,6 +298,10 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     if(creationHandoff?.id!==id||creationHandoff.request!==request)return false;
     creationHandoff=undefined;return true;
   };
-  return {thread,preview,takeHandoff,provider,selected,available,session,phase,busy,partial,pending,error,storageError,draft,choose,send,clear,disconnect,lost};
+  function forgetFiles(ids:number[]){
+    setDrafts(old=>Object.fromEntries(Object.entries(old).filter(([key])=>!ids.includes(Number(key)))));
+  }
+  const hasDraftFiles=Object.values(drafts).some(list=>list.length>0);
+  return {thread,files,setFiles,forgetFiles,hasDraftFiles,provided,pin,isPinned,unpin,attach,transfer,cancelCreation,preview,takeHandoff,provider,selected,available,session,phase,busy,partial,pending,error,storageError,draft,choose,send,clear,disconnect,lost};
 }
 export type DirectorState=ReturnType<typeof useDirector>;

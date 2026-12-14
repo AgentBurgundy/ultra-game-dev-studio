@@ -8,6 +8,9 @@ All notable changes to Ultra Game Dev Studio. The format follows
 
 ### Added
 
+- Attach images, audio, documents, scripts and GLBs in Director or individual agent chats. Paste screenshots or drop files directly into the message box.
+- Pin your own concept art for new builds. The team uses the supplied images and skips the concept generation step.
+
 - Preview tabs in the stage: 3D model, rig, sprite and code. Each shows a
   sample asset built in code and says so, so nothing here pretends to be your
   project. The rig view draws the skeleton over the model and plays a walk

@@ -5,6 +5,8 @@ import {PlanningCard} from '../ui/src/PlanningCard';
 import {TeamModels} from '../ui/src/TeamModels';
 import {DirectorPlan} from '../ui/src/director';
 import {strict as assert} from 'node:assert';
+import {useAttachments} from '../ui/src/AttachmentTray';
+import {Composer} from '../ui/src/stage';
 import {DirectorChat} from '../ui/src/DirectorChat';
 import {DirectorAssets,ProjectFiles} from '../ui/src/DirectorAssets';
 import {QuickFind} from '../ui/src/QuickFind';
@@ -30,11 +32,33 @@ globalThis.localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.
 const project={name:'Snow Day',id:14,path:'/games/snow'};
 const index={profile:{engine:'Unity',markers:[],checks:[]},entries:[{kind:'Scene',bytes:88,path:'Assets/Town.unity'},{kind:'Script',bytes:99,path:'Assets/Jump.cs'},{kind:'Image',bytes:2000,path:'Playtests/Captures/task-44/frame-01.png'}]};
 const builds={board:{rows:[],running:[]}};
-function TestChat({project,index}){
+function TestChat({project,index,files=[]}){
  const director=useDirector(project,[{id:'codex',name:'Demo',installed:true,auth:'signed in'}],()=>{},builds,index);
- return <DirectorChat project={project} builds={builds} director={director} index={index} art={{picks:{},images:[]}} detected="Unity" models={{}}/>;
+ return <DirectorChat project={project} builds={builds} director={{...director,files}} index={index} art={{picks:{},images:[]}} detected="Unity" models={{}}/>;
 }
 const home=render(<TestChat project={project} index={index}/>);
+const draftFiles=[{name:'hero.png',size:100},{name:'mechanics.md',size:200}];
+const attached=render(<TestChat index={index} project={project} files={draftFiles}/>);
+assert.ok(attached.includes('Attach images or files')&&attached.includes('Use as concept art')&&attached.includes('Remove mechanics.md'));
+let events,selection;
+function InputProbe(){
+  events=useAttachments([],next=>{selection=next},false,1).events;
+  return null;
+}
+render(<InputProbe/>);
+events.onPaste({clipboardData:{files:[]},preventDefault(){assert.fail('Text pastes must still work')}});
+events.onPaste({clipboardData:{files:draftFiles},preventDefault(){}});
+assert.deepEqual(selection,draftFiles);
+events.onDrop({dataTransfer:{files:[draftFiles[1]]},preventDefault(){}});
+assert.deepEqual(selection,[draftFiles[1]]);
+const direct=render(<Composer channel="test" value="" files={draftFiles} connected hasProject/>);
+assert.ok(direct.includes('Remove hero.png')&&direct.includes('Attach images or files')&&!direct.includes('Use as concept art'));
+const art='Art/References/Provided/'+'a'.repeat(64)+'-hero.png';
+storage.set('provided-14',JSON.stringify([art]));
+const pinned=render(<TestChat project={project} index={index}/>);
+assert.ok(pinned.includes('Your concept art')&&pinned.includes('Unpin hero.png')&&pinned.includes('1 pinned reference'));
+assert.ok(!render(<TestChat project={null} index={null}/>).includes('1 pinned reference'));
+storage.delete('provided-14');
 assert.ok(home.includes('Add a level')&&home.includes('Polish gameplay')&&home.includes('Playtest gallery')&&!home.includes('Surprise me'));
 assert.ok(render(<TestChat project={null} index={null}/>).includes('Expand my idea'));
 storage.set('director-draft-14','Fix the landing animation');
@@ -52,7 +76,7 @@ assert.ok(files.includes('Jump.cs')&&files.includes('Copy path'));
 const search=render(<QuickFind projects={[project]} project={14} index={index}/>);
 assert.ok(search.includes('Search Studio and project files'));
 
-async function runScenario(mode,request,tasks,player='Builds/Snow.exe'){
+async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=[],attachments=[]){
   const local={...index,profile:{...index.profile,markers:['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json']}};
   const rows=[];
   const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
@@ -60,6 +84,12 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe'){
     rows.unshift(j);return j;
   }};
   globalThis.window={__TAURI__:{core:{invoke:async(cmd,args)=>{
+    if(cmd==='save_inputs'){
+      assert.equal(args.projectId,14);
+      assert.equal(args.art,false);
+      assert.deepEqual(args.attachments,[{name:'levels.md',data:'SGVsbG8='}]);
+      return ['StudioInputs/levels.md'];
+    }
     assert.ok(cmd==='inspect_game'||cmd==='latest_build');
     return cmd==='inspect_game'?local:player?{kind:'Windows',path:player}:{kind:'Unity project',path:'ProjectSettings/ProjectVersion.txt'};
   }}}};
@@ -70,7 +100,7 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe'){
   }
   storage.clear();
   render(<Team/>);
-  const id=await team.request(mode,request,[],'3D playable hero character','Snow Day','Unity','p',null);
+  const id=await team.request(mode,request,[],'3D playable hero character','Snow Day','Unity','p',null,attachments,provided);
   const run=team.get(rows.find(j=>j.id===id));
   for(let i=0;run.active&&i<40;i++)await new Promise(resolve=>setTimeout(resolve,10));
   assert.equal(run.issue,'');
@@ -89,5 +119,14 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe'){
     {role:'code',scope:'Assets/Jump.cs',goal:'Integrate the new level.',dependsOn:[1]},...tasks]);
   assert.deepEqual(level.map(s=>s.role),['orchestrator','world','code','review']);
   assert.ok(level.every(s=>s.prompt.includes('transition from the previous level')));
-  console.log('Simulated 3 complete workflows using the real Director scheduler and a fake Unity project.');
+  globalThis.FileReader=class {
+    readAsDataURL(file){this.result='data:text/plain;base64,'+Buffer.from(file.content).toString('base64');this.onload()}
+  };
+  const provided=await runScenario('build',nextSteps[1][2],[
+    {role:'concept',scope:'Art/References',goal:'Draw the level.'},
+    {role:'world',scope:'Assets/Town.unity',goal:'Create a second level.',dependsOn:[1]},
+    {role:'code',scope:'Assets/Jump.cs',goal:'Integrate the new level.',dependsOn:[2]},...tasks],undefined,[art],[{name:'levels.md',size:5,content:'Hello'}]);
+  assert.deepEqual(provided.map(s=>s.role),['orchestrator','world','code','review']);
+  assert.ok(provided.every(s=>s.inputs[0]===art&&s.inputs[1]==='StudioInputs/levels.md'&&s.prompt.includes(art)&&!JSON.stringify(s).includes('SGVsbG8=')));
+  console.log('Simulated 4 complete workflows using the real Director scheduler and a fake Unity project.');
 })().catch(e=>{console.error(e);process.exitCode=1});
