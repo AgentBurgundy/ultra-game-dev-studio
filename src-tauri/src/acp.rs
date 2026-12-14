@@ -1,3 +1,5 @@
+mod progress;
+use progress::Progress;
 use crate::pricing::Pricing;
 use crate::store::{Store, UsageRecord};
 use serde::{Deserialize, Serialize};
@@ -294,6 +296,7 @@ impl PermissionPolicy {
 }
 
 struct Conn {
+    progress: Progress,
     child: tokio::process::Child,
     _tree: crate::process_tree::ProcessTree,
     outbound: mpsc::UnboundedSender<String>,
@@ -404,6 +407,10 @@ impl AcpManager {
         let resp = tokio::time::timeout(std::time::Duration::from_secs(seconds), rx)
             .await.map_err(|_| format!("{method} timed out"))?
             .map_err(|_| "agent closed the connection".to_string())?;
+        Self::decode(method,resp)
+    }
+
+    fn decode(method: &str, resp: Value) -> Result<Value, String> {
         if let Some(err) = resp.get("error") {
             let detail = err.to_string().to_lowercase();
             let hint = if detail.contains("migration.lock") {
@@ -473,6 +480,8 @@ impl AcpManager {
         let sink_reader = sink.clone();
         let alive = Arc::new(AtomicBool::new(true));
         let alive_reader = alive.clone();
+        let progress = Progress::new();
+        let reader_progress = progress.clone();
 
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
@@ -508,6 +517,7 @@ impl AcpManager {
                                     // reader keeps draining stdout and can still
                                     // notice the agent dying while a card is open.
                                     let (tx, rx) = oneshot::channel::<String>();
+                                    let approval = reader_progress.approval();
                                     perm_pending.lock().await.insert(id, tx);
                                     sink_reader.emit(
                                         "acp://permission",
@@ -517,6 +527,7 @@ impl AcpManager {
                                     tokio::spawn(async move {
                                         let reply = permission_reply(id, rx.await.ok());
                                         let _ = outbound_reply.send(format!("{reply}\n"));
+                                        drop(approval);
                                     });
                                     continue;
                                 }
@@ -545,6 +556,7 @@ impl AcpManager {
                             if kind == "available_commands_update" {
                                 continue;
                             }
+                            reader_progress.update(&kind,&update);
                             sink_reader.emit("acp://update", json!({ "kind": kind, "update": update }));
                         }
                     }
@@ -565,6 +577,7 @@ impl AcpManager {
         });
 
         let mut conn = Conn {
+            progress,
             child,
             _tree: tree,
             in_turn: Arc::new(AtomicBool::new(false)),
@@ -804,10 +817,11 @@ impl AcpManager {
         let session_id = conn.session_id.clone();
         let (project_id, agent, selected) = (conn.project_id, conn.agent_id.clone(), conn.model.clone());
         let prompt=crate::media::blocks(text,files,&conn.prompt_caps,project_files)?;
+        let progress=conn.progress.clone();
         let rx = Self::begin(conn, "session/prompt",
             json!({ "sessionId": session_id, "prompt": prompt })).await?;
         drop(guard);
-        let res = Self::wait("session/prompt", rx, 1800).await?;
+        let res = Self::decode("session/prompt", progress.wait(rx).await?)?;
 
         let usage = res.get("usage").cloned().unwrap_or(Value::Null);
         let input = num(&usage, &["inputTokens", "input_tokens"]);

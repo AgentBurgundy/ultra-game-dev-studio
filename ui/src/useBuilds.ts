@@ -10,7 +10,8 @@ import type {useBoard} from './deck';
 import {direction,getDetails,planBrief,reuseCurrentBuild,type Intent,type Line} from './design';
 import {compileBrief,isActive,roleOf,type Job} from './specialists';
 import {modelRoles,motionRoles,productionRoles,staffFor,staffingOrder,validModel} from './staffing';
-import {artDirection,blockedReport,entryPoints,findLinks,finished,hudSlot,needsArt,playableBuild,productionAssets,queueCommand,readyStep,schedule,stepSpec,targetFiles,unityPlanIssue,unityProblem,type Links,type QueueOptions} from './workflow';
+import {artDirection,blockedReport,entryPoints,findLinks,finished,hudSlot,interruptedRig,needsArt,playableBuild,primaryRigs,
+  productionAssets,queueCommand,readyStep,rigFiles,rigResumeBrief,schedule,stepSpec,targetFiles,unityPlanIssue,unityProblem,type Links,type QueueOptions} from './workflow';
 
 type Run=QueueOptions&{
   assets?:string[]; linked?:boolean; id:number; project:number; artFirst:boolean; links:Links; active:boolean; stopped:boolean;
@@ -18,6 +19,7 @@ type Run=QueueOptions&{
   review?:'pending'|'approved'; fingerprint?:string; feedback?:string; prior?:string[]; deciding?:boolean;
   agent?:string; model?:string|null;
   missing?:Record<number,string>;
+  rigChecks?:Record<number,number>;
 };
 const steps=(job:Job,run:Run)=>schedule(job,run.artFirst,run.assets,run);
 const key=(j:Job)=>'plan-'+j.spec.project_id+'-'+j.id+'-'+j.started;
@@ -66,6 +68,18 @@ async function hasAsset(projectId:number,paths:string[],role:string){
   return false;
 }
 type Board=ReturnType<typeof useBoard>;
+async function rigCheckpoint(job:Job,index:GameIndex,manual:boolean){
+  const files=rigFiles(index,job.spec.scope);
+  // An automatic follow-up needs evidence from this attempt. Old files can
+  // still be useful on explicit Continue, but never trigger work on their own.
+  const fresh=new Set(index.entries.filter(f=>f.modified!=null&&f.modified>=job.started&&
+    job.ended!=null&&f.modified<=job.ended).map(f=>f.path));
+  const checked:string[]=[];
+  for(const path of primaryRigs(files).filter(p=>manual||fresh.has(p)).slice(0,12)){
+    if(await hasAsset(job.spec.project_id,[path],'rigging'))checked.push(path);
+  }
+  return manual||checked.length?rigResumeBrief(job.id,files,checked):'';
+}
 export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,agents:AgentStatus[],live:{current:Record<string,ConnectInfo>}){
   const runs=useRef(new Map<number,Run>()).current;
   const [,render]=useReducer((n:number)=>n+1,0);
@@ -184,6 +198,9 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
   async function watch(p:Project,plan:Job,run:Run,retry:boolean,agent:string,model:string|null){
     run.active=true;run.stopped=false;run.issue='';run.complete=false;run.agent=agent;run.model=model;save(run,plan);
     const validated=new Set<number>();
+    const requested=new Set<number>();
+    const recovery=new Map<number,string>();
+    const attempted=new Set<number>();
     try{
       while(!run.stopped){
         const rows=await board.refresh();
@@ -206,6 +223,8 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
           run.linked=true;
           for(const [i,id] of Object.entries(run.links)){
             const j=rows.find(row=>row.id===id);
+            const step=items.find(t=>t.slot===Number(i));
+            if(step&&interruptedRig(j,step)){requested.add(id);continue}
             if(j&&j.spec.role!=='concept'&&!isActive(j)&&(!finished(j)||run.missing?.[id])&&!j.tree)delete run.links[Number(i)];
           }
           retry=false;save(run,parent);
@@ -246,6 +265,17 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
           // before the artist could send its final message.
           children[sheet]={...artist,status:'review',reply:'Approved reference sheets: '+run.references.join(', ')};
         }
+        // Preserve the old job and its failure until a new assignment is
+        // acknowledged. All normal dependency and write locks still apply.
+        for(const [pos,step] of items.entries()){
+          const job=children[pos];
+          if(!job||attempted.has(step.slot)||!interruptedRig(job,step))continue;
+          if(!recovery.has(job.id)){
+            recovery.set(job.id,await rigCheckpoint(job,await inspect(p),requested.has(job.id)));
+            if(run.stopped)return;
+          }
+          if(recovery.get(job.id))children[pos]=undefined;
+        }
         const failed=children.find(j=>j&&!isActive(j)&&!finished(j));
         const i=readyStep(items,children,rows,staff?.parallel);
         if(failed&&i<0&&!children.some(j=>j&&isActive(j)))throw Error(roleOf(failed.spec.role).name+' paused the build. '+(failed.tree&&!failed.applied?'Apply the reviewed changes first.':blockedReport(failed)?failed.reply.slice(0,360):failed.activity));
@@ -283,7 +313,16 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
           }
           const model=role!=='textures';
           const paths=targetFiles(index,child.spec.scope).filter(path=>model?/\.glb$/i.test(path):/\.png$/i.test(path));
-          if(!await hasAsset(p.id,paths,role)){
+          const candidates=role==='rigging'?primaryRigs(paths):paths;
+          if(role==='rigging'&&run.rigChecks?.[child.id]&&candidates.length){
+            // A single good character must not conceal another broken rig.
+            for(const path of candidates.slice(0,12)){
+              if(!await hasAsset(p.id,[path],role)){
+                rejectOutput(child.id,'Could not verify skin data in '+path+'.');
+                break;
+              }
+            }
+          }else if(!await hasAsset(p.id,candidates,role)){
             const required=role==='animation'?'skinned GLB with a joint animation':role==='rigging'?'skinned GLB with joints and weights':model?'GLB model':'PNG sprite sheet';
             rejectOutput(child.id,'No readable '+required+' found in '+child.spec.scope+'.');
           }
@@ -295,7 +334,9 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
         const step=items[i];
         const previous=step.dependsOn.map(n=>children[n-1]!);
         const assignment=step.role==='concept'&&run.feedback?{...step,goal:step.goal+'\nRevise the previous design. Open '+JSON.stringify(run.prior)+' and preserve those originals. Developer feedback:\n'+run.feedback}:step;
-        const spec=stepSpec(parent,assignment,previous,p.path,index,direction(getDetails(p.id)),run.references,run.iteration);
+        const earlier=run.links[step.slot];
+        const resumeBrief=recovery.get(earlier);
+        const spec=stepSpec(parent,assignment,previous,p.path,index,direction(getDetails(p.id)),run.references,run.iteration,resumeBrief);
         const pick=route(roleKey(step),{agent,model:model??null},rows);
         if(pick.blocked)throw Error(pick.reason);
         spec.agent=pick.agent;spec.model=pick.model;
@@ -316,6 +357,10 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
         catch(error){
           if(/specialists are already working|Possible conflict with task #/.test(String(error))){await delay();continue}
           throw error;
+        }
+        if(resumeBrief){
+          attempted.add(step.slot);
+          run.rigChecks={...run.rigChecks,[child.id]:earlier};
         }
         run.links[step.slot]=child.id;save(run,parent);
         if(run.stopped||run.skipped?.includes(step.slot))await call('cancel_job',{projectId:p.id,id:child.id});
@@ -473,6 +518,6 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
   }
   const working=(ids:number[])=>Array.from(runs.values()).some(r=>ids.includes(r.project)&&r.active);
   const missingOutput=(id:number)=>Array.from(runs.values()).some(run=>run.project===pid&&run.missing?.[id]);
-  return {active,pending,latest,lastBuild,paused,get,steps,route,catalog,setHud,stop,remove,control,decide,begin,request,resume,board,working,missingOutput};
+  return {active,pending,latest,lastBuild,paused,get,steps,route,catalog,setHud,stop,remove,control,decide,begin,request,resume,board,working,missingOutput,index};
 }
 export type Builds=ReturnType<typeof useBuilds>;

@@ -29,10 +29,10 @@ pub(crate) fn regular(meta: &fs::Metadata) -> bool {
 }
 
 pub fn list(root: &Path) -> Result<Vec<String>,String> {
-    Ok(scan(root)?.0.into_iter().filter(|(p,n)|preview_text(Path::new(p)) && *n<=MAX_FILE_BYTES as u64)
-        .map(|(p,_)|p).take(1000).collect())
+    Ok(scan(root)?.0.into_iter().filter(|(p,n,_)|preview_text(Path::new(p)) && *n<=MAX_FILE_BYTES as u64)
+        .map(|(p,_,_)|p).take(1000).collect())
 }
-pub fn scan(root:&Path) -> Result<(Vec<(String,u64)>,bool),String> {
+pub fn scan(root:&Path) -> Result<(Vec<(String,u64,Option<u64>)>,bool),String> {
     let mut dirs = std::collections::VecDeque::from([(root.to_owned(),0)]);
     let mut files = Vec::new();
     let mut budget = 30000;
@@ -57,7 +57,8 @@ pub fn scan(root:&Path) -> Result<(Vec<(String,u64)>,bool),String> {
                 dirs.push_back((path,depth+1));
             } else if meta.is_file() && (source(&path)||crate::workspace::kind(&path).is_some()) {
                 if let Ok(rel)=path.strip_prefix(root) {
-                    files.push((rel.to_string_lossy().replace('\\',"/"),meta.len()));
+                    let modified=meta.modified().ok().and_then(|t|t.duration_since(std::time::UNIX_EPOCH).ok()).map(|t|t.as_secs());
+                    files.push((rel.to_string_lossy().replace('\\',"/"),meta.len(),modified));
                 }
             }
         }

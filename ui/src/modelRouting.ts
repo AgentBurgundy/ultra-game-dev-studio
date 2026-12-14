@@ -28,7 +28,11 @@ function catalogHints(options:ConfigChoice[],hints:Record<string,string>){
 export function providers(agents:AgentStatus[],live:Record<string,ConnectInfo>,rows:Job[],director:string):Provider[]{
   return agents.filter(a=>a.installed&&a.id!=='imported'&&a.auth!=='signed out'&&a.drivable!==false).map(a=>{
     const session=live[a.id];
-    const recent=rows.find(j=>j.spec.agent===a.id&&j.models.length&&(j.outcome||j.status==='running'));
+    // A failed turn can still have a successful model handshake. Retain
+    // that catalog for explicit overrides after restart. Live IDs win.
+    const known=rows.filter(j=>j.spec.agent===a.id&&j.models?.length);
+    const recent=known.find(j=>j.outcome||j.status==='running'||j.session_model);
+    const connected=!!session||(a.id===director||a.auth==='signed in')&&known.some(j=>j.outcome||j.status==='running');
     const hints={...(session?session.model_hints:recent?.model_hints)};
     catalogHints(session?.settings?.find(s=>s.id==='model')?.options||[],hints);
     const offered=session?.models??recent?.models??[];
@@ -39,8 +43,7 @@ export function providers(agents:AgentStatus[],live:Record<string,ConnectInfo>,r
       return base===m||!offered.includes(base);
     });
     const current=session?.current_model??(!session?recent?.session_model:undefined);
-    return {id:a.id,name:a.name,models:[...new Set(models)],hints,current:current??undefined,
-      connected:!!session||!!recent&&(a.id===director||a.auth==='signed in')};
+    return {id:a.id,name:a.name,models:[...new Set(models)],hints,current:current??undefined,connected};
   });
 }
 

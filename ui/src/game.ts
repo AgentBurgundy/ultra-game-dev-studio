@@ -1,5 +1,5 @@
 import type {Profile, Job} from './specialists';
-export type Entry={kind:string;path:string;bytes:number;links:string[]};
+export type Entry={kind:string;path:string;bytes:number;modified?:number|null;links:string[]};
 export type GameIndex={entries:Entry[];profile:Profile;git:boolean;truncated:boolean;analysed:number};
 export type Adapter={path:string;acp:boolean};
 export type Check={check:string;at:number;seed:number;revision:string;metrics:Record<string,number>;ms:number;detail:string;status:string};

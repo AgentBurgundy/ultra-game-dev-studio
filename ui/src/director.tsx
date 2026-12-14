@@ -8,7 +8,7 @@ import {call} from './game';
 import {Portrait} from './pixel';
 import {isActive,roleOf,type Job} from './specialists';
 import type {Builds} from './useBuilds';
-import {jobLabel,stepName,taskSummary,findLinks,finished,taskTitle} from './workflow';
+import {jobLabel,stepName,taskSummary,findLinks,finished,taskTitle,interruptedRig,rigFiles,primaryRigs} from './workflow';
 import {Markdown} from './markdown';
 import {PermCard} from './panels';
 import './production.css';
@@ -91,7 +91,14 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames}:{job:J
  const pending=running.some(j=>j.approvals.length);
  const done=tasks.filter(finished).length;
  const complete=!reviewing&&!!items.length&&done===items.length&&!run.issue&&!run.active&&!run.stopped;
- const issue=run.issue||(!planning&&!items.length?(job.status==='review'?'The Director returned an incomplete plan. No tasks were started.':job.activity):'');
+ const interrupted=tasks.find((t,i)=>interruptedRig(t,items[i]));
+ const saved=interrupted&&builds.index?rigFiles(builds.index,interrupted.spec.scope):[];
+ const rigs=primaryRigs(saved);
+ const canResume=interrupted&&!run.active&&!live&&!reviewing&&!run.stopped;
+ const rigIssue=canResume&&(!run.issue||run.issue.includes(interrupted.activity))?
+   (interrupted.activity==='session/prompt timed out'?'Studio stopped the Rigger at the old 30-minute limit.':'The Rigger stopped after 30 minutes without progress.')+
+   (saved.length?' Continue to check the saved files and finish the handoff.':' Continue to check for partial work and resume rigging.'):'';
+ const issue=rigIssue||run.issue||(!planning&&!items.length?(job.status==='review'?'The Director returned an incomplete plan. No tasks were started.':job.activity):'');
  const [err,setErr]=useState('');
  const [showTasks,setShowTasks]=useState<boolean>();
  const [full,setFull]=useState(false);
@@ -121,13 +128,14 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames}:{job:J
      const t=tasks[i];
      const planned=builds.route(roleKey(item),run.agent?{agent:run.agent,model:run.model??null}:job.spec);
      const model=t?modelStatus(t):null;
+     const checking=t&&run.rigChecks?.[t.id];
      const waiting=item.dependsOn.filter(n=>!finished(tasks[n-1]));
      const label=item.role==='concept'&&run.review?(reviewing?'Review art':'Approved'):!t?(run.stopped?'Stopped':run.planOnly?'Planned':waiting.length||reviewing?'Waiting':'Queued'):
        run.missing?.[t.id]?'Missing output':jobLabel(t);
      return <div key={item.slot}>
        <details className="build-step">
          <summary><Portrait role={item.role} size={30}/>
-           <span><b>{i+1}. {stepName(item)}{item.scope.startsWith('Art/UI/')?' · HUD only':item.role==='textures'&&items.some(t=>t.role==='model-3d')?' · Effects':''}</b><small>{taskSummary(item)}</small>
+           <span><b>{i+1}. {stepName(item)}{item.scope.startsWith('Art/UI/')?' · HUD only':item.role==='textures'&&items.some(t=>t.role==='model-3d')?' · Effects':''}</b><small>{checking&&t&&isActive(t)?'Checking saved rigs from task #'+checking+' and finishing the handoff.':taskSummary(item)}</small>
             <small className="model-caption" title={t?'Requested '+model!.requested:planned.reason}>{t?model!.label:'Planned'} · {t?t.spec.agent:planned.agent} · {t?model!.model:planned.blocked?'Selection unavailable':planned.model||'Provider default'}</small>
             {!t&&waiting.length>0&&!run.stopped&&!run.planOnly&&<small className="needs-steps">Waiting for {waiting.length>3?waiting.length+' tasks':waiting.map(n=>stepName(items[n-1])).join(', ')}</small>}</span>
            <em data-state={label}>{label}</em>
@@ -153,7 +161,8 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames}:{job:J
    </div>)}
    {job.spec.inputs?.some(p=>p.startsWith(providedPrefix))&&<p className="build-note">Using your concept art</p>}
    {run.entry&&<p className="build-note">Game found · <code>{run.entry}</code></p>}
-   {(issue||err)&&<p className="build-issue" role="alert">{issue||err}</p>}
+   {(issue||err)&&<p className="build-issue" role="alert">{err||issue}</p>}
+   {canResume&&!!saved.length&&<p className="build-note">Found on disk · {[...rigs,...saved.filter(f=>/\.fbx$/i.test(f))].slice(0,6).map(f=>f.split('/').pop()).join(', ')||saved.length+' files'}</p>}
    {complete&&last&&<div className="build-outcome">
      <div className="build-summary">
        <div className="report-tools"><b>{verdict?'Playtest':'Team report'} #{last.id}</b>
@@ -170,6 +179,6 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames}:{job:J
      </div>
    </div>}
    {!run.active&&!live&&!reviewing&&!complete&&!!items.length&&job.spec.agent!=='imported'&&!run.testOnly&&
-     <button className="deck-btn resume-build" disabled={!!builds.active} onClick={()=>{try{setErr('');builds.begin(job)}catch(e){setErr(String(e))}}}>{done||run.issue||run.stopped?'Continue build':'Run plan'}</button>}
+     <button className="deck-btn resume-build" disabled={!!builds.active} onClick={()=>{try{setErr('');builds.begin(job)}catch(e){setErr(String(e))}}}>{canResume&&saved.length?'Verify rigs and continue':done||run.issue||run.stopped?'Continue build':'Run plan'}</button>}
  </section>;
 }

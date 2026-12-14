@@ -80,6 +80,14 @@ const live={
   b:{models:['small','brain'],model_hints:{brain:'Most capable for coding and software engineering'}},
 };
 const choices=providers(agents,live,[],'a');
+test('an interrupted Rigger keeps the explicitly selected model available across a restart',()=>{
+  const rows=[{spec:{agent:'b'},status:'failed',session_model:'brain',models:['brain']}];
+  const available=providers(agents,{},rows,'a');
+  const policy={rigging:optionId('b','brain')};
+  assert.equal(chooseModel('rigging',policy,available,director).model,'brain');
+  assert.equal(available.find(p=>p.id==='b').connected,false);
+  assert.equal(chooseModel('rigging',policy,providers(agents,{b:{models:['other']}},rows,'a'),director).blocked,true);
+});
 test('Best available ranks connected provider choices for the assignment, with an honest fallback',()=>{
   const code=chooseModel('code',{},choices,director);
   assert.equal(code.agent,'b');

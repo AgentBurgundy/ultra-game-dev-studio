@@ -15,6 +15,7 @@ import {QuickFind} from '../ui/src/QuickFind';
 import {useDirector} from '../ui/src/useDirector';
 import {useBuilds} from '../ui/src/useBuilds';
 import {nextSteps} from '../ui/src/iteration';
+import {rigExample} from './rig-fixture.mjs';
 
 const render=renderToStaticMarkup;
 const web=render(<PlanningCard initial={{release:'Web',engine:'Unity'}} action="Start build"/>);
@@ -78,6 +79,78 @@ assert.ok(files.includes('Jump.cs')&&files.includes('Copy path'));
 const search=render(<QuickFind projects={[project]} project={14} index={index}/>);
 assert.ok(search.includes('Search Studio and project files'));
 
+async function rigScenario(mode){
+  const {doc,glb}=rigExample();
+  doc.nodes[0].skin=0;doc.skins=[{joints:[1]}];
+  doc.animations=[{name:'Walk',samplers:[{input:3,output:4}],channels:[{sampler:0,target:{node:1,path:'rotation'}}]}];
+  const bytes=glb(doc);
+  const rig={role:'rigging',goal:'Rig the two leads.',scope:'Source/Rigs,Assets/Actors/Rigs',dependsOn:[]};
+  const animation={role:'animation',goal:'Animate both leads.',scope:'Assets/Clips',dependsOn:[1]};
+  const plan={...job,started:5,models:[],spec:{...job.spec,project_id:project.id,prompt:'3D characters',model:null},reply:JSON.stringify({tasks:[rig,animation]})};
+  const timeout='No agent progress for 30 minutes. Check saved work before continuing.';
+  const rows=[plan],sent=[];
+  const entries=['Source/Rigs/A_Rig.glb','Source/Rigs/B_Rig.glb','Source/Rigs/A_PoseCheck.glb',
+    'Assets/Actors/Rigs/A.fbx','Assets/Actors/Rigs/B.fbx','Rigs/Unrelated.glb','Assets/Clips/Walk.glb']
+    .map(path=>({path,bytes:bytes.byteLength,modified:mode==='stale'?1:55}));
+  const local={...index,entries};
+  const result=(spec,id,failed)=>({id,started:10,ended:60,spec,models:['chosen'],session_model:'chosen',
+    status:failed?'failed':'review',activity:failed?timeout:'Agent report received',warnings:[],approvals:[],reply:failed?'Saved progress.':'Verified.'});
+  if(mode==='upgrade'){
+    rows.unshift({...result({...plan.spec,...rig,agent:'b'},43,true),activity:'session/prompt timed out'});
+  }
+  const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
+    assert.ok(sent.length<3,'recovery must not loop');
+    sent.push(spec);
+    const j=result(spec,43+rows.length,mode==='repeat'||(mode!=='upgrade'&&sent.length===1));
+    rows.unshift(j);return j;
+  }};
+  globalThis.window={__TAURI__:{core:{invoke:async(cmd,args)=>{
+    if(cmd==='inspect_game')return local;
+    assert.equal(cmd,'read_asset');
+    assert.ok(!args.path.includes('Unrelated'));
+    if(mode==='damaged'&&!args.path.includes('PoseCheck'))return new ArrayBuffer(15);
+    if(mode==='partial'&&sent.length===2&&args.path.endsWith('/B_Rig.glb'))return new ArrayBuffer(15);
+    return bytes;
+  }}}};
+  storage.clear();
+  const agents=['p','b'].map(id=>({id,name:id,installed:true,auth:'signed in'}));
+  let team;
+  function Team(){
+    team=useBuilds(project,board,local,agents,{current:{}});
+    return null;
+  }
+  render(<Team/>);
+  const previous=team.get(plan);
+  if(mode==='upgrade'){
+    storage.set('routing-14',JSON.stringify({rigging:JSON.stringify(['b','chosen'])}));
+    Object.assign(previous,{issue:'Rigger paused the build. session/prompt timed out',linked:true,links:{0:43}});
+    const card=render(<DirectorPlan job={plan} builds={team}/>);
+    assert.ok(card.includes('Verify rigs and continue')&&card.includes('B.fbx')&&card.includes('Timed out'));
+  }
+  team.begin(plan);
+  const run=team.get(plan);
+  for(let i=0;run.active&&i<60;i++)await new Promise(resolve=>setTimeout(resolve,5));
+  assert.equal(run.active,false);
+  if(mode==='partial'){
+    assert.equal(sent.length,2);
+    assert.ok(run.issue.includes('B_Rig.glb')&&!run.complete);
+    return;
+  }
+  if(mode==='damaged'||mode==='stale'||mode==='repeat'){
+    assert.equal(sent.length,mode==='repeat'?2:1);
+    assert.ok(run.issue.includes('No agent progress')&&!run.complete);
+    return;
+  }
+  assert.equal(run.issue,'');
+  assert.equal(run.complete,true);
+  assert.deepEqual(sent.map(s=>s.role),mode==='upgrade'?['rigging','animation']:['rigging','rigging','animation']);
+  const check=sent.at(-2);
+  assert.ok(check.prompt.includes('Resume Rigger task')&&check.prompt.includes('Studio found skin data')&&
+    check.prompt.includes('A_Rig.glb')&&check.prompt.includes('B.fbx')&&!check.prompt.includes('Unrelated.glb'));
+  if(mode==='upgrade')assert.deepEqual([check.agent,check.model],['b','chosen']);
+  assert.ok(sent.at(-1).prompt.includes('Verified.'));
+}
+
 async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=[],attachments=[]){
   const local={...index,profile:{...index.profile,markers:['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json']}};
   const rows=[];
@@ -110,6 +183,7 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   return [...rows].reverse().map(j=>j.spec);
 }
 (async()=>{
+  for(const mode of ['upgrade','auto','stale','damaged','partial','repeat'])await rigScenario(mode);
   const tasks=[{role:'review',scope:'',goal:'Check the level.'}];
   const test=await runScenario('test',nextSteps[2][2],tasks);
   assert.deepEqual(test.map(s=>s.role),['orchestrator','review']);

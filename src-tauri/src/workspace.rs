@@ -22,7 +22,7 @@ pub fn kind(path:&Path)->Option<&'static str> {
 }
 
 #[derive(Serialize)]
-pub struct Entry {path:String,bytes:u64,kind:&'static str,links:Vec<String>}
+pub struct Entry {path:String,bytes:u64,modified:Option<u64>,kind:&'static str,links:Vec<String>}
 #[derive(Serialize)]
 pub struct Index {pub profile:jobs::Profile,entries:Vec<Entry>,truncated:bool,git:bool,analysed:usize}
 
@@ -46,9 +46,9 @@ fn references(source:&str, names:&HashMap<String,Option<usize>>, own:usize) -> B
 pub fn index(root:&Path)->Result<Index,String>{
     if !root.is_absolute() || !root.is_dir() || root.parent().is_none(){return Err("Choose the game folder, not a drive or file.".into());}
     let (list,truncated)=sources::scan(root)?;
-    let mut entries:Vec<_>=list.into_iter().filter_map(|(path,bytes)|{
+    let mut entries:Vec<_>=list.into_iter().filter_map(|(path,bytes,modified)|{
         let kind=kind(Path::new(&path))?;
-        Some(Entry{path,bytes,kind,links:vec![]})
+        Some(Entry{path,bytes,modified,kind,links:vec![]})
     }).collect();
     let mut profile=jobs::inspect(root);
     if profile.engine=="Auto" && entries.iter().any(|e|e.path.ends_with(".rbxl")||e.path.ends_with(".rbxlx")){profile.engine="Roblox".into();}

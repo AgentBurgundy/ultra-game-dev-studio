@@ -239,6 +239,7 @@ export function playtestLabel(report:string){
 }
 export function jobLabel(j:Job,reviewArt=false){
   if(j.approvals?.length)return 'Approval needed';
+  if(timedOut(j))return 'Timed out';
   if(j.status==='review'){
     if(blockedReport(j))return 'Blocked';
     if(j.tree&&!j.applied)return 'Review patch';
@@ -269,6 +270,30 @@ export function targetFiles(index:GameIndex,scope:string){
   const paths=scope.split(',').map(p=>p.trim().replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase()).filter(Boolean);
   return index.entries.filter(f=>f.bytes>0&&paths.some(p=>f.path.toLowerCase()===p||f.path.toLowerCase().startsWith(p+'/'))).map(f=>f.path);
 }
+// Legacy builds used a fixed turn deadline. Keep the old failure visible in
+// history, but offer a fresh verification of files in that exact assignment.
+export function timedOut(job?:Job){
+  return job?.status==='failed'&&/^(?:session\/prompt timed out$|No agent progress for \d+ minutes\.)/.test(job.activity);
+}
+export function interruptedRig(job:Job|undefined,step:Step){
+  return !!job&&timedOut(job)&&!job.tree&&!blockedReport(job)&&step.role==='rigging'&&
+    job.spec.role===step.role&&!!step.scope&&job.spec.scope===step.scope&&job.spec.goal===step.goal;
+}
+export function rigFiles(index:GameIndex,scope:string){
+  return targetFiles(index,scope).filter(path=>/\.(glb|fbx|blend)$/i.test(path));
+}
+export function primaryRigs(paths:string[]){
+  return paths.filter(path=>/\.glb$/i.test(path)&&!/(?:^|[\/_. -])(?:pose[-_ ]?(?:check|test)|preview|test)\.glb$/i.test(path));
+}
+export function rigResumeBrief(id:number,files:string[],checked:string[]){
+  return [
+    'Resume Rigger task #'+id+'. Its session ended before the final handoff. Inspect the current assignment folders first. Preserve existing files and prior work.',
+    files.length?'Files on disk (paths only, verify independently) '+fileList([files],2100):'Look for partial work, including editable scripts, before starting a new export.',
+    checked.length?'Studio found skin data in '+fileList([checked],1100)+'. Start by verifying those exports.':'No confirmed skinned GLB yet. Complete only missing or invalid work.',
+    'Reopen each requested character. Check the skeletons, bind poses, weights, sockets and requested poses. Verify engine exports separately. Use existing pose checks if present. Repair only confirmed defects in scope. Do not regenerate a valid rig.',
+    'Send the animator a brief handoff as soon as the checks finish. Name the files and any checks still unrun. If required outputs are missing or unusable and you cannot fix them, start your report with BLOCKED: and give the exact reason.',
+  ].join('\n');
+}
 export function unityPlanIssue(engine:string,steps:Step[]){
   if(!unityEngine(engine))return;
   const runtime=steps.filter(t=>['code','world','interface','netcode','technical-art','post-process','shaders'].includes(t.role));
@@ -295,7 +320,7 @@ export function testContext(root:string,index:GameIndex,writers:Job[],engine=ind
     'Files present in the task folders: '+fileList(files,2600),
     'Inspect and test this checkout only. File presence is not proof of a working game. Report any blocked or untested cases.'].join('\n');
 }
-export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[],root:string,index:GameIndex,notes:string,references:string[],iteration?:Iteration):Spec{
+export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[],root:string,index:GameIndex,notes:string,references:string[],iteration?:Iteration,resumeBrief?:string):Spec{
   const {project_id,agent,model}=plan.spec;
   const engine=plan.spec.engine==='Auto'?index.profile.engine:plan.spec.engine;
   const {role,goal}=step;
@@ -313,6 +338,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
     return paths.slice(0,8);
   });
   const task=[
+    resumeBrief,
     goal,context,iterationGuide(iteration,review),
     review&&engine!=='Unity'?'Inspect game-only screenshots at launch, during the signature action and after failure or retry. During extended play sample every 20-30 seconds. Prefer Studio captures when provided. Save extra game-only PNGs under Playtests/Captures/plan-'+plan.id+'/. Never capture unrelated windows.':'',
     modelRoles.includes(role)||role==='rigging'||role==='animation'?'Deliver a self-contained .glb file under 32 MB with embedded buffers, textures and materials. Use ordinary uncompressed nonsparse accessors backed by the binary chunk. Check a fresh load, geometry, scale and named parts. Procedural runtime shapes alone do not count.':'',
