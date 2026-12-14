@@ -166,7 +166,8 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
      {j.approvals.map(perm=><PermCard key={perm.requestId} perm={perm} onRespond={(requestId,optionId)=>board.command('answer_job',j.id,{requestId,optionId})}/>)}
    </div>)}
    {job.spec.inputs?.some(p=>p.startsWith(providedPrefix))&&<p className="build-note">Using your concept art</p>}
-   {run.entry&&<p className="build-note">Game found · <code>{run.entry}</code></p>}
+   {run.entry&&<p className="build-note">{verdict==='Untested'?'Unverified build':'Game found'} · <code>{run.entry}</code></p>}
+   {run.recovered&&<p className="build-note">Recovered plan #{job.id} with {items.length} assignments. Continue to start the team.</p>}
    {(issue||err)&&<p className="build-issue" role="alert">{err||issue}</p>}
    {canResume&&!!saved.length&&<p className="build-note">Found on disk · {[...rigs,...saved.filter(f=>!/\.glb$/i.test(f))].slice(0,6).map(f=>f.split('/').pop()).join(', ')||saved.length+' files'}</p>}
    {complete&&last&&<div className="build-outcome">
@@ -185,6 +186,6 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
      </div>
    </div>}
    {!run.active&&!live&&!reviewing&&!complete&&!!items.length&&job.spec.agent!=='imported'&&!run.testOnly&&
-     <button className="deck-btn resume-build" disabled={!!builds.active} onClick={()=>{try{setErr('');builds.begin(job)}catch(e){setErr(String(e))}}}>{canResume&&saved.length?'Verify rigs and continue':done||run.issue||run.stopped?'Continue build':'Run plan'}</button>}
+     <button className="deck-btn resume-build" disabled={!!builds.active} onClick={()=>{try{setErr('');builds.begin(job)}catch(e){setErr(String(e))}}}>{canResume&&saved.length?'Verify rigs and continue':done||run.issue||run.stopped||run.recovered?'Continue build':'Run plan'}</button>}
  </section>;
 }

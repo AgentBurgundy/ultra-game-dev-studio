@@ -1,7 +1,8 @@
-import {artDecision,intent} from './design.ts';
+import {artDecision,canDelegate,intent} from './design.ts';
 import {shouldInterview} from './planning.ts';
 import {queueCommand,type StopOffer} from './workflow.ts';
 import {iterationKind} from './iteration.ts';
+import {commandText,wantsClips} from './commands.ts';
 
 type State={project:boolean;active:boolean;pending:boolean;paused:boolean;started:boolean;planned:boolean;offer?:StopOffer};
 export const draftLimit=8000;
@@ -16,7 +17,7 @@ export function appendDraft(draft:string,text:string){
 export function directorAction(text:string,state:State,discuss=false){
   const input=text.trim();
   const {project,active,pending,paused,started,planned}=state;
-  const follow=/^(?:continue|resume|proceed|go ahead|carry on|keep going|do it|let['’]?s go)[.!]*$/i.test(input);
+  const follow=/^(?:continue|resume|proceed|go ahead|carry on|keep going|do it|let['’]?s go)[.!]*$/i.test(commandText(input));
   const approve=!discuss&&project&&pending&&artDecision(input);
   const control=!discuss&&project?queueCommand(input,state.offer):undefined;
   const mode=discuss||follow&&!paused&&!pending&&!active?'chat':intent(input);
@@ -24,8 +25,9 @@ export function directorAction(text:string,state:State,discuss=false){
   const label=approve?'Approve art':control?control.team?'Stop team':'Remove task':
     interview?'Plan together':mode==='chat'?'Send':!project?'Choose project':
     mode==='test'?'Playtest':mode==='plan'?'Plan only':mode==='resume'?'Direct team':
-    iterationKind(input)?'Update game':'Build';
-  return {mode,interview,label,control,approve};
+    wantsClips(input)?'Build animations':iterationKind(input)?'Update game':'Build';
+  const mayResume=mode==='chat'&&!discuss&&paused&&canDelegate(input);
+  return {mode,interview,label,control,approve,mayResume};
 }
 
 export function loadDraft(id:number){

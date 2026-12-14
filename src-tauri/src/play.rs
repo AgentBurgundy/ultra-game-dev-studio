@@ -6,7 +6,14 @@ use std::{collections::VecDeque,ffi::OsStr,fs,path::{Path,PathBuf},process::Comm
 use tokio::{net::TcpListener,io::{AsyncBufReadExt,AsyncWriteExt,BufReader},sync::Mutex,task::JoinHandle};
 
 #[derive(Serialize,Debug,PartialEq)]
-pub struct Target {path:String,kind:&'static str}
+pub struct Target {
+    path:String,
+    kind:&'static str,
+    // A Unity player executable is often a reusable engine stub. Its mtime
+    // alone cannot establish when the shipped game content was built.
+    assets_at:Option<u64>,
+    code_at:Option<u64>,
+}
 #[derive(Default)]
 pub struct Preview(Mutex<Option<(PathBuf,u16,JoinHandle<()>)>>);
 
@@ -32,6 +39,51 @@ fn real_folder(path:&Path)->bool {
 }
 fn nonempty(path:&Path)->bool {
     path.symlink_metadata().is_ok_and(|m|m.is_file()&&m.len()>0&&sources::regular(&m))
+}
+
+fn timestamp(path:&Path)->Option<u64>{
+    let meta=path.symlink_metadata().ok()?;
+    if !meta.is_file()||meta.len()==0||!sources::regular(&meta){return None}
+    Some(meta.modified().ok()?.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs())
+}
+
+fn unity_times(player:&Path,web:bool)->(Option<u64>,Option<u64>){
+    let Some(dir)=player.parent() else{return (None,None)};
+    let data=if web{
+        dir.join("Build")
+    }else if cfg!(target_os="macos"){
+        let contents=player.join("Contents");
+        let resources=contents.join("Resources");
+        if !real_folder(&contents)||!real_folder(&resources){return (None,None)}
+        resources.join("Data")
+    }else{
+        let Some(stem)=player.file_stem() else{return (None,None)};
+        let mut name=stem.to_os_string();
+        name.push("_Data");
+        dir.join(name)
+    };
+    if !real_folder(&data){return (None,None)}
+    let Some(entries)=data.read_dir().ok() else{return (None,None)};
+    let mut assets=None;
+    let mut code=None;
+    for entry in entries.flatten().take(2048){
+        let name=entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if web && name.ends_with(".wasm"){
+            code=code.max(timestamp(&entry.path()));
+        }else if (web&&name.ends_with(".data"))||(!web&&(name.ends_with(".assets")||
+            name=="globalgamemanagers"||name=="data.unity3d"||
+            name.strip_prefix("level").is_some_and(|n|n.parse::<u32>().is_ok()))){
+            assets=assets.max(timestamp(&entry.path()));
+        }
+    }
+    if !web{
+        let managed=data.join("Managed");
+        if real_folder(&managed){
+            code=timestamp(&managed.join("Assembly-CSharp.dll"));
+        }
+        if code.is_none()&&cfg!(windows){code=timestamp(&dir.join("GameAssembly.dll"))}
+    }
+    (assets,code)
 }
 
 // Unity Web is a deliberate export. A standalone HTML prototype is never
@@ -118,9 +170,12 @@ fn discover(root:&Path,engine:&str)->Result<Option<Target>,String>{
         }
     }
     if found.is_empty()&&unity&&has_project {
-        return Ok(Some(Target{path:version.into(),kind:"Unity project"}));
+        return Ok(Some(Target{path:version.into(),kind:"Unity project",assets_at:None,code_at:None}));
     }
-    Ok(found.into_iter().max().map(|(_,_,_,path,kind)|Target{path,kind}))
+    Ok(found.into_iter().max().map(|(_,_,_,path,kind)|{
+        let (assets_at,code_at)=if unity||web{unity_times(&root.join(&path),web)}else{(None,None)};
+        Target{path,kind,assets_at,code_at}
+    }))
 }
 
 async fn latest(root:PathBuf,engine:String)->Result<Option<Target>,String>{
@@ -383,14 +438,26 @@ mod tests{
             fs::create_dir_all(contents.join("MacOS")).unwrap();
             fs::write(contents.join("Info.plist"),"fixture").unwrap();
         }
+        let data=if cfg!(target_os="macos"){out.join("Ghost.app/Contents/Resources/Data")}else{out.join("Ghost_Data")};
+        let managed=data.join("Managed");
+        fs::create_dir_all(&managed).unwrap();
+        let dll=managed.join("Assembly-CSharp.dll");
+        let assets=data.join("sharedassets0.assets");
+        fs::write(&dll,"old gameplay").unwrap();
+        fs::write(&assets,"current data").unwrap();
+        fs::File::options().write(true).open(&dll).unwrap().set_modified(SystemTime::UNIX_EPOCH+Duration::from_secs(1600000000)).unwrap();
         for f in ["game.loader.js","game.wasm","game.data"]{
             fs::write(web.join("Build").join(f),"fixture").unwrap();
         }
         fs::write(web.join("index.html"),"newer web build").unwrap();
         for engine in ["Unity","Auto"]{
-            assert!(discover(&root,engine).unwrap().unwrap().path.starts_with("Builds/Desktop/Ghost."));
+            let player=discover(&root,engine).unwrap().unwrap();
+            assert!(player.path.starts_with("Builds/Desktop/Ghost."));
+            assert_eq!(player.code_at,Some(1600000000));
+            assert_eq!(player.assets_at,timestamp(&assets));
         }
         assert_eq!(discover(&root,"Unity Web").unwrap().unwrap().path,"Builds/Web/index.html");
+        assert_eq!(discover(&root,"Unity Web").unwrap().unwrap().assets_at,timestamp(&web.join("Build/game.data")));
         fs::remove_dir_all(&root).unwrap();
     }
 

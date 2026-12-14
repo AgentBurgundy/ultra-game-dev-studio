@@ -8,6 +8,8 @@ All notable changes to Ultra Game Dev Studio. The format follows
 
 ### Fixed
 
+- The Director recognizes conversational animation requests and schedules an Animator on the existing rig. Studio checks the delivered files and Unity player before sending the update to QA.
+- Saved plans with long file lists can resume without replanning. Studio now applies the desktop host’s 1,500-byte limit and identifies the offending step if a list is too long.
 - Follow-up requests to polish an existing game reuse the player and rig. Runtime animation work can deliver controller scripts and native tracks. Studio no longer requires a fresh character export for those tasks.
 - Stop a specialist directly in Director chat by role, step or job number. The Director checks the job status before reporting a confirmed stop.
 

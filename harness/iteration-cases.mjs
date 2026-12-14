@@ -1,7 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {appendDraft,directorAction,loadDraft,saveDraft,draftLimit} from '../ui/src/directorAction.ts';
-import {intent,planBrief} from '../ui/src/design.ts';
+import {cleanAdvice,intent,planBrief} from '../ui/src/design.ts';
+import {parsePlan,planProblem} from '../ui/src/specialists.ts';
+import {animationBuildProblem,clipOrder,clipProblem,freshClips} from '../ui/src/animationWork.ts';
 import {iterationKind,iterationGuide,fixRequest,playtestEvidence,hasGame,gameSummary,nextSteps} from '../ui/src/iteration.ts';
 import {needsArt,productionAssets,playableBuild,schedule,stepSpec} from '../ui/src/workflow.ts';
 import {staffFor} from '../ui/src/staffing.ts';
@@ -12,6 +14,68 @@ import {results} from '../ui/src/searchIndex.ts';
 const scene={kind:'Scene',bytes:500,path:'Assets/Levels/Metro.unity'};
 const game={profile:{engine:'Unity',markers:[],checks:[]},entries:[scene,{kind:'Script',bytes:100,path:'Assets/Game/MetroSpawner.cs'}]};
 const state={project:true,planned:false,started:true,active:false,paused:false,pending:false};
+
+test('conversational animation commands start an update while questions and chat stay read-only',()=>{
+  for(const input of ['good builf the new animations','alright build the new animations now',
+    'you gotta make new beautiful animations man, the 3d models are good but zero is not moving enough',
+    'Okay, please make idle and run animations']){
+    assert.equal(directorAction(input,state).label,'Build animations',input);
+    assert.equal(directorAction(input,state).mode,'build',input);
+    assert.equal(directorAction(input,state,true).mode,'chat',input);
+    assert.equal(iterationKind(input),'change',input);
+  }
+  for(const input of ['good build!', 'great build, thanks', 'can we make the new animations?', 'alright, don’t build the new animations',
+    'alright build the new animations later','"build the new animations"', 'make a list of the animations',
+    'build new animations if the artist agrees','good builf the new animations unless QA fails']){
+    assert.equal(intent(input),'chat',input);
+  }
+  assert.equal(intent('Just plan the new animations'),'plan');
+  assert.match(cleanAdvice('The new animation assignment is awaiting host confirmation.'),/did not start/);
+  for(const input of ['Polish the animations','Make a sprite animation','Build an animation controller','Add a cinematic animation'])
+    assert.equal(clipOrder(input),undefined,input);
+});
+
+test('long Unity scopes match the desktop byte cap without clipping paths or renumbering prerequisites',()=>{
+  const plan=scope=>JSON.stringify({tasks:[{role:'animation',goal:'Key the moves',scope:'Assets/Actions.fbx'},
+    {role:'code',goal:'Integrate the clips',scope,dependsOn:[1]},{role:'review',scope:'',goal:'Verify',dependsOn:[2]}]});
+  const scope=Array.from({length:16},(_,i)=>'Assets/Characters/Runtime/HeroAnimation'+i+'.cs').join(',');
+  const tasks=parsePlan(plan(scope));
+  assert.deepEqual(tasks.map(t=>t.dependsOn),[[],[1],[2]]);
+  assert.equal(tasks[1].scope,scope);
+  assert.equal(parsePlan(plan('場'.repeat(500))).length,3);
+  assert.deepEqual(parsePlan(plan('場'.repeat(500)+'x')),[]);
+  assert.match(planProblem(plan('場'.repeat(500)+'x')),/Step 2.*1,500-byte/);
+});
+
+test('preserve scoped animation exports, original timing notes and the movement sheet on a recovered Unity plan',()=>{
+  const clips=clipOrder('Build new animations');
+  const scope='SourceArt/Keys.py,SourceArt/Hero.glb,Assets/Hero@Actions.fbx';
+  const goal='Author fresh motion. '+ 'Detailed poses. '.repeat(80)+'Contact on frame 9.';
+  const tasks=[{role:'concept',goal:'Draw a movement sheet',scope:'Art/Poses'},
+    {role:'animation',goal,scope,dependsOn:[1]},
+    {role:'code',scope:'Assets/Game.cs,Builds/Windows',goal:'Integrate the clips.',dependsOn:[2]},
+    {role:'review',scope:'',goal:'Verify the player.',dependsOn:[3]}];
+  const plan={id:99,spec:{project_id:1,prompt:'',engine:'Unity'},reply:JSON.stringify({tasks})};
+  const steps=schedule(plan,false,[],{reuseActors:true,clips,iteration:'change'});
+  assert.deepEqual(steps.map(s=>s.role),['concept','animation','code','review']);
+  assert.equal(steps[1].scope,scope);
+  assert.equal(steps[1].goal,goal);
+  assert.deepEqual(steps[1].dependsOn,[1]);
+  assert.equal(steps[2].integration,true);
+  const animator={started:10,spec:{...steps[1],engine:'Unity'}};
+  const entries=[{path:'SourceArt/Hero.glb',bytes:111,modified:12},{path:'Assets/Hero@Actions.fbx',bytes:295,modified:9},
+    {path:'Assets/Hero@Actions.fbx.bak',bytes:35,modified:21},{path:'Assets/Other.anim',bytes:240,modified:15}];
+  assert.match(clipProblem(freshClips(entries,animator),animator),/Hero@Actions.fbx/);
+  entries[1].modified=13;
+  assert.equal(clipProblem(freshClips(entries,animator),animator),undefined);
+  const check=target=>animationBuildProblem(entries,[animator],target,8);
+  assert.match(check({assets_at:12,code_at:16}),/older/);
+  entries.push({path:'Assets/Gameplay/Encounter.cs',modified:14},{path:'Assets/Editor/Tests.cs',modified:42});
+  assert.match(check({assets_at:16,code_at:10}),/Encounter.cs/);
+  assert.equal(check({assets_at:16,code_at:16}),undefined);
+  const only=schedule(plan,false,[],{reuseActors:true,clips:clipOrder('Build new animations only')});
+  assert.deepEqual(only.map(t=>t.role),['animation']);
+});
 
 test('direct polish commands dispatch but questions, conditions and idea refinement stay in chat',()=>{
   for(const input of ['Polish the existing level','Improve the camera.','Please tune the jump timing','Refine the lighting','Optimize the game','Make the game feel better']){

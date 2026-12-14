@@ -22,7 +22,7 @@ export const ROLES = [
 Return only one JSON object in this shape. Replace the descriptions with specifics for this game.
 {"slice":{"moment":"player action, meaningful choice, payoff and recovery","style":"camera, silhouette, palette and cue that draws the eye","contract":"entry file, owner of state, shared units, named events with payloads, asset paths and interfaces","playtest":"starting state, exact inputs, visible outcome, failure and retry"},"tasks":[{"role":"code","summary":"Make the landing respond to a well-timed jump.","goal":"specific input files, deliverable, consumer and observable pass criterion","scope":"src/movement","dependsOn":[]}]}
 Use one short sentence per slice field, up to 600 characters. Omit irrelevant fields. Resolve shared decisions once so parallel tasks agree. Reuse names and conventions on disk. Distinguish assumptions from observations.
-Use 1-20 tasks in dependency order. Each goal must stand alone. Give each a distinct plain-language summary under 100 characters about the player-visible result. Keep paths and tools in the goal. Use narrow project-relative write scopes (comma-separated paths without wildcards), separate files for independent tasks, and dependsOn with earlier one-based task numbers only. Use [] for independent work.
+Use 1-20 tasks in dependency order. Each goal must stand alone and stay within 2500 characters. Give each a distinct plain-language summary under 100 characters about the player-visible result. Keep paths and tools in the goal. Use narrow project-relative write scopes (comma-separated paths without wildcards, at most 1500 UTF-8 bytes per scope), separate files for independent tasks, and dependsOn with earlier one-based task numbers only. Use [] for independent work.
 For a new visual game begin with image-generated reference art unless the developer excluded art. For a playable build include gameplay and a HUD unless explicitly excluded, then one final code task whose goal starts with Integrate and owns the real entry point. Finish with a review task with empty scope to test that build. For art alone omit gameplay and review. Standalone concept work uses only concept. Testing alone uses only review.
 Allowed role IDs: code, world, model-3d, character-3d, environment-3d, rigging, animation, technical-art, materials, audio, textures, shaders, post-process, netcode, interface, performance, economy, branding, concept, review. Use character-3d for a standalone player, environment-3d for modular scenery and model-3d for props or enemies. Respect the order of model, rig, clips and runtime. Use textures for 2D art only, interface for working UI, shaders for effects, post-process for final image treatment, branding for covers and icons in Branding. Studio dispatches the tasks. Do not launch agents yourself or ask the developer to locate code.`},
   {id:'code',name:'Gameplay',hint:'Mechanics & systems',color:'#6bd5ff',effort:'medium',example:'Add a forgiving jump buffer and coyote time without changing jump height.',
@@ -173,21 +173,38 @@ export function sliceDetails(reply:string) {
   } catch { /* parsePlan handles a malformed schedule */ }
   return details;
 }
-export function parsePlan(reply:string):{role:string;goal:string;scope:string;dependsOn:number[];summary?:string}[]{
+// Match the byte limits in jobs::Hub::start. Unity integration often lists
+// many files. Never truncate that list or silently broaden the write scope.
+const scopeBytes=1500;
+const encoder=new TextEncoder();
+type PlanTask={role:string;goal:string;scope:string;dependsOn:number[];summary?:string};
+function readPlan(reply:string):PlanTask[]|string{
   try {
     const plan=planObject(reply);
-    if(!Array.isArray(plan.tasks)||plan.tasks.length>20)return [];
+    if(!Array.isArray(plan?.tasks)||!plan.tasks.length)return 'The Director returned no assignments.';
+    if(plan.tasks.length>20)return 'The Director returned more than 20 assignments. Split the work into smaller milestones.';
     // Reject the entire malformed plan. Dropping one row would renumber dependencies.
-    const parsed=[];
+    const parsed:PlanTask[]=[];
     for(const task of plan.tasks){
-      if(!task||!ROLES.some(r=>r.id===task.role&&!['orchestrator','import'].includes(r.id))||
-         typeof task.goal!=='string'||!task.goal.trim()||task.goal.length>2500||
-         typeof task.scope!=='string'||task.scope.length>500)return [];
+      const step='Step '+(parsed.length+1);
+      if(!task||!ROLES.some(r=>r.id===task.role&&!['orchestrator','import'].includes(r.id)))return step+' has an unsupported specialist role.';
+      if(typeof task.goal!=='string'||!task.goal.trim())return step+' has no assignment.';
+      if(task.goal.length>2500)return step+' exceeds the 2,500-character assignment limit.';
+      if(typeof task.scope!=='string')return step+' has no file list.';
+      if(encoder.encode(task.scope).length>scopeBytes)return step+' exceeds the 1,500-byte file list limit. Ask the Director to split that task.';
       const deps=task.dependsOn??[];
-      if(!Array.isArray(deps)||deps.length>19||!deps.every(n=>Number.isInteger(n)&&n>0&&n<=parsed.length))return [];
+      if(!Array.isArray(deps)||deps.length>19||!deps.every(n=>Number.isInteger(n)&&n>0&&n<=parsed.length))return step+' must depend only on earlier steps.';
       parsed.push({role:task.role,goal:task.goal,...(typeof task.summary==='string'?{summary:task.summary}:{}),scope:task.role==='branding'?'Branding':task.role==='concept'?'Art/References':task.scope,dependsOn:deps});
     }
     return parsed;
-  }catch{return [];}
+  }catch{return 'The Director’s response did not contain a complete JSON plan.'}
+}
+export function parsePlan(reply:string):PlanTask[]{
+  const result=readPlan(reply);
+  return typeof result==='string'?[]:result;
+}
+export function planProblem(reply:string){
+  const result=readPlan(reply);
+  return (typeof result==='string'?result:'The assignments could not be scheduled with their current dependencies.')+' No specialists started.';
 }
 export const isActive=(j:Job)=>j.status==='running'||j.status==='starting';

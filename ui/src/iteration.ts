@@ -1,6 +1,7 @@
 import type {GameIndex} from './game';
 import type {Job} from './specialists';
 import {shorten} from './briefContext.ts';
+import {commandText,wantsClips} from './commands.ts';
 
 export const nextSteps=[
   ['Polish gameplay','wand','Polish the existing game. Trace the first minute of play, identify the biggest friction point and improve it. Preserve the controls and art style. Compare the same sequence before and after, then playtest the change.'],
@@ -26,7 +27,8 @@ export function gameSummary(index:GameIndex){
 
 // Classify the scope only after the Director has decided whether to act.
 export function iterationKind(input:string){
-  const s=input.toLowerCase().trim().replace(/\s+/g,' ').replace(/^(?:(?:ok(?:ay)?|yes|please|now|director|go ahead(?: and)?|let['’]?s|can you|could you|would you|i want you to|i need you to)[,!.: ]+)+/,'');
+  const s=commandText(input);
+  if(wantsClips(input))return 'change';
   if(/^(?:polish|improve|refine|tune|optimize|optimise|balance|rebalance|smooth out|clean up|speed up|make (?:it|(?:the|this|my|our) game) (?:feel |look |play )?(?:better|smoother|faster))\b/.test(s))return 'polish';
   const target=s.split(/\b(?:for|to|in|with|using|of)\b/)[0];
   if(/^(?:build|create|make|develop|start) (?:me )?(?:a |an |the )?(?:\S+ ){0,3}(?:game|platformer|prototype|poc|vertical slice)\b/.test(target))return;
@@ -53,7 +55,7 @@ export function existingWork(input:string,lines:{who:string;text:string;planId?:
   const fresh=/\b(?:from scratch|new (?:\w+ ){0,2}(?:game|project|prototype)|start over)\b/i.test(request);
   const preserve=/\b(?:keep|reuse|preserve|don['’]?t (?:replace|rebuild)|no new)\b[^.?!]{0,55}\b(?:model|hero|character|rig|player|mesh|avatar)\b/i.test(request);
   const create=/\b(?:new|replace|rebuild|redo|remodel|redesign|create|generate|make|build|sculpt|model|export|draw|add)\s+(?:(?:a|an|the|my|our|3d|new|standalone|playable|main|player|hero|full[- ]body|custom|animated|rigged|different)\s+){0,6}(?:hero|protagonist|character|avatar|player model|mesh|model|rig|glb)\b|\bcharacter (?:artist|modeler)\b/i.test(request);
-  const reuseActors=preserve||!fresh&&!create;
+  const reuseActors=preserve||!fresh&&(!create||wantsClips(request)&&/\b(?:character|hero|rig|player model) animations?\b/i.test(request));
   const polish=/\b(?:overhaul|polish|improve|better|too rigid|more fluid|refine|smoother|tune|enhance|upgrade|revamp)\b/i.test(request);
   const iteration:Iteration=iterationKind(request)??(reuseActors&&(broad.test(input.trim())||polish)?polish?'polish':'change':undefined);
   return {iteration,reuseActors,request};

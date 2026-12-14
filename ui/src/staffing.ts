@@ -1,6 +1,7 @@
 import type {Job} from './specialists';
 import type {Step} from './workflow';
 import {cinematicIds} from './cinematicRoles.ts';
+import {commandText} from './commands.ts';
 
 // A staffing request can only select known production tasks. No model reply,
 // past conversation or project file can supply a command, path or permission.
@@ -20,7 +21,7 @@ const requests:[string,RegExp][]=[
 export function staffingOrder(input:string){
   const s=input.trim().toLowerCase().replace(/\s+/g,' ').replace(/[?.!]+$/,'');
   if(/["\x60<>?]|\b(?:not|no|don.t|dont|never|without|if|unless|until|when|before|after|instead|should|maybe|would it|whether|example|discuss|plan|list|explain|tell me|status|possible|hypothetical|hold|wait|pause|stop|later|cost|how|why|what|yet|avoid|except|only if|someday)\b/.test(s))return;
-  const cmd=s.replace(/^(?:(?:ok(?:ay)?|please|yes|now|director|go ahead(?: and)?|let['’]?s|(?:can|could|would) (?:you|we)|i (?:need|want) you to)[,!.: ]+)+/,'');
+  const cmd=commandText(s).replace(/^(?:can|could|would) we /,'');
   const parallel=/\b(?:in parallel|simultaneously|at (?:the )?same time|all at once|concurrently)\b/.test(cmd);
   const team=/\b(?:agents|team|specialists|everyone|crew)\b/.test(cmd);
   const all=team&&/\b(?:all|every|everyone|whole|full|entire|missing)\b/.test(cmd);

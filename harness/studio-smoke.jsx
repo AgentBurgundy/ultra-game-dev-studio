@@ -271,6 +271,8 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   const local={...index,entries:[...index.entries],profile:{...index.profile,markers:['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json']}};
   const rows=[];
   const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
+    if(spec.role==='animation'&&spec.scope.startsWith('Assets/Animations/'))
+      local.entries.push({path:spec.scope+'/Walk.anim',kind:'Animation',bytes:2400,modified:3});
     const file={narrative:'script.json','cinematic-director':'shots.json',storyboard:'shot-001.png',cinematography:'Shots.playable','cinematic-animation':'Turn.anim','cinematic-engineering':'Intro.cs'}[spec.role];
     if(file)local.entries.push({path:spec.scope+'/'+file,kind:'Cinematic',bytes:320});
     const j={id:rows.length+1,started:1,status:'review',reply:spec.role==='orchestrator'?JSON.stringify({tasks}):spec.role==='review'?'PASS: loop and retry tested':'done',approvals:[],models:[],spec};
@@ -287,16 +289,36 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
       if(cmd==='read_source'&&args.path.endsWith('/Direction/shots.json'))return '{"shots":[{"id":"shot-001","caption":"Reveal","seconds":3}]}';
       if(cmd==='read_asset'&&args.path.endsWith('/Storyboard/shot-001.png'))return new Uint8Array([1,2,3]).buffer;
       assert.ok(cmd==='inspect_game'||cmd==='latest_build');
-    return cmd==='inspect_game'?local:player?{kind:'Windows',path:player}:{kind:'Unity project',path:'ProjectSettings/ProjectVersion.txt'};
+    return cmd==='inspect_game'?local:player?{kind:'Windows',path:player,assets_at:5,code_at:4}:{kind:'Unity project',path:'ProjectSettings/ProjectVersion.txt'};
   }}}};
-  let team;
+  let team,director;
+  const agents=[{id:'p',name:'Demo',installed:true,auth:'signed in'}];
   function Team(){
-    team=useBuilds(project,board,local,[{id:'p',name:'Demo',installed:true,auth:'signed in'}],{current:{}});
+    team=useBuilds(project,board,local,agents,{current:{}});
+    director=useDirector(project,agents,()=>{},team,local);
     return null;
   }
   storage.clear();
+  if(mode==='recover'){
+    rows.push({...job,started:1,spec:{...job.spec,project_id:14,prompt:'Current developer request\n'+request},reply:JSON.stringify({tasks})});
+    storage.set('run-plan-14-42-1',JSON.stringify({issue:'Error: I couldn’t read a complete plan. No specialists started. Ask me to build again.',
+      reuseActors:true,iteration:'change',assets:[],links:{},artFirst:false,linked:true}));
+  }
+  storage.set('director-draft-14',mode==='recover'?'continue':request);
   render(<Team/>);
-  const id=await team.request(mode,request,lines,'3D playable hero character','Snow Day','Unity','p',null,attachments,provided);
+  let id;
+  if(mode==='recover'||mode==='dispatch'){
+    if(mode==='recover'){
+      assert.equal(rows.length,1);
+      assert.equal(team.paused.id,42);
+      assert.equal(team.get(rows[0]).recovered,true);
+      assert.equal(team.get(rows[0]).active,false);
+      assert.equal(team.get(rows[0]).issue,'');
+    }
+    await director.send({title:'Snow Day',art:'3D'},'Unity');
+    id=JSON.parse(storage.get('director-14')).lines.at(-1).planId;
+    assert.equal(id,mode==='recover'?42:1);
+  }else id=await team.request(mode,request,lines,'3D playable hero character','Snow Day','Unity','p',null,attachments,provided);
   const run=team.get(rows.find(j=>j.id===id));
   for(let i=0;run.active&&i<40;i++)await new Promise(resolve=>setTimeout(resolve,10));
   assert.equal(run.issue,'');
@@ -306,6 +328,21 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
 (async()=>{
   for(const mode of ['upgrade','restart','auto','stale','damaged','partial','repeat'])await rigScenario(mode);
   const tasks=[{role:'review',scope:'',goal:'Check the level.'}];
+  for(const request of ['good builf the new animations','alright build the new animations now']){
+    const sent=await runScenario('dispatch',request,tasks);
+    assert.deepEqual(sent.map(t=>t.role),['orchestrator','animation','code','review']);
+    assert.ok(sent[0].prompt.includes(request));
+    assert.match(sent[1].prompt,/native Unity \.anim/);
+    assert.match(sent[2].prompt,/Walk.anim/);
+    assert.match(sent[3].prompt,/data 5, gameplay 4/);
+  }
+  const longScope=['Assets/Jump.cs',...Array.from({length:16},(_,i)=>'Assets/Characters/Runtime/HeroAnimation'+i+'.cs')].join(',');
+  const recovered=await runScenario('recover','you gotta make new beautiful animations',[
+    {role:'animation',scope:'Assets/Animations/Hero',goal:'Author a new walk cycle.'},
+    {role:'code',scope:longScope,goal:'Integrate hero clips.',dependsOn:[1]},...tasks]);
+  assert.deepEqual(recovered.map(t=>t.role),['orchestrator','animation','code','review']);
+  assert.equal(recovered[2].scope,longScope);
+  assert.doesNotMatch(recovered[1].prompt,/Deliver a self-contained .glb/);
     for(const style of ['direct','accept','stale','offline','unconfirmed'])await stopScenario(style);
     const motion=await runScenario('build',"build it lets go'",[
       {role:'character-3d',scope:'Assets/Characters',goal:'Make a new player model.'},

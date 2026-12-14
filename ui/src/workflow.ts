@@ -1,4 +1,5 @@
 import {providedPrefix} from './attachments.ts';
+import {clipBoundary,clipSteps,type ClipOrder} from './animationWork.ts';
 import {withCinematics} from './cinematics.ts';
 import {cinematicIds} from './cinematicRoles.ts';
 import {sceneBoundary,type SceneRequest} from './cinematicIntent.ts';
@@ -98,7 +99,7 @@ export function productionAssets(input:string,description:string,index:GameIndex
 }
 // Preserve original slot numbers for persisted job links, including legacy
 // runs that inserted both production artists and a second integration task.
-export type QueueOptions={reuseActors?:boolean;cinematics?:SceneRequest;iteration?:Iteration;staff?:Staff;skipped?:number[]; allowSprites?:boolean; revision?:number; ui?:boolean;pixelHud?:boolean; deliveredSprites?:number[];post?:boolean};
+export type QueueOptions={clips?:ClipOrder;reuseActors?:boolean;cinematics?:SceneRequest;iteration?:Iteration;staff?:Staff;skipped?:number[]; allowSprites?:boolean; revision?:number; ui?:boolean;pixelHud?:boolean; deliveredSprites?:number[];post?:boolean};
 // Reserve slots outside the original five-task plan and its generated steps.
 export const hudSlot=100;
 const uiSlot=101,wireSlot=102,postSlot=103;
@@ -120,7 +121,8 @@ function scopedPlan(steps:Step[],reuseActors=false){
 export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:QueueOptions={}):Assignment[] {
   const parsed=parsePlan(plan.reply);
   if(!parsed.length)return [];
-  const raw=scopedPlan(parsed,options.reuseActors);
+  const scoped=scopedPlan(parsed,options.reuseActors);
+  const raw=options.clips?clipSteps(plan,scoped,options.clips):scoped;
   const scene=options.cinematics;
   if(scene?.boardsOnly||!raw.length)return scene?withCinematics([],plan,scene,options.skipped):[];
   const sheets=raw.filter(t=>t.role==='concept');
@@ -386,7 +388,7 @@ export function runtimeMotion(step:Pick<Step,'role'|'scope'|'goal'>){
      /\b(?:runtime|controller|playables|blend tree|procedural|animation blending)\b|\.(?:cs|anim|controller|playable|[cm]?[jt]sx?|lua[u]?)\b/i.test(step.goal+' '+step.scope)&&
       !/\b(?:export|deliver|save|produce)\b[^.\n]{0,80}\bglb\b/i.test(step.goal));
 }
-export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[],root:string,index:GameIndex,notes:string,references:string[],iteration?:Iteration,resumeBrief?:string):Spec{
+export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[],root:string,index:GameIndex,notes:string,references:string[],iteration?:Iteration,resumeBrief?:string,clipRun=false):Spec{
   const {project_id,agent,model}=plan.spec;
   const engine=plan.spec.engine==='Auto'?index.profile.engine:plan.spec.engine;
   const {role,goal}=step;
@@ -394,7 +396,9 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
   const wiring=role==='code'&&!!step.integration;
   const review=role==='review';
   const has=(role:string)=>previous.some(j=>j.spec.role===role);
-  const runtime=runtimeMotion(step);
+  const boundaries=plan.spec.prompt.split(planningBoundary).pop()?.split('\n')??[];
+  const clips=clipRun||boundaries.includes(clipBoundary);
+  const runtime=!clips&&runtimeMotion(step);
   const runtimeClips=previous.some(j=>runtimeMotion(j.spec));
   const context=review?testContext(root,index,previous,engine):'Project root: '+root;
   const groups=previous.filter(j=>!advisory(j.spec.role)&&j.spec.role!=='concept').map(j=>{
@@ -408,12 +412,12 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
   const task=[
     resumeBrief,
     goal,context,iterationGuide(iteration,review),
-    !review&&plan.spec.prompt.split(planningBoundary).pop()?.split('\n').includes(sceneBoundary())?'Scope limit for this milestone. '+sceneBoundary():'',
+    !review&&boundaries.includes(sceneBoundary())?'Scope limit for this milestone. '+sceneBoundary():'',
     review&&engine!=='Unity'?'Inspect game-only screenshots at launch, during the signature action and after failure or retry. During extended play sample every 20-30 seconds. Prefer Studio captures when provided. Save extra game-only PNGs under Playtests/Captures/plan-'+plan.id+'/. Never capture unrelated windows.':'',
-    runtime||plan.spec.prompt.split(planningBoundary).pop()?.split('\n').includes(actorBoundary)?actorBoundary:'',
-    modelRoles.includes(role)||role==='rigging'||role==='animation'&&!runtime?'Deliver a self-contained .glb file under 32 MB with embedded buffers, textures and materials. Use ordinary uncompressed nonsparse accessors backed by the binary chunk. Check a fresh load, geometry, scale and named parts. Procedural runtime shapes alone do not count.':'',
-    role==='animation'?runtime?'Deliver the scoped runtime scripts or native animation tracks. Verify transitions, foot contact, interruption, reset and attachments at normal and slow playback.':'Export the supplied skinned character with functioning skeletal animation clips. Validate the tracks against its actual joints.':'',
-    wiring&&has('animation')?(runtimeClips?'Keep existing actor assets and connect the updated motion logic. ':'Use the final animated GLBs for the player and relevant enemies. ')+'Bind clips to real simulation state, including recovery and restart. '+(has('technical-art')?'Use the delivered character controller.':''):'',
+    clips?'Keep the current character and rig. The Animator owns the new clips. Integration owns runtime bindings and the build.':runtime||boundaries.includes(actorBoundary)?actorBoundary:'',
+    modelRoles.includes(role)||role==='rigging'||role==='animation'&&!runtime&&!clips?'Deliver a self-contained .glb file under 32 MB with embedded buffers, textures and materials. Use ordinary uncompressed nonsparse accessors backed by the binary chunk. Check a fresh load, geometry, scale and named parts. Procedural runtime shapes alone do not count.':'',
+    role==='animation'&&!clips?runtime?'Deliver the scoped runtime scripts or native animation tracks. Verify transitions, foot contact, interruption, reset and attachments at normal and slow playback.':'Export the supplied skinned character with functioning skeletal animation clips. Validate the tracks against its actual joints.':'',
+    wiring&&has('animation')?(clips||runtimeClips?'Keep existing actor assets and connect the updated motion logic. ':'Use the final animated GLBs for the player and relevant enemies. ')+'Bind clips to real simulation state, including recovery and restart. '+(has('technical-art')?'Use the delivered character controller.':''):'',
     review&&has('animation')?'Check the skinned player and enemies in motion during a real playthrough. Verify transitions, foot contact and reset. Compare the on-screen model with the supplied asset, including during an interaction.':'',
     role==='interface'?'Implement working UI files with an explicit API for live state and input. Use any supplied UI atlas. No mock data or static mockups.':'',
     review&&has('interface')?'Test HUD legibility, state updates and menu inputs in the running build. Capture the HUD over the busiest action.':'',

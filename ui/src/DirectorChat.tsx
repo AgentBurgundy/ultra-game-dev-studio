@@ -294,8 +294,8 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
           {!!d.provided.length&&<button className="pinned-link" onClick={()=>{setPane('Details');toggle(true)}} title="View concept art for new builds">{d.provided.length} pinned reference{d.provided.length===1?'':'s'}</button>}
           <button className="chat-toggle" disabled={d.busy} aria-pressed={discuss} onClick={toggleChat}
             title="Keep this conversation in chat. No builds, approvals or team commands.">{discuss?'✓ Chat only':'Chat only'}</button>
-          <span>{discuss?'No team actions or file edits.':action.interview?'Review the game plan before sending.':action.mode!=='chat'||action.approve||action.control?
-            project?'Runs in '+project.name+'.':'Choose a project before the team starts.':'Chat and game details go to '+(d.selected?.name||'your provider')+'.'}</span>
+          <span>{discuss?'Chat only is on. Turn it off to start work.':action.interview?'Review the game plan before sending.':action.mode!=='chat'||action.approve||action.control?
+            project?'Runs in '+project.name+'.':'Choose a project before the team starts.':action.mayResume&&!d.files.length?'The Director can resume the paused build.':draft.trim()?'Discussion only. No assignments will start.':'Chat and game details go to '+(d.selected?.name||'your provider')+'.'}</span>
           {draft.length>draftLimit-500&&<span>{draft.length} / {draftLimit}</span>}
         </div>
       </div>
