@@ -113,7 +113,7 @@ export function PreviewPane({
   game:GameIndex|null;
   target:string;
   tab: PreviewSurface;
-  onAsk?:(text:string)=>void;
+  onAsk?:(text:string,file?:File,start?:boolean)=>void;
   onUsePrompt: (text: string) => void;
   projectId: number | null;
   projectName: string | null;
@@ -143,6 +143,7 @@ export function PreviewPane({
           {tab === 'code' && <CodePreview projectId={projectId} target={target}/>}
           {tab === 'prompts' && (
             <PromptStudio
+              game={game}
               onUse={onUsePrompt}
               onDirector={projectId?onAsk:undefined}
               projectId={projectId}

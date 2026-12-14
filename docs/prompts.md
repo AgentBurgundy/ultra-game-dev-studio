@@ -8,14 +8,14 @@ These are the recipes in the Prompt studio of Ultra Game Dev Studio. Each one na
 
 | Category | Recipes |
 | --- | --- |
-| 3D model | 5 |
-| Rigging | 4 |
+| 3D model | 7 |
+| Rigging | 6 |
 | Shader | 4 |
 | 2D art | 5 |
-| Code | 5 |
+| Code | 11 |
 | Cinematics | 6 |
 
-Total: 29 recipes.
+Total: 39 recipes.
 
 ## 3D model
 
@@ -37,7 +37,7 @@ Slots:
 - Key parts (structure before style): `a rounded dome, a hinged visor, a short crest ridge`
 - Materials (real materials, not a pile): `scratched iron with brass trim`
 - Style (one art style): `dark fantasy`
-- Technical constraints (budget and readiness): `low-poly, game-ready asset, under 5000 faces`
+- Technical constraints (budget and readiness): `low-poly game-ready asset, clean outline at small scale, separate hinged visor, under 5000 faces`
 
 Negative prompt: `background, ground plane, text, watermark, floating particles`
 
@@ -70,7 +70,7 @@ Sources:
 Template:
 
 ```text
-{{subject}}, {{outfit}}, {{materials}}, {{style}}, standing in a {{pose}} with the arms away from the body and the legs straight, one symmetrical welded mesh with no floating parts, {{constraints}}
+{{subject}}, {{outfit}}, {{materials}}, {{style}}, full body facing forward in a neutral {{pose}} with clear gaps between arms and torso and separate straight legs, feet level, deformation loops around knees and elbows, {{constraints}}
 ```
 
 Slots:
@@ -80,7 +80,7 @@ Slots:
 - Materials (real materials): `waxed canvas and wool`
 - Style (one art style): `stylised and hand-painted`
 - Pose (required for rigging): `T-pose` — one of: T-pose | A-pose
-- Technical constraints (budget): `under 20000 faces`
+- Technical constraints (budget and construction): `connected body with no floating parts and under 20000 faces`
 
 Negative prompt: `background, floor, props in the hands, loose hair, cloth simulation, text`
 
@@ -209,6 +209,54 @@ Sources:
 
 - Meshy prompting guide: https://docs.meshy.ai/en/webapp/guides/prompting
 
+### Character silhouette review
+
+- For: Studio Director
+- Engines: Roblox, Unity, three.js
+- Limit: Read-only review of an existing game.
+
+Template:
+
+```text
+Playtest {{subject}} in the current project. {{check}}
+{{constraints}}
+Report the build, inputs, observed result, evidence and any checks you could not run.
+```
+
+Slots:
+
+- Focus (Name the action, level or asset): `the playable character at normal camera distance`
+- Test route (Which moments should be compared?): `Compare the live character with the approved turnaround. Check proportions, facing, signature shapes, material contrast and readability in motion.`
+- Boundaries (What must stay intact?): `Review only. Keep game files unchanged.`
+
+Studio rules:
+
+- Use the same inputs and camera for a repeatable comparison. Keep player observations separate from agent predictions.
+
+### 3D model import review
+
+- For: Studio Director
+- Engines: Roblox, Unity, three.js
+- Limit: Read-only review of an existing game.
+
+Template:
+
+```text
+Playtest {{subject}} in the current project. {{check}}
+{{constraints}}
+Report the build, inputs, observed result, evidence and any checks you could not run.
+```
+
+Slots:
+
+- Focus (Name the action, level or asset): `the main 3D models and props`
+- Test route (Which moments should be compared?): `Trace the source to the model actually loaded. Check scale, shading, grounding, contact shadows, pivot movement and collision. Report substituted or unused exports.`
+- Boundaries (What must stay intact?): `Review only. Keep game files unchanged.`
+
+Studio rules:
+
+- Use the same inputs and camera for a repeatable comparison. Keep player observations separate from agent predictions.
+
 ## Rigging
 
 ### Prepare a mesh for rigging
@@ -312,6 +360,8 @@ Shape timing per joint. Carry velocity through passing poses and contact. Replac
 For locomotion, lean into turns, plant the braking foot and let the hips drop as the chest carries forward. Absorb landings through ankles, knees and hips. Match stride length and cadence to travel speed. Check planted feet for drift in world space.
 For combos, give each beat a distinct full-body silhouette, rhythm and recovery. Carry momentum into the next anticipation without resetting to idle. Check an interrupted chain as well as a complete one. Preserve input buffering and gameplay contact timing.
 
+Block strong key poses before spline polish. Compare silhouette and timing with the approved direction. Identify the first response, support change, peak, impact and first interruptible frame. Try an early release, abrupt reversal and interrupted recovery. Measure planted-foot displacement relative to its support, including moving surfaces. Report measured values and the worst remaining transition. Reimport every exported take and check playback on its intended rig.
+
 Movement
 Author {{moves}}. Make acceleration explosive and deceleration physical.
 
@@ -370,6 +420,54 @@ Studio rules:
 Sources:
 
 - Roblox Studio MCP: https://create.roblox.com/docs/studio/mcp
+
+### Rig stress test
+
+- For: Studio Director
+- Engines: Roblox, Unity, three.js
+- Limit: Read-only review of an existing game.
+
+Template:
+
+```text
+Playtest {{subject}} in the current project. {{check}}
+{{constraints}}
+Report the build, inputs, observed result, evidence and any checks you could not run.
+```
+
+Slots:
+
+- Focus (Name the action, level or asset): `the existing rig and attachments`
+- Test route (Which moments should be compared?): `Check deep bends, torso twists, airborne poses and sharp changes of direction. Identify the first broken joint or slipping accessory with the action and frame.`
+- Boundaries (What must stay intact?): `Review only. Keep game files unchanged.`
+
+Studio rules:
+
+- Use the same inputs and camera for a repeatable comparison. Keep player observations separate from agent predictions.
+
+### Movement and transition review
+
+- For: Studio Director
+- Engines: Roblox, Unity, three.js
+- Limit: Read-only review of an existing game.
+
+Template:
+
+```text
+Playtest {{subject}} in the current project. {{check}}
+{{constraints}}
+Report the build, inputs, observed result, evidence and any checks you could not run.
+```
+
+Slots:
+
+- Focus (Name the action, level or asset): `the animation transitions on the existing character`
+- Test route (Which moments should be compared?): `Compare starts, stops, turns, interrupted actions and recoveries. Compare the same continuous sequence from the gameplay camera at normal and quarter speed. Inspect the silhouette with effects off where available. Look for sliding feet, sudden stops, synchronized joints, repeated poses, clipping and visible resets. Compare contact frames to gameplay events.`
+- Boundaries (What must stay intact?): `Review only. Keep game files unchanged.`
+
+Studio rules:
+
+- Use the same inputs and camera for a repeatable comparison. Keep player observations separate from agent predictions.
 
 ## Shader
 
@@ -960,6 +1058,150 @@ Sources:
 
 - Anthropic: prompt engineering best practices: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
 - OpenAI: prompt engineering: https://platform.openai.com/docs/guides/prompt-engineering
+
+### First minute without coaching
+
+- For: Studio Director
+- Engines: Roblox, Unity, three.js
+- Limit: Read-only review of an existing game.
+
+Template:
+
+```text
+Playtest {{subject}} in the current project. {{check}}
+{{constraints}}
+Report the build, inputs, observed result, evidence and any checks you could not run.
+```
+
+Slots:
+
+- Focus (Name the action, level or asset): `the opening minute`
+- Test route (Which moments should be compared?): `Start from a clean launch. Record the first meaningful input, first consequence and first point of hesitation. Repeat on a different route.`
+- Boundaries (What must stay intact?): `Review only. Keep game files unchanged.`
+
+Studio rules:
+
+- Use the same inputs and camera for a repeatable comparison. Keep player observations separate from agent predictions.
+
+### Game feel experiment
+
+- For: Studio Director
+- Engines: Roblox, Unity, three.js
+- Limit: One focused change with a comparison and retest.
+
+Template:
+
+```text
+Polish {{subject}} in the current project. {{check}}
+{{constraints}}
+Report the build, inputs, observed result, evidence and any checks you could not run.
+```
+
+Slots:
+
+- Focus (Name the action, level or asset): `the signature interaction`
+- Test route (Which moments should be compared?): `Record a baseline. Compare two versions that differ by one parameter. Keep the more readable response. Report what a human should compare blind.`
+- Boundaries (What must stay intact?): `Change only the requested behavior. Preserve the existing art direction and controls.`
+
+Studio rules:
+
+- Use the same inputs and camera for a repeatable comparison. Keep player observations separate from agent predictions.
+
+### A reason to try again
+
+- For: Studio Director
+- Engines: Roblox, Unity, three.js
+- Limit: One focused change with a comparison and retest.
+
+Template:
+
+```text
+Polish {{subject}} in the current project. {{check}}
+{{constraints}}
+Report the build, inputs, observed result, evidence and any checks you could not run.
+```
+
+Slots:
+
+- Focus (Name the action, level or asset): `the failure and retry loop`
+- Test route (Which moments should be compared?): `Preserve stakes. Make the cause of failure legible and show one alternative strategy. Check retry time, stale state and the outcome of a different choice.`
+- Boundaries (What must stay intact?): `Change only the requested behavior. Preserve the existing art direction and controls.`
+
+Studio rules:
+
+- Use the same inputs and camera for a repeatable comparison. Keep player observations separate from agent predictions.
+
+### Camera comfort pass
+
+- For: Studio Director
+- Engines: Roblox, Unity, three.js
+- Limit: One focused change with a comparison and retest.
+
+Template:
+
+```text
+Polish {{subject}} in the current project. {{check}}
+{{constraints}}
+Report the build, inputs, observed result, evidence and any checks you could not run.
+```
+
+Slots:
+
+- Focus (Name the action, level or asset): `the gameplay camera`
+- Test route (Which moments should be compared?): `Test reversals, tight corners and occlusion. Keep landmarks legible and the player visible. Compare motion with optional shake disabled.`
+- Boundaries (What must stay intact?): `Change only the requested behavior. Preserve the existing art direction and controls.`
+
+Studio rules:
+
+- Use the same inputs and camera for a repeatable comparison. Keep player observations separate from agent predictions.
+
+### Level navigation pass
+
+- For: Studio Director
+- Engines: Roblox, Unity, three.js
+- Limit: One focused change with a comparison and retest.
+
+Template:
+
+```text
+Polish {{subject}} in the current project. {{check}}
+{{constraints}}
+Report the build, inputs, observed result, evidence and any checks you could not run.
+```
+
+Slots:
+
+- Focus (Name the action, level or asset): `the first playable route`
+- Test route (Which moments should be compared?): `Check sightlines, challenge spacing, safe introduction, an alternate route and wrong-turn recovery. Improve one landmark or cue and replay.`
+- Boundaries (What must stay intact?): `Change only the requested behavior. Preserve the existing art direction and controls.`
+
+Studio rules:
+
+- Use the same inputs and camera for a repeatable comparison. Keep player observations separate from agent predictions.
+
+### Effects and lighting review
+
+- For: Studio Director
+- Engines: Roblox, Unity, three.js
+- Limit: Read-only review of an existing game.
+
+Template:
+
+```text
+Playtest {{subject}} in the current project. {{check}}
+{{constraints}}
+Report the build, inputs, observed result, evidence and any checks you could not run.
+```
+
+Slots:
+
+- Focus (Name the action, level or asset): `the lighting and busiest effects`
+- Test route (Which moments should be compared?): `Compare the focal point with effects on and off where supported. Check critical cues, HUD contrast and the worst observed hitch.`
+- Boundaries (What must stay intact?): `Review only. Keep game files unchanged.`
+
+Studio rules:
+
+- Use the same inputs and camera for a repeatable comparison. Keep player observations separate from agent predictions.
 
 ## Cinematics
 

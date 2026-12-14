@@ -29,6 +29,7 @@ pub struct Job {
     pub status:String,
     pub activity:String,
     #[serde(default)] pub progress:crate::progress::Progress,
+    #[serde(default)] pub evidence:Vec<String>,
     pub reply:String,
     pub approvals:Vec<Value>,
     pub outcome:Option<PromptOutcome>,
@@ -155,6 +156,7 @@ impl Live {
             let _preview=if spec.role=="review"{
                 let id=self.snapshot().id;
                 let result=crate::play::for_qa(Path::new(&cwd),id,&spec.engine).await;
+                spec.prompt.push_str(&format!("\n\nOnly cite fresh PNG frames in Playtests/Captures/task-{id}/. Use that folder for all new game-only captures. Cite exact filenames in the report. Never copy older captures. If capture tools or permissions are unavailable, report UNTESTED."));
                 if let Some((_,url))=&result{
                     spec.prompt.push_str(&format!("\n\nOpen this local playtest URL in a browser tool: {url}\nStudio captures the visible game canvas periodically while this URL runs and saves frames to Playtests/Captures/task-{id}/. Check that folder before taking additional screenshots. Do not search outside the project. Report blocked browser access instead of requesting repeated probes."));
                 }
@@ -202,6 +204,12 @@ impl Live {
             }=>unreachable!(),
         };
         let _=self.manager.disconnect().await;
+        if spec.role=="review" && matches!(result,Some(Ok(_))) {
+            let job=self.snapshot();
+            let root=self.root.clone();
+            let paths=tokio::task::spawn_blocking(move||crate::evidence::frames(&root,job.id,job.started)).await.unwrap_or_default();
+            self.job.lock().unwrap().evidence=paths;
+        }
         let mut j=self.job.lock().unwrap();
         j.approvals.clear();
         j.ended=Some(now());
@@ -329,7 +337,7 @@ impl Hub {
             }
         }
         let mut j=Job{id:0,started:now(),ended:None,status:"starting".into(),activity:"Connecting".into(),progress:Default::default(),
-            spec,reply:String::new(),approvals:vec![],outcome:None,warnings:vec![],models:vec![],session_model:None,auto_review:false,model_hints:Default::default(),tree:None,applied:false,applied_patch:None};
+            spec,evidence:vec![],reply:String::new(),approvals:vec![],outcome:None,warnings:vec![],models:vec![],session_model:None,auto_review:false,model_hints:Default::default(),tree:None,applied:false,applied_patch:None};
         j.id=store.new_job(&j)?;
         let id=j.id;
         let live=Arc::new(Live{job:Mutex::new(j),root,paths:files,manager:AcpManager::default(),cancel:watch::channel(false).0,checks:Mutex::default()});

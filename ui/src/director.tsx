@@ -1,3 +1,5 @@
+import {QualityReview} from './QualityReview';
+import {reviewFacts} from './quality';
 import {providedPrefix} from './attachments';
 import {conceptLabel} from './conceptArt';
 import {useRef,useState} from 'react';
@@ -119,7 +121,8 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
  const verdict=complete&&last?.spec.role==='review'?jobLabel(last):undefined;
  const report=last?.reply?.trim()||'';
  const brief=report.split('\n').find(line=>verdict==='Needs fixes'&&/^[#*\s-]*FAIL\b/i.test(line))||report.split('\n')[0];
- const summary=brief.length>300?brief.slice(0,300)+'…':brief;
+ const facts=verdict&&last?reviewFacts(report,last):undefined;
+ const summary=facts?.pass&&verdict==='Untested'?'The Playtester reported a pass. Studio could not verify the required evidence.':brief.length>300?brief.slice(0,300)+'…':brief;
  const state=reviewing?'Review concept art':pending?'Needs approval':run.stopped?'Stopped':planning?'Planning':issue?'Paused':complete?(verdict??'Team finished'):run.active?(running.length>1?running.length+' specialists active':live?stepName(items[tasks.indexOf(live)])+' working':'Checking files'):run.planOnly?'Plan ready':'Ready to continue';
  return <section className="build-card" data-verdict={verdict} data-plan={job.id} aria-label="Director progress">
    <div className="build-head">
@@ -133,7 +136,7 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
    {board.error&&live&&<p className="build-issue">{board.error}</p>}
    {!!items.length&&<button className="team-toggle" aria-expanded={expanded} onClick={()=>setShowTasks(!expanded)}>
      <span>{expanded?'Hide assignments':'Show assignments'}</span>
-     <span>{run.planOnly?items.length+' planned':done+' of '+items.length+' complete'}</span>
+     <span>{run.planOnly?items.length+' planned':done+' of '+items.length+' tasks finished'}</span>
    </button>}
    {expanded&&items.map((item,i)=>{
      const t=tasks[i];
@@ -156,6 +159,9 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
            {t&&inspect&&(isActive(t)||!!t.progress?.updated)&&<button className="deck-btn" onClick={()=>inspect(t.id)}>{isActive(t)?'View live activity':'View activity'}</button>}
            {t&&!inspect&&isActive(t)&&<ActivityDetails key={t.id} job={t}/>}
            <Markdown text={item.goal}/>
+           {t?.spec.prompt&&<details className="assignment-brief"><summary>Agent instructions</summary>
+             <CopyText value={t.spec.prompt} label="Copy brief"/><pre>{t.spec.prompt}</pre>
+           </details>}
            {t&&run.missing?.[t.id]&&<p className="build-issue">{run.missing[t.id]}</p>}
            {item.role!=='concept'&&!finished(t)&&!run.complete&&<button className="deck-btn remove-step" disabled={run.deciding}
              onClick={()=>{setErr('');void builds.remove(job,item.slot).catch(e=>setErr(String(e)))}}>{t&&isActive(t)?'Stop and remove task':'Remove task'}</button>}
@@ -186,11 +192,12 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
        </div>
        <Markdown text={report?(full?report:summary):'No report text received.'}/>
      </div>
+     {verdict&&<QualityReview key={last.id} job={last} prepare={prepare} previous={board.rows.find(j=>j.spec.project_id===last.spec.project_id&&j.id<last.id&&j.spec.role==='review'&&j.status==='review')}/>}
      <div className="report-actions">
        {summary!==report&&<button className="deck-btn" aria-expanded={full} onClick={()=>setFull(!full)}>{full?'Summary':'Full report'}</button>}
        {verdict&&showFrames&&<button className="deck-btn" onClick={()=>showFrames(last.id,job.id)}>Screenshots</button>}
        {verdict&&prepare&&<button className="deck-btn" disabled={!!builds.active||!!builds.pending}
-         onClick={()=>prepare(verdict==='Needs fixes'?fixRequest(last.id):'Playtest the latest build again. Check progression, failure and retry, and capture any regressions.')}>
+         onClick={()=>prepare(verdict==='Needs fixes'?fixRequest(last.id):'Playtest the latest build again. Check progression, failure and retry. '+(facts?.motion?'Check the animation in motion. ':'')+(facts?.art?'Review the 3D models and art in gameplay. ':'')+'Capture fresh evidence for '+(facts?.missing.join(', ')||'regressions')+'.')}>
          {verdict==='Needs fixes'?'Draft fixes':'Draft retest'}</button>}
      </div>
    </div>}

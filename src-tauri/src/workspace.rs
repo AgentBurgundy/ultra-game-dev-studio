@@ -77,7 +77,8 @@ pub fn index(root:&Path)->Result<Index,String>{
 }
 
 pub fn asset(root:&Path,rel:&str)->Result<Vec<u8>,String>{
-    if !matches!(kind(Path::new(rel)),Some("Image"|"GLB"|"Audio")){return Err("Select an image, audio file or embedded GLB.".into());}
+    let clip=rel.to_ascii_lowercase().ends_with(".anim");
+    if !clip&&!matches!(kind(Path::new(rel)),Some("Image"|"GLB"|"Audio")){return Err("Select an image, audio file, Unity clip or embedded GLB.".into());}
     let path=sources::resolve(root,rel)?;
     let mut buf=vec![];
     let limit=32*1024*1024;

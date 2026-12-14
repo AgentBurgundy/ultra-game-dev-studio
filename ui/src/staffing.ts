@@ -41,56 +41,7 @@ export function staffFor(previous:Staff|undefined,input:string):Staff{
 }
 export const modelRoles=['model-3d','character-3d','environment-3d'];
 export const motionRoles=['rigging','animation','technical-art'];
-// A handoff must contain the geometry it advertises. Check ordinary embedded
-// accessors without creating a WebGL context or requesting external resources.
-// This is a production preflight, not a full glTF conformance or visual test.
-export function validModel(bytes:ArrayBuffer,role:string){
-  try{
-    const v=new DataView(bytes);
-    const u32=(i:number)=>v.getUint32(i,true);
-    if(u32(0)!==0x46546c67||u32(4)!==2||u32(8)!==v.byteLength||u32(16)!==0x4e4f534a)return false;
-    const bin=20+u32(12);
-    if(bin%4||u32(bin+4)!==0x004e4942||bin+8+u32(bin)>v.byteLength)return false;
-    const doc=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,20,u32(12))));
-    const length=doc.buffers?.[0]?.byteLength;
-    if(doc.asset?.version!=='2.0'||!Number.isInteger(length)||length<=0||length>u32(bin)||u32(bin)-length>3||
-       doc.buffers.some((b:any)=>b.uri)||doc.images?.some((i:any)=>i.uri&&!i.uri.startsWith('data:')))return false;
-    const uint=(n:number)=>Number.isSafeInteger(n)&&n>=0;
-    const data=(index:number,type:'SCALAR'|'VEC3'|'VEC4')=>{
-      const a=doc.accessors?.[index];
-      const view=doc.bufferViews?.[a?.bufferView];
-      if(!uint(index)||a?.type!==type||!uint(a.count)||!a.count||!uint(a.bufferView)||view?.buffer!==0)return false;
-      const size=({5120:1,5121:1,5122:2,5123:2,5125:4,5126:4} as Record<number,number>)[a.componentType];
-      const width=size*({SCALAR:1,VEC3:3,VEC4:4})[type];
-      const stride=view.byteStride??width,offset=a.byteOffset??0,start=view.byteOffset??0;
-      return !!size&&uint(start)&&uint(view.byteLength)&&start+view.byteLength<=length&&
-        uint(offset)&&uint(stride)&&stride>=width&&offset+(a.count-1)*stride+width<=view.byteLength;
-    };
-    return !!doc.nodes?.some((node:any)=>{
-      if(!uint(node.mesh))return false;
-      const skin=['rigging','animation'].includes(role);
-      const bound=doc.meshes?.[node.mesh]?.primitives?.some((p:any)=>{
-        const attr=p.attributes;
-        if(!data(attr?.POSITION,'VEC3'))return false;
-        const count=doc.accessors[attr.POSITION].count;
-        return count>=3&&(!skin||data(attr.JOINTS_0,'VEC4')&&data(attr.WEIGHTS_0,'VEC4')&&
-          doc.accessors[attr.JOINTS_0].count===count&&doc.accessors[attr.WEIGHTS_0].count===count);
-      });
-      if(!bound||!skin)return !!bound;
-      const bones=doc.skins?.[node.skin]?.joints;
-      if(!uint(node.skin)||!bones?.length||!bones.every((id:number)=>uint(id)&&doc.nodes[id]))return false;
-      if(role==='rigging')return true;
-      return doc.animations?.some((clip:any)=>clip.channels?.some((track:any)=>{
-        const sampler=clip.samplers?.[track.sampler];
-        const path=track.target?.path;
-        if(!bones.includes(track.target?.node)||!['translation','rotation','scale'].includes(path)||
-           !data(sampler?.input,'SCALAR')||!data(sampler?.output,path==='rotation'?'VEC4':'VEC3'))return false;
-        const frames=doc.accessors[sampler.input].count;
-        return frames>1&&doc.accessors[sampler.output].count===frames*(sampler.interpolation==='CUBICSPLINE'?3:1);
-      }));
-    });
-  }catch{return false}
-}
+export {validModel} from './modelQuality.ts';
 export const productionRoles=[...modelRoles,...motionRoles,'materials','world','interface','audio','shaders','post-process',...cinematicIds];
 export type Assignment=Step&{slot:number;integration?:boolean};
 const tasks:Record<string,[number,string,string,string]>={

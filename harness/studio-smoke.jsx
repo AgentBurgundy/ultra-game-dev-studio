@@ -14,6 +14,7 @@ import {strict as assert} from 'node:assert';
 import {useAttachments} from '../ui/src/AttachmentTray';
 import {Composer} from '../ui/src/stage';
 import {DirectorChat} from '../ui/src/DirectorChat';
+import {PromptStudio} from '../ui/src/promptlib';
 import {ActivityPane,ActivityDetails} from '../ui/src/AgentActivity';
 import {activity,activityReply,duration,noteText} from '../ui/src/activity';
 import {DirectorAssets,ProjectFiles} from '../ui/src/DirectorAssets';
@@ -70,6 +71,10 @@ function TestChat({project,index,files=[]}){
  return <DirectorChat project={project} builds={builds} director={{...director,files}} index={index} art={{picks:{},images:[]}} detected="Unity" models={{}}/>;
 }
 const home=render(<TestChat project={project} index={index}/>);
+const library=render(<PromptStudio projectId={14} projectName="Snow Day" onUse={()=>{}} onDirector={()=>{}}
+  game={{...index,entries:[...index.entries,{path:'Art/Crate.glb',bytes:500}]}}/>);
+for(const label of ['Review in Director','Add to game','Create from this prompt','Attach a finished asset','Art/Crate.glb','Save prompt'])
+  assert.ok(library.includes(label),label);
 const rigger={...child,id:69,spec:{...child.spec,project_id:14,role:'rigging',goal:'Check the rig'},
   progress:{updated:150,note:'Checking the pose sheet.',note_at:140,
     events:[{at:150,action:'Edit file',path:'Art/Hero.glb',state:'completed'}],
@@ -128,6 +133,7 @@ assert.ok(!render(<TestChat project={project} index={index}/>).includes('Update 
 const qa={...child,id:44,spec:{...child.spec,role:'review'},status:'review',reply:'FAIL: jump stalls\nMore details'};
 const finished={...stub,board:{rows:[job,qa]},get:()=>({complete:true,links:{0:44},linked:true}),steps:()=>[{role:'review',slot:0,goal:'Test jump',scope:'',dependsOn:[]}]};
 const review=render(<DirectorPlan inChat prepare={()=>{}} showFrames={()=>{}} job={job} builds={finished}/>);
+assert.ok(review.includes('Review evidence')&&review.includes('Player observations'));
 assert.ok(review.includes('Needs fixes')&&review.includes('Draft fixes')&&review.includes('Full report')&&review.includes('Screenshots')&&review.includes('Show assignments')&&!review.includes('More details'));
 const gallery=render(<DirectorAssets id={14} index={index} tests gallery={{task:44,plan:42}}/>);
 assert.match(render(<Cinematics id={14} index={index}/>),/Draft a storyboard request/);
@@ -336,6 +342,7 @@ async function designScenario(){
   assert.ok(wired.spec.prompt.includes(data.details.loop)&&wired.spec.prompt.includes('revision-1/07-Temple.png'));
   delete globalThis.createImageBitmap;
 }
+import {assetDraft} from '../ui/src/assetInstall.ts';
 async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=[],attachments=[],lines=[]){
   const local={...index,entries:[...index.entries],profile:{...index.profile,markers:['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json']}};
   const rows=[];
@@ -351,12 +358,14 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
     if(cmd==='save_inputs'){
       assert.equal(args.projectId,14);
       assert.equal(args.art,false);
+      if(args.attachments[0]?.name==='Crate.glb')return ['StudioInputs/Crate.glb'];
       assert.deepEqual(args.attachments,[{name:'levels.md',data:'SGVsbG8='}]);
       return ['StudioInputs/levels.md'];
     }
       if(cmd==='read_source'&&args.path.endsWith('/Script/script.json'))return '{"beats":["Reveal"]}';
       if(cmd==='read_source'&&args.path.endsWith('/Direction/shots.json'))return '{"shots":[{"id":"shot-001","caption":"Reveal","seconds":3}]}';
       if(cmd==='read_asset'&&args.path.endsWith('/Storyboard/shot-001.png'))return new Uint8Array([1,2,3]).buffer;
+      if(cmd==='read_asset'&&args.path.endsWith('/Walk.anim'))return new TextEncoder().encode('--- !u!74 &7400000\nAnimationClip:\n  m_FloatCurves:\n  - curve:\n      m_Curve:\n      - time: 0\n        value: 0\n      - time: 1\n        value: 1\n').buffer;
       assert.ok(cmd==='inspect_game'||cmd==='latest_build');
     return cmd==='inspect_game'?local:player?{kind:'Windows',path:player,assets_at:5,code_at:4}:{kind:'Unity project',path:'ProjectSettings/ProjectVersion.txt'};
   }}}};
@@ -376,7 +385,10 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   storage.set('director-draft-14',mode==='recover'?'continue':request);
   render(<Team/>);
   let id;
-  if(mode==='recover'||mode==='dispatch'){
+  if(mode==='asset'){
+    await director.startAsset(request,attachments[0],'Unity');
+    id=JSON.parse(storage.get('director-14')).lines.at(-1).planId;
+  }else if(mode==='recover'||mode==='dispatch'){
     if(mode==='recover'){
       assert.equal(rows.length,1);
       assert.equal(team.paused.id,42);
@@ -458,6 +470,19 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   globalThis.FileReader=class {
     readAsDataURL(file){this.result='data:text/plain;base64,'+Buffer.from(file.content).toString('base64');this.onload()}
   };
+  const asset=assetDraft({recipe:'prop-game-ready',source:'Attachment',path:'Crate.glb',placement:'At the dock'},'A weathered cargo crate');
+  storage.set('director-draft-14',asset);
+  const reloaded=render(<TestChat project={project} index={index}/>);
+  assert.ok(reloaded.includes('Reattach')&&reloaded.includes('At the dock')&&reloaded.includes('Discard draft')&&!reloaded.includes('Recipe · '));
+  const shipped=await runScenario('asset',asset,[
+    {role:'character-3d',scope:'Art/Hero',goal:'Make a whole new hero.'},
+    {role:'code',scope:'Assets/Jump.cs',goal:'Replace the player.'}],'Builds/Snow.exe',[],[{name:'Crate.glb',size:5,content:'Crate'}]);
+  assert.deepEqual(shipped.map(s=>s.role),['orchestrator','code','review']);
+  assert.ok(shipped[1].prompt.includes('StudioInputs/Crate.glb')&&!shipped[1].prompt.includes('Replace the player.'));
+  assert.ok(shipped.slice(1).every(s=>s.prompt.includes('At the dock')&&s.inputs[0]==='StudioInputs/Crate.glb'));
+  assert.ok(shipped[2].prompt.includes('Art check required')&&shipped[2].prompt.includes('Builds/Snow.exe'));
+  const localAsset=assetDraft({recipe:'prop-game-ready',source:'Project',path:'Assets/Rigs/Zero.glb',placement:'On the podium'},'Use the supplied mesh.');
+  await assert.rejects(()=>runScenario('build',localAsset,tasks),/missing or incompatible/);
   const provided=await runScenario('build',nextSteps[1][2],[
     {role:'concept',scope:'Art/References',goal:'Draw the level.'},
     {role:'world',scope:'Assets/Town.unity',goal:'Create a second level.',dependsOn:[1]},

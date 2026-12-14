@@ -6,6 +6,8 @@
 .build-head small.pulse:before,.build-head small.attention:before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#60eacd;margin-right:8px;box-shadow:0 0 10px #66ffda6b}
 .build-head small.attention:before{background:#ffc489}
 .build-head .stop-build{color:#ffb5b8;background:#482a3c55;border-color:#be718452}
+.assignment-brief summary{color:#cdb7ff;cursor:pointer;padding:6px 0}
+.assignment-brief pre{max-height:32vh;white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;user-select:text;font:12px/1.55 var(--mono);color:#d7d7eb;background:#11111c;padding:12px;border-radius:8px}
 .step-meter{display:flex;gap:3px;height:3px}
 .step-meter i{flex:1;background:#39364d}.step-meter i.done{background:#6adcc3}.step-meter i.live{background:#b49aff}
 .build-step{border-bottom:1px solid #ffffff10}
@@ -55,6 +57,17 @@
   .build-head{padding:12px}.build-head strong{font-size:14px}
   .build-step>summary small{font-size:11px}
 }
+.quality-review{margin:12px;padding:12px 14px;background:#131523;border-radius:10px;line-height:1.5;font-size:13px;color:#dfdbf0;overflow-wrap:anywhere}
+.quality-badges,.quality-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.quality-badges span{font:11px var(--mono);padding:5px 8px;border-radius:5px;background:#392c26;color:#ffcb9b}
+.quality-badges [data-ok=true]{background:#163232;color:#9debd7}
+.quality-review details{margin-top:10px;border-top:1px solid #ffffff13;padding-top:9px}
+.quality-review summary{color:#d3c3fc;cursor:pointer;font-weight:600}
+.quality-review p{margin:7px 0}.quality-review b{color:#d3c3fc;margin-right:6px}
+.quality-review .quality-gap{color:#ffc894}.quality-review dt{margin-top:8px;font-weight:600}
+.quality-review dd{margin:2px 0}.quality-review small{display:block;color:#c0b9d5}
+.quality-review label{display:block;margin:10px 0}
+.quality-review textarea{width:100%;display:block;resize:vertical;margin-top:5px;background:#0d0d19;color:#fff;border:1px solid #413952;border-radius:6px;padding:8px}
 
 .account-toggle{display:flex;align-items:center;gap:16px;background:none;border:0;padding:4px 8px;border-radius:10px;color:#e6e4f7;cursor:pointer}
 .account-toggle>span{display:grid;align-items:center;grid-template-columns:7px auto;column-gap:6px;text-align:left;font-size:12px;font-weight:550}

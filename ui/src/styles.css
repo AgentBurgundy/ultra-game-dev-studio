@@ -603,6 +603,18 @@ body {
 .pcheck.warn .ico { color: var(--warn); }
 .pcheck.bad { color: #ffb3a6; }
 .pcheck.bad .ico { color: var(--bad); }
+.asset-install{display:grid;gap:10px;background:#211c35;border:1px solid #554977;border-radius:12px;padding:14px;min-width:0}
+.asset-install label{display:grid;gap:4px;min-width:0;color:#dad4f3;font-size:12px}
+.asset-install :is(select,input){width:100%;min-width:0;background:#12121f;color:#f5f1ff;border:1px solid #534773;border-radius:7px;padding:8px;font:inherit}
+.asset-install small{color:#c7bcde}.asset-install [role=alert]{color:#ffbc9f}
+.director-asset-draft{padding:8px 12px;overflow:auto;max-height:28vh}
+.director-asset-draft .deck-btn{margin:7px 6px 0 0}
+.director-asset-draft [role=alert]{color:#ffbc9f;display:block}
+.director-asset{display:grid;gap:4px;min-width:0;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.director-asset strong{color:#e7dcff;text-transform:capitalize}
+.director-asset code{font-size:12px}
+.director-asset summary{cursor:pointer;color:#d2bbff}
+.director-asset p{white-space:pre-wrap;max-height:12em;overflow:auto;user-select:text}
 .pactions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .pstatus { font-size: 11px; color: var(--muted); margin: 0; overflow-wrap: anywhere; }
 .pnotes {

@@ -1,6 +1,17 @@
 // Included only in the Playtest URL. Sample the game canvas, never the desktop.
 (() => {
   let due = performance.now() + 1600, remaining = 16, busy = false;
+  // Take short sequences around play as well as periodic samples. Only the
+  // game canvas leaves this page. No keys, pointer positions or text are saved.
+  let burst = 0, nextBurst = 0;
+  function action(event) {
+    const now = performance.now();
+    if (event.repeat || now < nextBurst || remaining <= 5 || document.hidden) return;
+    nextBurst = now + 5000;
+    burst = 3;
+    due = now;
+  }
+  for (const name of ['keydown', 'pointerdown']) addEventListener(name, action, true);
   function sample() {
     if (busy || !remaining || performance.now() < due) return;
     const canvas = Array.from(document.querySelectorAll('canvas'))
@@ -22,6 +33,7 @@
         if (data[i+3] && (data[i] || data[i+1] || data[i+2])) { visible=true; break; }
       }
       if(!visible){busy=false;due=performance.now()+300;return}
+      if (burst && --burst) due = performance.now() + (burst === 2 ? 140 : 260);
       copy.toBlob(async blob => {
         try {
           if(!blob)return;

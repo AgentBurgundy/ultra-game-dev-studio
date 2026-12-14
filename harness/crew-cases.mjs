@@ -92,7 +92,7 @@ test('read-only QA is given a real entry, a clean retry and an explicit missing-
 test('a returned QA report is distinct from success, failure or unavailable runtime evidence',()=>{
   const label=reply=>jobLabel(producer(1,'review','',reply));
   assert.equal(label('**FAIL:** restart doubles the score'),'Needs fixes');
-  assert.equal(label('PASS: reset exercised twice'),'QA passed');
+  assert.equal(label('PASS: reset exercised twice'),'Untested');
   assert.equal(label('PASS: boot\nFAIL: stuck on retry'),'Needs fixes');
   assert.equal(label('UNTESTED: no preview tool'),'Untested');
   assert.equal(label('The previous report said PASS: loaded'),'Report ready');

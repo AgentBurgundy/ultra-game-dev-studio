@@ -10,6 +10,7 @@ export function AssetPreview({projectId,path,mode}:AssetProps){
  const [error,setError]=useState('');
  useEffect(()=>{
    let live=true;
+   setData(undefined);setError('');
    call<ArrayBuffer>('read_asset',{projectId,path}).then(bytes=>{if(live)setData(bytes)}).catch(e=>{if(live)setError(String(e))});
    return ()=>{live=false};
  },[projectId,path]);
@@ -23,33 +24,48 @@ function ImageSheet({data}:{data:ArrayBuffer}){
  const [cols,setCols]=useState(1),[rows,setRows]=useState(1),[fps,setFps]=useState(8);
  const [play,setPlay]=useState(true);
  const [size,setSize]=useState('');
+ const [cell,setCell]=useState(0);
+ const [light,setLight]=useState(false);
+ const [row,setRow]=useState(-1);
+ const frame=useRef(0);
  useEffect(()=>{
    const image=new Image(),url=URL.createObjectURL(new Blob([data]));
    let timer=0;
    image.onerror=()=>setSize('Unsupported image');
    image.onload=()=>{
+     if(image.width%cols||image.height%rows){
+       setSize('Grid does not divide '+image.width+' × '+image.height+' evenly.');
+       if(canvas.current)canvas.current.width=0;
+       return;
+     }
      const w=image.width/cols,h=image.height/rows;
      const scale=Math.min(1,4096/w,4096/h);
      const el=canvas.current;if(!el)return;
      el.width=Math.max(1,w*scale);el.height=Math.max(1,h*scale);
      const ctx=el.getContext('2d')!;ctx.imageSmoothingEnabled=false;
-     setSize(image.width+' × '+image.height+' · '+(rows*cols)+' frames');
-     let n=0;
+     setSize(w+' × '+h+' px per cell · '+(rows*cols)+' frames');
+     const start=row<0?0:row*cols,count=row<0?rows*cols:cols;
+     let n=frame.current>=start&&frame.current<start+count?frame.current:start;
      const draw=()=>{
         ctx.clearRect(0,0,el.width,el.height);
         ctx.drawImage(image,n%cols*w,Math.floor(n/cols)*h,w,h,0,0,el.width,el.height);
-        n=(n+1)%(cols*rows);
+        frame.current=n;setCell(n);n=start+(n+1-start)%count;
      };
      draw();if(play&&cols*rows>1)timer=window.setInterval(draw,1000/fps);
    };
    image.src=url;
    return ()=>{image.onload=null;image.onerror=null;URL.revokeObjectURL(url);clearInterval(timer)};
- },[data,cols,rows,play,fps]);
+ },[data,cols,rows,play,fps,row,play?-1:cell]);
  return <div className="local-asset"><div className="game-actions">
   <strong>{size}</strong>
-  {([['Columns',cols,setCols],['Rows',rows,setRows],['FPS',fps,setFps]] as const).map(([label,v,set])=><label key={label}>{label}<input type="number" min="1" max="64" value={v} onChange={e=>set(Math.max(1,Math.min(64,Math.floor(Number(e.target.value)))))}/></label>)}
+  {([['Columns',cols,setCols],['Rows',rows,setRows],['FPS',fps,setFps]] as const).map(([label,v,set])=><label key={label}>{label}<input type="number" min="1" max="64" value={v} onChange={e=>{if(label==='Rows')setRow(-1);set(Math.max(1,Math.min(64,Math.floor(Number(e.target.value)))));}}/></label>)}
+  {rows>1&&<select aria-label="Sprite animation row" value={row} onChange={e=>setRow(Number(e.target.value))}>
+    <option value={-1}>All rows</option>{Array.from({length:rows},(_,i)=><option key={i} value={i}>Row {i+1}</option>)}
+  </select>}
   <button className="deck-btn" onClick={()=>setPlay(!play)}>{play?'Pause':'Play'}</button>
- </div><div className="sheet-view"><canvas ref={canvas}/></div></div>
+  <button className="deck-btn" onClick={()=>setLight(!light)}>{light?'Dark backdrop':'Light backdrop'}</button>
+  {rows*cols>1&&<label>Cell {cell+1}<input aria-label="Sprite frame" type="range" min={row<0?0:row*cols} max={(row<0?rows:row+1)*cols-1} value={cell} onChange={e=>{setPlay(false);setCell(frame.current=Number(e.target.value))}}/></label>}
+ </div><div className="sheet-view" style={light?{background:'#f2f0ea'}:undefined}><canvas ref={canvas}/></div></div>
 }
 
 function dispose(root:THREE.Object3D){
@@ -68,9 +84,13 @@ function dispose(root:THREE.Object3D){
 function LocalModel({data,rig}:{data:ArrayBuffer;rig:boolean}){
  const host=useRef<HTMLDivElement>(null);
  const [info,setInfo]=useState('Parsing GLB…');
- const [clips,setClips]=useState<string[]>([]);
+ const [clips,setClips]=useState<{name:string;duration:number}[]>([]);
  const [clip,setClip]=useState(0),[play,setPlay]=useState(true),[wire,setWire]=useState(false);
- const live=useRef({clip,play,wire});live.current={clip,play,wire};
+ const [speed,setSpeed]=useState(1),[shade,setShade]=useState('Studio');
+ const [gridOn,setGrid]=useState(true),[rotate,setRotate]=useState(false);
+ const view=useRef(''),clock=useRef<HTMLOutputElement>(null);
+ const live=useRef({clip,play,wire,speed,shade,gridOn,rotate,rig});
+ live.current={clip,play,wire,speed,shade,gridOn,rotate,rig};
  const scrub=useRef<HTMLInputElement>(null);
  const jump=useRef<number|null>(null);
  useEffect(()=>{
@@ -99,7 +119,10 @@ function LocalModel({data,rig}:{data:ArrayBuffer;rig:boolean}){
      group.scale.setScalar(span>0?2/span:1);
      group.position.copy(box.getCenter(new THREE.Vector3())).multiplyScalar(-group.scale.x);
      const key=new THREE.DirectionalLight(0xffffff,2.2);key.position.set(3,4,2);
-     scene.add(key,new THREE.HemisphereLight(0xe1e6ff,0x867eb6,2));
+     const fill=new THREE.HemisphereLight(0xe1e6ff,0x867eb6,2);
+     const silhouette=new THREE.MeshBasicMaterial({color:0x181628,side:THREE.DoubleSide});
+     const bg=scene.background;
+     scene.add(key,fill);
      const grid=new THREE.GridHelper(8,24,0x555369,0x252740);grid.position.y=-size.y*group.scale.y/2;scene.add(grid);
      const cam=new THREE.PerspectiveCamera(40,1,.01,100);cam.position.set(2,1.1,3.3);
      const controls=new OrbitControls(cam,renderer.domElement);controls.enableDamping=true;
@@ -112,26 +135,42 @@ function LocalModel({data,rig}:{data:ArrayBuffer;rig:boolean}){
        meshes++;tris+=Math.floor((m.geometry.index?.count??m.geometry.getAttribute('position')?.count??0)/3);
        for(const mat of Array.isArray(m.material)?m.material:[m.material])mats.add(mat as THREE.MeshStandardMaterial);
      });
-     if(rig&&bones){
-       const helper=new THREE.SkeletonHelper(asset);
+     const helper=bones?new THREE.SkeletonHelper(asset):null;
+     if(helper){
        const mat=helper.material as THREE.LineBasicMaterial;mat.depthTest=false;mat.transparent=true;helper.renderOrder=10;scene.add(helper);
      }
-     setInfo(meshes+' meshes · '+tris.toLocaleString()+' triangles · '+bones+' bones · '+gltf.animations.length+' clips · '+size.toArray().map(x=>x.toFixed(2)).join(' × '));
-     setClips(gltf.animations.map((c,i)=>c.name||'Clip '+(i+1)));
+     setInfo(meshes+' meshes · '+tris.toLocaleString()+' triangles · '+mats.size+' materials · '+bones+' bones · '+gltf.animations.length+' clips · '+size.toArray().map(x=>x.toFixed(2)).join(' × '));
+     setClips(gltf.animations.map((c,i)=>({name:c.name||'Clip '+(i+1),duration:c.duration})));
      const mixer=new THREE.AnimationMixer(asset);
      const resize=()=>{const w=Math.max(el.clientWidth,1),h=Math.max(el.clientHeight,1);cam.aspect=w/h;cam.updateProjectionMatrix();renderer.setSize(w,h,false)};
      const ro=new ResizeObserver(resize);ro.observe(el);resize();
      let last=performance.now(),frame=0,active=-1,action:THREE.AnimationAction|undefined;
      function draw(t:number){
-       const {clip,play,wire}=live.current;
+       const {clip,play,wire,speed,shade,gridOn,rotate,rig}=live.current;
+       if(view.current){
+         controls.reset();
+         const angle=view.current;view.current='';
+         if(angle==='Front')cam.position.set(0,0,3.8);
+         if(angle==='Side')cam.position.set(3.8,0,0);
+         if(angle==='Back')cam.position.set(0,0,-3.8);
+       }
+       const flat=shade==='Silhouette';
+       scene.overrideMaterial=flat?silhouette:null;
+       bg.setHex(flat?0xeae7ff:0x10111c);
+       key.intensity=shade==='Dusk'?.55:2.2;
+       fill.intensity=shade==='Dusk'?.45:2;
+       if(helper)helper.visible=rig&&!flat;
+       grid.visible=gridOn&&!flat;
+       controls.autoRotate=rotate;
        if(clip!==active){
          mixer.stopAllAction();active=clip;
          if(gltf.animations[clip])action=mixer.clipAction(gltf.animations[clip]).play();
        }
        if(action){
          const duration=action.getClip().duration||1;
-         if(jump.current!==null){action.time=jump.current*duration;jump.current=null;mixer.update(0)}
-         if(play)mixer.update(Math.min(.05,(t-last)/1000));
+         if(jump.current!==null){action.time=Math.min(jump.current*duration,Math.max(0,duration-1e-6));jump.current=null;mixer.update(0)}
+         if(play)mixer.update(Math.min(.05,(t-last)/1000)*speed);
+         if(clock.current)clock.current.value=action.time.toFixed(2)+' / '+duration.toFixed(2)+' s';
          if(scrub.current)scrub.current.value=String(action.time/duration);
        }
        last=t;for(const m of mats)m.wireframe=wire;
@@ -139,15 +178,29 @@ function LocalModel({data,rig}:{data:ArrayBuffer;rig:boolean}){
        el.dataset.ready='1';frame=requestAnimationFrame(draw);
      }
      frame=requestAnimationFrame(draw);
-     cleanup=()=>{cancelAnimationFrame(frame);ro.disconnect();controls.dispose();mixer.stopAllAction();mixer.uncacheRoot(asset);dispose(scene);renderer.dispose();renderer.domElement.remove()};
+     cleanup=()=>{cancelAnimationFrame(frame);ro.disconnect();controls.dispose();mixer.stopAllAction();mixer.uncacheRoot(asset);dispose(scene);silhouette.dispose();renderer.dispose();renderer.domElement.remove()};
    }
    load().catch(e=>{if(!closed)setInfo(String(e))});
    return ()=>{closed=true;cleanup()};
- },[data,rig]);
+ },[data]);
+ function step(direction:number){
+   setPlay(false);
+   jump.current=Math.min(1,Math.max(0,(jump.current??Number(scrub.current?.value||0))+direction/(30*(clips[clip]?.duration||1))));
+ }
  return <div className="local-asset">
-   <div className="game-actions"><strong>{info}</strong><button className="deck-btn" onClick={()=>setWire(!wire)}>{wire?'Solid':'Wireframe'}</button>
-    {clips.length>0&&<><select value={clip} onChange={e=>setClip(Number(e.target.value))}>{clips.map((name,i)=><option key={i} value={i}>{name}</option>)}</select>
+   <div className="game-actions"><strong>{info}</strong>
+    <select aria-label="Model lighting" value={shade} onChange={e=>setShade(e.target.value)}>{['Studio','Dusk','Silhouette'].map(s=><option key={s}>{s}</option>)}</select>
+    <button className="deck-btn" disabled={shade==='Silhouette'} onClick={()=>setWire(!wire)}>{wire?'Solid':'Wireframe'}</button>
+    <button className="deck-btn" aria-pressed={rotate} onClick={()=>setRotate(!rotate)}>{rotate?'Stop spin':'Turntable'}</button>
+    <button className="deck-btn" aria-pressed={gridOn} disabled={shade==='Silhouette'} onClick={()=>setGrid(!gridOn)}>{gridOn?'Hide grid':'Show grid'}</button>
+    {['Front','Side','Back','Reset view'].map(v=><button key={v} className="deck-btn" onClick={()=>{setRotate(false);view.current=v}}>{v}</button>)}
+    {clips.length>0&&<><select aria-label="Animation clip" value={clip} onChange={e=>{jump.current=0;setClip(Number(e.target.value))}}>{clips.map(({name,duration},i)=><option key={i} value={i}>{name} · {duration.toFixed(2)} s</option>)}</select>
+    <select aria-label="Playback speed" value={speed} onChange={e=>setSpeed(Number(e.target.value))}>{[.1,.25,.5,1,1.5,2].map(v=><option key={v} value={v}>{v}×</option>)}</select>
     <button className="deck-btn" onClick={()=>setPlay(!play)}>{play?'Pause':'Play'}</button>
+    <button className="deck-btn" onClick={()=>{jump.current=0}}>Restart</button>
+    <button className="deck-btn" aria-label="Back one thirtieth of a second" onClick={()=>step(-1)}>−1/30 s</button>
+    <button className="deck-btn" aria-label="Advance one thirtieth of a second" onClick={()=>step(1)}>+1/30 s</button>
+    <output ref={clock} aria-live="off"/>
     <input ref={scrub} type="range" min="0" max="1" step=".001" defaultValue={0} aria-label="Animation time" onInput={e=>{setPlay(false);jump.current=Number(e.currentTarget.value)}}/></>}
    </div>
    <div ref={host} className="model-view"/>

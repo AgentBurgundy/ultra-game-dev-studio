@@ -1,4 +1,5 @@
 import {artDecision,canDelegate,intent} from './design.ts';
+import {assetOrder} from './assetInstall.ts';
 import {shouldInterview} from './planning.ts';
 import {queueCommand,type StopOffer} from './workflow.ts';
 import {iterationKind} from './iteration.ts';
@@ -17,6 +18,7 @@ export function appendDraft(draft:string,text:string){
 export function directorAction(text:string,state:State,discuss=false){
   const input=text.trim();
   const {project,active,pending,paused,started,planned}=state;
+  if(!discuss&&project&&assetOrder(input))return {mode:'build' as const,interview:false,label:'Add to game',control:undefined,approve:false,mayResume:false};
   const follow=/^(?:continue|resume|proceed|go ahead|carry on|keep going|do it|let['’]?s go)[.!]*$/i.test(commandText(input));
   const approve=!discuss&&project&&pending&&artDecision(input);
   const control=!discuss&&project?queueCommand(input,state.offer):undefined;

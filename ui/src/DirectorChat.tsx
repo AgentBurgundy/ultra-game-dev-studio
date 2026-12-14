@@ -1,5 +1,6 @@
 import {ProvidedArt,SentFiles,useAttachments} from './AttachmentTray';
 import {isArt} from './attachments';
+import {assetOrder,assetRole} from './assetInstall';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {Artwork,Banner,brandDraft,type Branding} from './branding';
 import {detailsEvent,fields,keys,getDetails,parseReply,saveDetails,saveInterviewDetails,intent,type DetailChange,type Details,type Key} from './design';
@@ -25,6 +26,18 @@ import type {ConnectInfo,Project} from './types';
 import './director-chat.css';
 import {Cinematics} from './SceneRoom';
 
+function AssetRequest({text}:{text:string}){
+  const order=assetOrder(text);
+  if(!order)return <>{text}</>;
+  const artist=roleOf(assetRole(order.recipe)!).name;
+  return <div className="director-asset">
+    <strong>{order.recipe.replace(/-/g,' ')} · {order.source==='Create'?artist:'Use original'}</strong>
+    {order.path&&<code>{order.path}</code>}
+    <span>{order.placement}</span>
+    <details><summary>Asset description</summary><p>{text.split(/\r?\n/).slice(5).join('\n')}</p></details>
+  </div>;
+}
+
 const starters=[
   ['Expand my idea','Help me expand this idea into a game. Give me two distinct directions and recommend the stronger one. My idea is '],
   ['Design the core loop','Walk me through the first minute of play. What does the player do, what makes it satisfying, and what makes them play again? '],
@@ -49,6 +62,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   }
   const [away,setAway]=useState(false);
   const [quick,setQuick]=useState(false);
+  const [editAsset,setEditAsset]=useState(false);
   const [notice,setNotice]=useState('');
   const existing=useMemo(()=>hasGame(index),[index]);
   const [pane,setPane]=useState('Details');
@@ -97,6 +111,9 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const showReview=()=>{stick.current=true;setAway(false);if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight};
   const empty=!lines.length&&!d.pending&&!current;
   const action=d.preview(draft,!!details.planning,existing,discuss);
+  const asset=assetOrder(draft);
+  const needsFile=asset?.source==='Attachment'&&(d.files.length!==1||d.files[0].name!==asset.path);
+  useEffect(()=>{if(!draft)setEditAsset(false)},[draft]);
   const ready=!!(draft.trim()||d.files.length)&&(!!action.control||!!d.selected&&d.selected.auth!=='signed out')&&!d.busy;
   const draftArt=d.files.filter(isArt);
   const media=useAttachments(d.files,d.setFiles,d.busy||!!interview,id);
@@ -109,6 +126,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const queuedRequest=lines[lines.length-1]?.queued?lines[lines.length-2]?.text:undefined;
   function prepare(text:string){
     if(d.busy||interview){setNotice('Finish the current conversation or planning questions first.');return}
+    if(asset||assetOrder(text)&&(draft.trim()||d.files.length)){setNotice('Finish the open draft before adding another request.');return}
     const combined=appendDraft(draft,text);
     if(combined===undefined){setNotice('There isn’t room in this draft. Send or shorten it first.');return}
     d.draft(combined);setQuick(false);setNotice('');composer.current?.focus();
@@ -238,9 +256,9 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
             <span>{index.entries.length.toLocaleString()}{index.truncated?'+':''} files</span>
             <span>{fileCount} art assets</span><span>{index.profile.checks.length} checks found</span></p>:
             <p>Share an idea or say “build a prototype”. I’ll bring in the artists, developers and playtesters.</p>}
-          <div className="idea-buttons">{existing?nextSteps.map(([label,icon,text])=>
+          {!asset&&<div className="idea-buttons">{existing?nextSteps.map(([label,icon,text])=>
             <button key={label} className="deck-btn" onClick={()=>prepare(text)}><Glyph name={icon} size={16}/>{label}</button>):starters.map(([label,seed],i)=>
-            <button key={label} className="deck-btn" onClick={()=>{if(seed.length+draft.length<=draftLimit)d.draft(seed+draft);composer.current?.focus()}}><Glyph name={['wand','loop','dice'][i]} size={16}/>{label}</button>)}</div>
+            <button key={label} className="deck-btn" onClick={()=>{if(seed.length+draft.length<=draftLimit)d.draft(seed+draft);composer.current?.focus()}}><Glyph name={['wand','loop','dice'][i]} size={16}/>{label}</button>)}</div>}
         </div>:<div className="director-messages">
           {lines.map((line,i)=>{
             const plan=line.planId&&builds.board.rows.find(j=>j.id===line.planId);
@@ -250,7 +268,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
                 {plan?<DirectorPlan job={plan} builds={builds} inChat prepare={prepare} showFrames={showFrames} inspect={showActivity}/>:<Markdown text={line.planId?'This plan is in your earlier task history.':line.queued&&project?'Project selected. Your request is saved above.':line.text}/>}
                 {line.activityId&&builds.board.rows.some(j=>j.id===line.activityId)&&<button className="deck-btn" onClick={()=>showActivity(line.activityId!)}>View activity</button>}
                 {!line.planId&&<div className="message-tools"><CopyText value={line.text}/></div>}
-              </div></>:<>{line.text}<SentFiles names={line.files}/><div className="message-tools" aria-label="Message actions">
+              </div></>:<><AssetRequest text={line.text}/><SentFiles names={line.files}/><div className="message-tools" aria-label="Message actions">
                 <CopyText value={line.text}/>
                 <button disabled={d.busy} onClick={()=>prepare(line.text)}>{draft.trim()?'Add to draft':'Reuse'}</button>
               </div></>}
@@ -281,17 +299,22 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
           <button className="deck-btn" key={label} onClick={()=>prepare(text)}><Glyph name={icon} size={15}/>{label}</button>)}</div>}
         <div className="director-box" {...media.events}>
           {media.tray(action.mode==='chat'?'Sent with this message.':'Saved in your project and shared with the build team.',
-            !!draftArt.length&&(draftArt.every(d.isPinned)?<strong>Concept art pinned</strong>:<button className="deck-btn" disabled={d.busy||!!interview} onClick={()=>void pinArt()}
+            !asset&&!!draftArt.length&&(draftArt.every(d.isPinned)?<strong>Concept art pinned</strong>:<button className="deck-btn" disabled={d.busy||!!interview} onClick={()=>void pinArt()}
               title="Save these images as approved references and skip concept generation on new builds">
               {d.provided.length?'Replace concept art':'Use as concept art'}</button>))}
-          <textarea ref={composer} aria-label="Message the Director" rows={2} maxLength={draftLimit} disabled={d.busy}
+          {asset&&!editAsset?<div className="director-asset-draft">
+            <AssetRequest text={draft}/>
+            {needsFile&&<strong role="alert">Reattach {asset.path} to use this draft.</strong>}
+            <button className="deck-btn" disabled={d.busy} onClick={()=>setEditAsset(true)}>Edit draft</button>
+            <button className="deck-btn" disabled={d.busy} onClick={()=>{d.draft('');d.setFiles([])}}>Discard draft</button>
+          </div>:<textarea ref={composer} aria-label="Message the Director" rows={2} maxLength={draftLimit} disabled={d.busy}
             placeholder={empty?existing?'Describe a change, ask a question or pick a starting point.':'Describe your game idea.':review?'Ask about the art or say “approve the concept”':builds.paused?'Say “keep going” to resume, or tell me what to change':builds.active?'Ask about progress or direct the team':'Ask a question or say “build it”'} value={draft}
             onChange={e=>{d.draft(e.target.value);setNotice('');setQuick(false)}} onKeyDown={e=>{
               if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}
-            }}/>
+            }}/>}
           <div className="director-tools">
-            {media.button}
-            {existing&&!empty&&<button className="iconbtn quick-open" aria-expanded={quick} aria-label="Game actions" title="Polish, add a level or playtest" disabled={d.busy} onClick={()=>setQuick(!quick)}><Icon d={quick?ICONS.x:ICONS.plus}/></button>}
+            {(!asset||needsFile)&&media.button}
+            {!asset&&existing&&!empty&&<button className="iconbtn quick-open" aria-expanded={quick} aria-label="Game actions" title="Polish, add a level or playtest" disabled={d.busy} onClick={()=>setQuick(!quick)}><Icon d={quick?ICONS.x:ICONS.plus}/></button>}
             <select aria-label="Director provider" disabled={d.busy} value={d.provider} onChange={e=>void d.choose(e.target.value)}>
               {!d.selected&&<option value={d.provider} disabled>{scanning?'Scanning…':'Choose provider'}</option>}
               {d.available.map(a=><option key={a.id} value={a.id}>{a.name}{a.auth==='signed out'?' · Signed out':''}</option>)}
@@ -302,7 +325,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
               {options.map(m=><option value={m} key={m}>{m}</option>)}
             </select>}
             {d.phase==='thinking'?<button className="stop" onClick={()=>void d.disconnect()}>Stop</button>:
-              <button disabled={!ready} className="launch send-director" onClick={send}>{draft.trim()?action.label:'Send'} <Icon d={ICONS.send}/></button>}
+              <button disabled={!ready||needsFile} className="launch send-director" onClick={send}>{draft.trim()?action.label:'Send'} <Icon d={ICONS.send}/></button>}
           </div>
         </div>
         <div className="director-foot">

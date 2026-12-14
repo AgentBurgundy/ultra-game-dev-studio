@@ -13,6 +13,9 @@ import {
 import { checkPrompt } from './promptcheck';
 import { assemble } from './promptassemble';
 import { ICONS, Icon } from './kit';
+import {assetAccept,assetDraft,assetMatch,assetRole} from './assetInstall';
+import {checkFiles} from './attachments';
+import type {GameIndex} from './game';
 
 const invoke = (cmd: string, args?: Record<string, unknown>) =>
   window.__TAURI__!.core.invoke(cmd, args);
@@ -72,11 +75,13 @@ const legacyCopy = (value: string) => {
 export function PromptStudio({
   onUse,
   onDirector,
+  game,
   projectId,
   projectName,
 }: {
   onUse: (text: string) => void;
-  onDirector?: (text:string) => void;
+  onDirector?: (text:string,file?:File,start?:boolean) => void;
+  game?:GameIndex|null;
   projectId: number | null;
   projectName: string | null;
 }) {
@@ -89,6 +94,10 @@ export function PromptStudio({
   const [status, setStatus] = useState<string>('');
   const [needsReplace, setNeedsReplace] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [source,setSource]=useState('create');
+  const [file,setFile]=useState<File>();
+  const [placement,setPlacement]=useState('');
+  const [assetError,setAssetError]=useState('');
 
   const visible = useMemo(
     () =>
@@ -110,6 +119,7 @@ export function PromptStudio({
   // after paint and would show one frame of the previous recipe's values.
   const [shownId, setShownId] = useState(recipe.id);
   if (shownId !== recipe.id) {
+    setSource('create');setPlacement('');setFile(undefined);setAssetError('');
     setShownId(recipe.id);
     setValues(defaultsFor(recipe));
     setDraft(null);
@@ -123,6 +133,16 @@ export function PromptStudio({
   const checks = useMemo(() => checkPrompt(recipe, text), [recipe, text]);
   const warnings = checks.filter((c) => c.level !== 'ok').length;
   const over = recipe.limit !== null && text.length > recipe.limit;
+  const install=!!onDirector&&!!assetRole(recipe.id);
+  const candidates=install?game?.entries.filter(e=>e.bytes&&assetMatch(recipe.id,e.path,true)&&!/^Playtests\//i.test(e.path))??[]:[];
+  function addAsset(start:boolean){
+    const attached=source==='file';
+    if(attached&&!file){setAssetError('Choose a finished asset first.');return}
+    if(!text.trim()||checks.some(c=>c.level==='bad')&&source==='create'){setAssetError('Complete the prompt before creating the asset.');return}
+    const order=assetDraft({recipe:recipe.id,source:attached?'Attachment':source==='create'?'Create':'Project',
+      path:attached?file!.name:source==='create'?'':source,placement},fullText());
+    onDirector?.(order,attached?file:undefined,start);
+  }
 
   const setSlot = (id: string, value: string) => {
     setValues((prev) => ({ ...prev, [id]: value }));
@@ -330,10 +350,37 @@ export function PromptStudio({
           ))}
         </ul>
 
+        {install&&<section className="asset-install" key={recipe.id}>
+          <strong>Use in {projectName}</strong>
+          <label>Asset source
+            <select value={source} onChange={e=>{setSource(e.target.value);setAssetError('');setFile(undefined)}}>
+              <option value="create">Create from this prompt</option>
+              <option value="file">Attach a finished asset…</option>
+              {!!candidates.length&&<optgroup label="Already in this project">{candidates.map(e=><option key={e.path} value={e.path}>{e.path}</option>)}</optgroup>}
+            </select>
+          </label>
+          {source==='file'&&<label>Choose a file up to 8 MB. For larger assets, use a project file.
+            <input type="file" accept={assetAccept(recipe.id)} onChange={e=>{
+              const asset=e.target.files?.[0];setFile(undefined);setAssetError('');
+              if(!asset)return;
+              try{checkFiles([asset]);if(!assetMatch(recipe.id,asset.name))throw Error('Choose '+assetAccept(recipe.id));setFile(asset)}
+              catch(err){setAssetError(String(err))}
+            }}/>
+          </label>}
+          <label>Where should it appear?
+            <input maxLength={250} placeholder="e.g. Equip on the courier at spawn" value={placement} onChange={e=>setPlacement(e.target.value)}/>
+          </label>
+          <small>{source==='create'?'Create, integrate and playtest':'Use the original, integrate and playtest'} in <strong>{projectName}</strong>. Add to game starts the Director with your selected AI.</small>
+          <div className="pactions">
+            <button type="button" className="btn primary" onClick={()=>addAsset(true)}>Add to game</button>
+            <button type="button" className="btn subtle" onClick={()=>addAsset(false)}>Review in Director</button>
+          </div>
+          {assetError&&<small role="alert">{assetError}</small>}
+        </section>}
         <div className="pactions">
-          {onDirector&&recipe.id==='gameplay-animation'&&
+          {onDirector&&recipe.target.startsWith('Studio Director')&&
             <button type="button" className="btn primary" onClick={()=>onDirector(fullText())}>Use in Director</button>}
-          <button type="button" className={onDirector&&recipe.id==='gameplay-animation'?'btn subtle':'btn primary'} onClick={() => onUse(fullText())}>
+          <button type="button" className={install||onDirector&&recipe.target.startsWith('Studio Director')?'btn subtle':'btn primary'} onClick={() => onUse(fullText())}>
             Use in chat
           </button>
           <button type="button" className="btn subtle" onClick={copy}>
@@ -346,7 +393,7 @@ export function PromptStudio({
             disabled={saving}
             title={projectName ? 'Saves into ' + projectName : 'Select a project first'}
           >
-            {saving ? 'Saving…' : 'Save to project'}
+            {saving ? 'Saving…' : 'Save prompt'}
           </button>
           {needsReplace && (
             <button type="button" className="btn subtle" onClick={() => save(true)}>

@@ -9,6 +9,7 @@
 
 import {cinematicRoles} from './cinematicRoles.ts';
 import {motionPrinciples,motionComparison} from './motionDirection.ts';
+import {qualityBrief} from './quality.ts';
 export type Engine = 'roblox' | 'unity' | 'threejs';
 export type Category = 'model3d' | 'rigging' | 'shader' | 'art2d' | 'code' | 'cinematics';
 
@@ -78,7 +79,7 @@ export const RECIPES: Recipe[] = [
       { id: 'parts', label: 'Key parts', hint: 'structure before style', value: 'a rounded dome, a hinged visor, a short crest ridge' },
       { id: 'materials', label: 'Materials', hint: 'real materials, not a pile', value: 'scratched iron with brass trim' },
       { id: 'style', label: 'Style', hint: 'one art style', value: 'dark fantasy' },
-      { id: 'constraints', label: 'Technical constraints', hint: 'budget and readiness', value: 'low-poly, game-ready asset, under 5000 faces' },
+      { id: 'constraints', label: 'Technical constraints', hint: 'budget and readiness', value: 'low-poly game-ready asset, clean outline at small scale, separate hinged visor, under 5000 faces' },
     ],
     negative: 'background, ground plane, text, watermark, floating particles',
     negativeNote: EXCLUSION_NOTE,
@@ -107,14 +108,14 @@ export const RECIPES: Recipe[] = [
     limit: 1024,
     limitNote: TRIPO_MESHY_LIMIT,
     template:
-      '{{subject}}, {{outfit}}, {{materials}}, {{style}}, standing in a {{pose}} with the arms away from the body and the legs straight, one symmetrical welded mesh with no floating parts, {{constraints}}',
+      '{{subject}}, {{outfit}}, {{materials}}, {{style}}, full body facing forward in a neutral {{pose}} with clear gaps between arms and torso and separate straight legs, feet level, deformation loops around knees and elbows, {{constraints}}',
     slots: [
       { id: 'subject', label: 'Subject', hint: 'one character, named first', value: 'a lighthouse keeper' },
       { id: 'outfit', label: 'Outfit', hint: 'head to toe', value: 'a long oilskin coat and a knitted cap' },
       { id: 'materials', label: 'Materials', hint: 'real materials', value: 'waxed canvas and wool' },
       { id: 'style', label: 'Style', hint: 'one art style', value: 'stylised and hand-painted' },
       { id: 'pose', label: 'Pose', hint: 'required for rigging', value: 'T-pose', options: ['T-pose', 'A-pose'] },
-      { id: 'constraints', label: 'Technical constraints', hint: 'budget', value: 'under 20000 faces' },
+      { id: 'constraints', label: 'Technical constraints', hint: 'budget and construction', value: 'connected body with no floating parts and under 20000 faces' },
     ],
     negative: 'background, floor, props in the hands, loose hair, cloth simulation, text',
     negativeNote: EXCLUSION_NOTE,
@@ -298,6 +299,7 @@ export const RECIPES: Recipe[] = [
       'Build new animations for {{character}} on the existing rig. Keep the model, skeleton, sockets, controls and gameplay timing. Assign the Animator, runtime engineer, integration and playtester.',
       'Act as a senior gameplay animator specializing in expressive, physics-informed motion. Make the character feel like {{weight}}.',
       'Animation principles\n'+motionPrinciples,
+      qualityBrief.animation,
       'Movement\nAuthor {{moves}}. Make acceleration explosive and deceleration physical.',
       'Action sequence\n{{sequence}}',
       'Technical requirements\nInspect the current motion generator, timing sheet, clip selector and pose blending code. {{pipeline}} Verify that moving attacks preserve the authored weight shift and the new clips reach the player.',
@@ -830,6 +832,29 @@ export const RECIPES: Recipe[] = [
       { label: 'OpenAI: prompt engineering', url: 'https://platform.openai.com/docs/guides/prompt-engineering' },
     ],
   },
+  ...([
+    ['first-minute','First minute without coaching','code','Playtest','the opening minute','Start from a clean launch. Record the first meaningful input, first consequence and first point of hesitation. Repeat on a different route.'],
+    ['feel-lab','Game feel experiment','code','Polish','the signature interaction','Record a baseline. Compare two versions that differ by one parameter. Keep the more readable response. Report what a human should compare blind.'],
+    ['second-run','A reason to try again','code','Polish','the failure and retry loop','Preserve stakes. Make the cause of failure legible and show one alternative strategy. Check retry time, stale state and the outcome of a different choice.'],
+    ['character-read','Character silhouette review','model3d','Playtest','the playable character at normal camera distance','Compare the live character with the approved turnaround. Check proportions, facing, signature shapes, material contrast and readability in motion.'],
+    ['model-inspection','3D model import review','model3d','Playtest','the main 3D models and props','Trace the source to the model actually loaded. Check scale, shading, grounding, contact shadows, pivot movement and collision. Report substituted or unused exports.'],
+    ['rig-stress','Rig stress test','rigging','Playtest','the existing rig and attachments','Check deep bends, torso twists, airborne poses and sharp changes of direction. Identify the first broken joint or slipping accessory with the action and frame.'],
+    ['motion-audit','Movement and transition review','rigging','Playtest','the animation transitions on the existing character','Compare starts, stops, turns, interrupted actions and recoveries. '+motionComparison],
+    ['camera-check','Camera comfort pass','code','Polish','the gameplay camera','Test reversals, tight corners and occlusion. Keep landmarks legible and the player visible. Compare motion with optional shake disabled.'],
+    ['level-read','Level navigation pass','code','Polish','the first playable route','Check sightlines, challenge spacing, safe introduction, an alternate route and wrong-turn recovery. Improve one landmark or cue and replay.'],
+    ['effects-read','Effects and lighting review','code','Playtest','the lighting and busiest effects','Compare the focal point with effects on and off where supported. Check critical cues, HUD contrast and the worst observed hitch.'],
+  ] as const).map(([id,title,category,verb,subject,check]):Recipe=>({
+    id,title,category,engines:['roblox','unity','threejs'],target:'Studio Director',limit:null,
+    limitNote:verb==='Playtest'?'Read-only review of an existing game.':'One focused change with a comparison and retest.',
+    template:verb+' {{subject}} in the current project. {{check}}\n{{constraints}}\nReport the build, inputs, observed result, evidence and any checks you could not run.',
+    slots:[
+      {id:'subject',label:'Focus',hint:'Name the action, level or asset',value:subject},
+      {id:'check',label:'Test route',hint:'Which moments should be compared?',value:check},
+      {id:'constraints',label:'Boundaries',hint:'What must stay intact?',value:verb==='Playtest'?'Review only. Keep game files unchanged.':'Change only the requested behavior. Preserve the existing art direction and controls.'},
+    ],
+    negative:null,negativeNote:'',notes:[],sources:[],
+    tips:['Use the same inputs and camera for a repeatable comparison. Keep player observations separate from agent predictions.'],
+  })),
   ...cinematicRoles.map((role):Recipe=>({
     id:role.id, title:role.name, category:'cinematics', engines:['roblox','unity','threejs'],
     target:'Studio · '+role.name, limit:null, limitNote:'Keep the scene within its agreed time and shot budget.',

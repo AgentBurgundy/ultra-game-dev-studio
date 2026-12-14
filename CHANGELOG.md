@@ -8,6 +8,8 @@ All notable changes to Ultra Game Dev Studio. The format follows
 
 ### Fixed
 
+- A bare pass from QA, an outdated Unity player or missing capture evidence can no longer verify an update. Studio reports the missing checks in the Director.
+- Production checks inspect actual GLB vertices, skin weights and keyframes across the delivery. They flag broken exports, static tracks, unreadable Unity clips and blank sprite sheets.
 - The Director recognizes conversational animation requests and schedules an Animator on the existing rig. Studio checks the delivered files and Unity player before sending the update to QA.
 - Saved plans with long file lists can resume without replanning. Studio now applies the desktop host’s 1,500-byte limit and identifies the offending step if a list is too long.
 - Follow-up requests to polish an existing game reuse the player and rig. Runtime animation work can deliver controller scripts and native tracks. Studio no longer requires a fresh character export for those tasks.
@@ -15,6 +17,9 @@ All notable changes to Ultra Game Dev Studio. The format follows
 
 ### Added
 
+- **Add to game** starts the Director from 14 asset recipes. Create from an edited prompt, import a finished file or use a project asset. Specify placement and let integration and playtesting follow automatically.
+- All 28 roles receive task-specific checks. Expand **Agent instructions** on assignments to see the brief. Compare QA reports, record player observations and draft the next improvement.
+- Inspect silhouettes, materials and game motion with new model and sprite controls. See [100 workflow, prompt and review improvements](docs/studio-quality.md).
 - The Director fills game details from design chats, planning answers and builds. Import a project with a read-only Director review or keep it local. Manual edits take priority.
 - Concept art now uses one named image per subject. Enlarge any image, request changes to a specific subject or approve the full set for production.
 - Animators now get guidance on weight transfer, fluid timing and connected movement. The editable **Weighty gameplay animation** prompt opens in the Director for a full production pass.

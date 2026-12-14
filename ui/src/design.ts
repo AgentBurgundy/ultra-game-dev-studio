@@ -1,5 +1,6 @@
 
 
+import {assetOrder} from './assetInstall.ts';
 import {staffingOrder} from './staffing.ts';
 import {sceneDirective} from './cinematicIntent.ts';
 import {commandText,wantsClips} from './commands.ts';
@@ -197,6 +198,7 @@ export function reuseCurrentBuild(input:string){
 }
 
 export function intent(message:string):Intent {
+  if(assetOrder(message))return 'build';
   const s=commandText(message);
   if(/^(?:good|great|nice|awesome|perfect|cool) build[.!?]*$/.test(s))return 'chat';
   // Preserve discussion and plan boundaries even after a conversational lead-in.

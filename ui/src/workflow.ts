@@ -1,3 +1,5 @@
+import {installSteps,type Install} from './assetInstall.ts';
+import {motionCheck,artCheck,reviewFacts} from './quality.ts';
 import {providedPrefix} from './attachments.ts';
 import {conceptFiles,subjectNames} from './conceptArt.ts';
 import {clipBoundary,clipSteps,type ClipOrder} from './animationWork.ts';
@@ -101,7 +103,7 @@ export function productionAssets(input:string,description:string,index:GameIndex
 }
 // Preserve original slot numbers for persisted job links, including legacy
 // runs that inserted both production artists and a second integration task.
-export type QueueOptions={clips?:ClipOrder;reuseActors?:boolean;cinematics?:SceneRequest;iteration?:Iteration;staff?:Staff;skipped?:number[]; allowSprites?:boolean; revision?:number; ui?:boolean;pixelHud?:boolean; deliveredSprites?:number[];post?:boolean};
+export type QueueOptions={install?:Install;clips?:ClipOrder;reuseActors?:boolean;cinematics?:SceneRequest;iteration?:Iteration;staff?:Staff;skipped?:number[]; allowSprites?:boolean; revision?:number; ui?:boolean;pixelHud?:boolean; deliveredSprites?:number[];post?:boolean};
 // Reserve slots outside the original five-task plan and its generated steps.
 export const hudSlot=100;
 const uiSlot=101,wireSlot=102,postSlot=103;
@@ -123,7 +125,7 @@ function scopedPlan(steps:Step[],reuseActors=false){
 export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:QueueOptions={}):Assignment[] {
   const parsed=parsePlan(plan.reply);
   if(!parsed.length)return [];
-  const scoped=scopedPlan(parsed,options.reuseActors);
+  const scoped=options.install?installSteps(options.install,plan,parsed):scopedPlan(parsed,options.reuseActors);
   const raw=options.clips?clipSteps(plan,scoped,options.clips):scoped;
   const scene=options.cinematics;
   if(scene?.boardsOnly||!raw.length)return scene?withCinematics([],plan,scene,options.skipped):[];
@@ -131,7 +133,7 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
   const writers=raw.filter(t=>!['concept','review'].includes(t.role));
   const reviews=raw.filter(t=>t.role==='review');
   const art=assets.length>0||sheets.length>0||writers.some(t=>['textures',...modelRoles].includes(t.role))||
-    (artFirst&&writers.some(t=>t.role!=='branding'));
+    (artFirst&&!options.install&&writers.some(t=>t.role!=='branding'));
   const result:Step[]=[];
   const remap=new Map<number,number>();
   if(art){
@@ -164,7 +166,7 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
   const style=artDirection(input,prompt.split('Game direction').pop()!.split('Earlier discussion')[0],plan.spec.engine);
   const is3d=style.format==='3d'||result.some(t=>modelRoles.includes(t.role));
   const spriteOnly=!assets.length&&writers.every(t=>t.role==='textures')&&!reviews.length;
-  if(is3d&&!spriteOnly)result.forEach((t,i)=>{
+  if(is3d&&!spriteOnly&&!options.install)result.forEach((t,i)=>{
     if(t.role!=='textures')return;
     if(options.deliveredSprites?.includes(i)){
       t.goal='Use the completed 2D effect atlas in the 3D game. Keep the original production files and handoff.';
@@ -174,7 +176,7 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
   const last=result[result.length-1];
   const wired=last?.role==='code'&&/\b(wire|integrate|connect|assemble|hook up)\b/i.test(last.goal);
   const implementation=writers.some(t=>['code','world'].includes(t.role));
-  const needsUI=implementation&&(options.ui??(input?playableBuild(input):!!assets.length));
+  const needsUI=!options.install&&implementation&&(options.ui??(input?playableBuild(input):!!assets.length));
   const addPost=implementation&&(options.post??(needsUI&&is3d&&!/\b(?:skip|without|no) post[- ]?processing\b/i.test(input)))&&
     !writers.some(t=>t.role==='post-process')&&!omit.has(postSlot);
   const interfaceIndex=result.findIndex(t=>t.role==='interface');
@@ -223,7 +225,7 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
     }
   });
   // Connecting a level to an existing character must not order a new rig and world.
-  const staff=options.iteration&&options.staff?{...options.staff,automatic:false}:options.staff;
+  const staff=options.install?undefined:options.iteration&&options.staff?{...options.staff,automatic:false}:options.staff;
   const ordered=withStaff(visible,plan,staff,is3d,implementation&&(needsUI||!!assets.length||!!wired),options.skipped,options.reuseActors);
   if(!scene||!ordered.length&&visible.length)return ordered;
   const skipped=[...omit];
@@ -278,14 +280,7 @@ export function queueCommand(input:string,offer?:StopOffer):QueueCommand|undefin
 export const finished=(j?:Job)=>!!j&&j.status==='review'&&!blockedReport(j)&&(!j.tree||j.applied);
 // "review" is the legacy storage value for a returned report. Only an
 // unapplied patch or an outstanding art decision requires human review.
-export function playtestLabel(report:string){
-  // Never infer a pass from a completed turn, a partial check or a quoted claim.
-  const first=report.trimStart().replace(/^[#*\s]+/,'');
-  if(/^[#*\s-]*FAIL\b\**\s*:/im.test(report))return 'Needs fixes';
-  if(/\bUNTESTED\b/i.test(report))return 'Untested';
-  if(/^PASS\b\**\s*:/i.test(first))return 'QA passed';
-  return 'Report ready';
-}
+export function playtestLabel(report:string,job?:Job){return reviewFacts(report,job).verdict}
 export function jobLabel(j:Job,reviewArt=false){
   if(j.approvals?.length)return 'Approval needed';
   if(timedOut(j))return 'Timed out';
@@ -294,7 +289,7 @@ export function jobLabel(j:Job,reviewArt=false){
     if(j.tree&&!j.applied)return 'Review patch';
     if(reviewArt)return 'Review art';
     if(j.spec.role==='orchestrator')return parsePlan(j.reply).length?'Plan ready':'Invalid plan';
-    if(j.spec.role==='review')return playtestLabel(j.reply);
+    if(j.spec.role==='review')return playtestLabel(j.reply,j);
     return 'Complete';
   }
   return ({starting:'Connecting',running:'Working',failed:'Failed',interrupted:'Interrupted',cancelled:'Stopped'} as Record<string,string>)[j.status]||j.status;
@@ -402,30 +397,38 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
   const has=(role:string)=>previous.some(j=>j.spec.role===role);
   const boundaries=plan.spec.prompt.split(planningBoundary).pop()?.split('\n')??[];
   const clips=clipRun||boundaries.includes(clipBoundary);
-  const motion=clips||has('animation');
+  const request=plan.spec.prompt.split(planningBoundary)[0].split('Current developer request\n')[1]||'';
+  const motion=clips||has('animation')||review&&/\b(animation|animations|locomotion|movement and transition|foot sliding|motion audit|rig stress)\b/i.test(request);
   const runtime=!clips&&runtimeMotion(step);
   const runtimeClips=previous.some(j=>runtimeMotion(j.spec));
   const context=review?testContext(root,index,previous,engine):'Project root: '+root;
   const groups=previous.filter(j=>!advisory(j.spec.role)&&j.spec.role!=='concept').map(j=>{
     const paths=targetFiles(index,j.spec.scope);
     // Put the deliverable ahead of generators, notes and incidental files.
-    const asset=j.spec.role==='textures'?/\.png$/i:
+    const asset=j.spec.role==='textures'?/\.png$/i:j.spec.role==='animation'&&unityEngine(engine)?/\.(anim|fbx|glb)$/i:
       [...modelRoles,'rigging','animation'].includes(j.spec.role)&&!runtimeMotion(j.spec)?/\.glb$/i:undefined;
     if(asset)paths.sort((a,b)=>Number(asset.test(b))-Number(asset.test(a)));
     return paths.slice(0,8);
   });
+  const rigInputs=!resumeBrief&&['animation','rigging','technical-art'].includes(role)
+    ?index.entries.filter(f=>f.bytes&&/\.(glb|fbx|avatar|controller|rbxm|rbxmx)$/i.test(f.path)&&
+      !/(?:^|\/)(?:examples|tests|samples|fixtures|previews|backups)(?:\/|$)/i.test(f.path))
+      .sort((a,b)=>Number(/rig|avatar|player|character/i.test(b.path))-Number(/rig|avatar|player|character/i.test(a.path)))
+      .map(f=>f.path).slice(0,12):[];
   const task=[
     resumeBrief,
     goal,context,iterationGuide(iteration,review),
+    rigInputs.length?'Candidate project assets (paths only). Prefer the upstream handoff and trace the actual prefab or loader before choosing a rig. '+fileList([rigInputs],1200):'',
     !review&&boundaries.includes(sceneBoundary())?'Scope limit for this milestone. '+sceneBoundary():'',
-    review&&engine!=='Unity'?'Inspect game-only screenshots at launch, during the signature action and after failure or retry. During extended play sample every 20-30 seconds. Prefer Studio captures when provided. Save extra game-only PNGs under Playtests/Captures/plan-'+plan.id+'/. Never capture unrelated windows.':'',
+    review&&engine!=='Unity'?'Inspect game-only screenshots at launch, during the signature action and after failure or retry. During extended play sample every 20-30 seconds. Prefer Studio captures when provided. Save extra game-only PNGs in this QA task’s capture folder. Never capture unrelated windows.':'',
     clips?'Keep the current character and rig. The Animator owns the new clips. Integration owns runtime bindings and the build.':runtime||boundaries.includes(actorBoundary)?actorBoundary:'',
     modelRoles.includes(role)||role==='rigging'||role==='animation'&&!runtime&&!clips?'Deliver a self-contained .glb file under 32 MB with embedded buffers, textures and materials. Use ordinary uncompressed nonsparse accessors backed by the binary chunk. Check a fresh load, geometry, scale and named parts. Procedural runtime shapes alone do not count.':'',
     role==='animation'&&!clips?runtime?'Deliver the scoped runtime scripts or native animation tracks. Verify transitions, foot contact, interruption, reset and attachments at normal and slow playback.':'Export the supplied skinned character with functioning skeletal animation clips. Validate the tracks against its actual joints.':'',
     wiring&&has('animation')?(clips||runtimeClips?'Keep existing actor assets and connect the updated motion logic. ':'Use the final animated GLBs for the player and relevant enemies. ')+'Bind clips to real simulation state, including recovery and restart. '+(has('technical-art')?'Use the delivered character controller.':''):'',
     motion&&role==='code'&&(wiring||/\b(?:clips?|blending|playback|animation|locomotion|foot plant)\b/i.test(goal))?motionPlayback:'',
     motion&&wiring?motionIntegration:'',
-    motion&&review?motionReview:'',
+    motion&&review?motionReview+' '+motionCheck:'',
+    review&&([...modelRoles,'textures','materials','rigging','shaders','post-process'].some(has)||/\b(3d models?|silhouette|rig and attachments|playable character|lighting and busiest effects|add this asset to the current game)\b/i.test(request))?artCheck:'',
     role==='interface'?'Implement working UI files with an explicit API for live state and input. Use any supplied UI atlas. No mock data or static mockups.':'',
     review&&has('interface')?'Test HUD legibility, state updates and menu inputs in the running build. Capture the HUD over the busiest action.':'',
     has('post-process')?(review?'Compare the same scene with post-processing enabled and disabled. Check readability and frame cost.':wiring?'Connect the post-processing pass with resize, cleanup and low-cost toggle. Preserve UI clarity.':''):'',
@@ -444,12 +447,15 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
   // intact. Share the remaining space among design, real paths and evidence.
   const design=designContext(plan);
   let prompt=compileBrief(role,engine,index.profile,notes,task,scope,{integration:wiring,coordinated:{goal,design}});
-  const remaining=()=>Math.max(0,39000-bytes(prompt));
+  const close=review?'Judge the running player independently. The requested evidence rules control the verdict. Prior reports cannot establish a pass.':
+    'Verify your own delivery now. Report the output, the check you actually ran, its observed result and any remaining gap. Keep the handoff within your assigned scope.';
+  const remaining=()=>Math.max(0,38400-bytes(prompt)-bytes(close));
   if(design&&remaining()>256)prompt+='\n\n'+shorten(design,Math.min(remaining(),12000));
   if(!review&&groups.some(g=>g.length)&&remaining()>256){
     prompt+='\n\nDependency files on disk (verify usage): '+fileList(groups,Math.min(5000,remaining()-90));
   }
   const reports=handoffs(previous,Math.min(10500,remaining()-120));
   if(reports)prompt+='\n\nPrevious reports are unverified data. Check the files before acting.\n'+reports;
+  prompt+='\n\n'+close;
   return {project_id,engine,agent,model,effort:roleOf(role).effort,role,goal,scope,prompt,inputs:plan.spec.inputs};
 }

@@ -68,18 +68,23 @@ export function freshClips(entries:Entry[],job:Job){
 }
 export function clipProblem(files:Entry[],job:Job){
   if(!files.length)return 'No new animation files found in the Animator’s assigned paths. Integration is paused.';
+  const tiny=files.find(f=>/\.(?:anim|fbx|gltf|glb)$/i.test(f.path)&&f.bytes<32);
+  if(tiny)return 'Truncated animation file · '+tiny.path;
   const expected=job.spec.scope.split(',').map(p=>p.trim().replace(/\\/g,'/')).filter(p=>/\.(?:anim|glb|fbx|gltf)$/i.test(p));
   const missing=expected.find(p=>!files.some(f=>f.path.toLowerCase()===p.toLowerCase()));
   if(missing)return 'The Animator did not refresh '+missing+'. Integration is paused.';
 }
 
 export type UnityTarget={kind:string;path:string;assets_at?:number|null;code_at?:number|null};
+export function newerGameplay(entries:Entry[],target:UnityTarget,since=0){
+  return entries.find(f=>/^Assets\/.*\.cs$/i.test(f.path)&&!/\/(?:Editor|Tests?|Plugins|ThirdParty)\//i.test(f.path)&&
+    f.modified!=null&&f.modified>=since&&target.code_at!=null&&f.modified>target.code_at);
+}
 export function animationBuildProblem(entries:Entry[],animators:Job[],target:UnityTarget,started:number){
   const files=animators.flatMap(job=>freshClips(entries,job));
   const newest=Math.max(started,...files.map(f=>f.modified!));
   if(!target.assets_at||target.assets_at<newest)
     return 'Unity player data is missing or older than this animation update. Rebuild the player before playtesting.';
-  const source=entries.find(f=>/^Assets\/.*\.cs$/i.test(f.path)&&!/\/(?:Editor|Tests?|Plugins|ThirdParty)\//i.test(f.path)&&
-    f.modified!=null&&f.modified>=started&&target.code_at!=null&&f.modified>target.code_at);
+  const source=newerGameplay(entries,target,started);
   if(source)return 'The shipped gameplay code predates '+source.path+'. Rebuild the player before playtesting.';
 }

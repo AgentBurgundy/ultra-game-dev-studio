@@ -1,5 +1,6 @@
 // The interview is local. Only explicitly selected, currently visible answers
 // become part of the project brief. Hidden branches cannot opt a game into ads.
+import {assetOrder} from './assetInstall.ts';
 import {sceneChoices} from './cinematicIntent.ts';
 export type Answers=Record<string,string>;
 type Question={key:string;ask:string;label:string;choices:string[];custom?:boolean;when?:(a:Answers)=>boolean};
@@ -77,6 +78,7 @@ export function planningBrief(input:Answers){
 }
 
 export function requestedEngine(input:string){
+  if(assetOrder(input))return;
   const s=input.trim().toLowerCase().replace(/[’]/g,"'");
   if(!s||/^(?:why|what|which|would|should|is |does |do |how |can unity|could unity)|\b(?:whether|compare|maybe|instead of|from unity|vs)\b/.test(s))return;
   if(/\b(?:not|avoid|without|skip|don't|do not|no)\s+(?:(?:use|using|in|the)\s+)*(?:unity|three\.js|roblox)\b/.test(s))return;

@@ -1,5 +1,6 @@
 import {Mobile} from './Mobile';
-import {fileQuestion,readFiles} from './attachments';
+import {checkFiles,fileQuestion,readFiles} from './attachments';
+import {assetOrder} from './assetInstall';
 import {Mark,Wordmark,Glyph} from './PixelBrand';
 import {Motion,Portrait,useStudioMotion} from './pixel';
 import {ApprovalBar} from './ApprovalBar';
@@ -217,7 +218,7 @@ export default function App(){
     if(!remaining.length)localStorage.removeItem('last-project');
     for(const id of ids)for(const key of Object.keys(localStorage)){
       if(['provided','direction','director','director-draft','chat-only','interview','design','engine','routing','art','budget','reconnect','shot-notes'].some(prefix=>key===prefix+'-'+id)||
-          ['worker','plan','run-plan'].some(prefix=>key.startsWith(prefix+'-'+id+'-')))localStorage.removeItem(key);
+          ['worker','plan','run-plan','player-notes'].some(prefix=>key.startsWith(prefix+'-'+id+'-')))localStorage.removeItem(key);
     }
     rescan(n=>n+1);void usage();
   };
@@ -360,15 +361,23 @@ export default function App(){
     restored.current=pid;
     if(localStorage.getItem('reconnect-'+pid)==='yes')connectBuiltins();
   },[pid,installed,switching,scanning]);
-  function draftChange(text:string){
+  function draftChange(text:string,file?:File,start=false){
     if(!pid||switching)return;
     const current=director.thread.draft;
+    if((assetOrder(text)||assetOrder(current))&&(current.trim()||director.files.length)){
+      setError('Finish your open Director draft first. Your files and draft are still there.');return;
+    }
     if(director.busy||readInterview(pid,current)){
       setError('Finish the Director conversation or planning questions first.');return;
     }
     const combined=appendDraft(current,text);
     if(combined===undefined){setError('Shorten your Director draft before adding more text.');return}
+    if(file){
+      try{checkFiles([file]);director.setFiles([file])}
+      catch(e){setError(String(e));return}
+    }
     director.draft(combined);setError('');setTab('director');
+    if(start&&assetOrder(combined))void director.startAsset(combined,file,index?.profile.engine??board.profile.engine);
   }
   function navigate(page:Screen,file=''){
     if(page==='chat'&&!conn&&online.length)setFocus(online[0].id);

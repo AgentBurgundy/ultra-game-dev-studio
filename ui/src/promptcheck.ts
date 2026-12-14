@@ -71,7 +71,7 @@ export function checkPrompt(recipe: Recipe, text: string): Check[] {
     out.push({ level: 'warn', text: 'This prompt is not in English. Tripo says English gives the best results.' });
   }
 
-  if (recipe.category === 'model3d') {
+  if (recipe.category === 'model3d' && recipe.target!=='Studio Director') {
     const empty = hits(lower, EMPTY_ADJECTIVES);
     if (empty.length) {
       out.push({ level: 'warn', text: 'Empty adjectives (Meshy says to cut them): ' + empty.join(', ') + '.' });

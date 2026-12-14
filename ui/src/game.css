@@ -49,6 +49,12 @@
 .patch-view{max-height:310px;overflow:auto;padding:11px;background:#101019;color:#c2e2d9}
 .asset-picker{width:min(48%,450px)}.local-asset{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column}
 .local-asset .game-actions{align-items:center;font-size:12px}
+.local-asset .game-actions{max-height:42%;overflow:auto;gap:6px;margin:4px}
+.local-asset .game-actions strong{flex-basis:100%;color:#dfdaf4;font:11px/1.6 var(--mono)}
+.local-asset .game-actions :is(button,select){font-size:12px;padding:5px 9px;max-width:100%}
+.local-asset .game-actions output{font:11px var(--mono);color:#bcebdc}
+.local-asset .game-actions [aria-pressed=true]{background:#403364;color:#f0eaff}
+.local-asset input[type=range]{flex:1;min-width:90px;accent-color:#b99cff}
 .local-asset .game-actions input[type=number]{width:75px}
 .sheet-view,.model-view{flex:1;min-height:0;background:#10111b;position:relative}
 .model-view canvas{width:100%;height:100%;display:block}

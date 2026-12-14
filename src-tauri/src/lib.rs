@@ -14,6 +14,7 @@ mod updates;
 mod bridge;
 pub mod jobs;
 mod progress;
+mod evidence;
 pub mod process_tree;
 pub mod pricing;
 pub mod spawn;
