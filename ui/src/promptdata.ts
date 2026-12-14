@@ -7,8 +7,9 @@
 // 'notes' are statements taken from the documentation listed in 'sources'.
 // 'tips' are this studio's own rules and are not claimed to come from a vendor.
 
+import {cinematicRoles} from './cinematicRoles.ts';
 export type Engine = 'roblox' | 'unity' | 'threejs';
-export type Category = 'model3d' | 'rigging' | 'shader' | 'art2d' | 'code';
+export type Category = 'model3d' | 'rigging' | 'shader' | 'art2d' | 'code' | 'cinematics';
 
 export type Slot = {
   id: string;
@@ -43,6 +44,7 @@ export const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'shader', label: 'Shader' },
   { id: 'art2d', label: '2D art' },
   { id: 'code', label: 'Code' },
+  { id: 'cinematics', label: 'Cinematics' },
 ];
 
 export const ENGINES: { id: Engine; label: string }[] = [
@@ -799,6 +801,19 @@ export const RECIPES: Recipe[] = [
       { label: 'OpenAI: prompt engineering', url: 'https://platform.openai.com/docs/guides/prompt-engineering' },
     ],
   },
+  ...cinematicRoles.map((role):Recipe=>({
+    id:role.id, title:role.name, category:'cinematics', engines:['roblox','unity','threejs'],
+    target:'Studio · '+role.name, limit:null, limitNote:'Keep the scene within its agreed time and shot budget.',
+    template:'{{beat}}\n{{timing}}\n{{continuity}}\n{{return}}\n'+role.rule,
+    slots:[
+      {id:'beat',label:'Scene',hint:'What changes for the player?',value:role.example},
+      {id:'timing',label:'Timing',hint:'Duration and shot budget',value:'Allow eight seconds and at most three shots.'},
+      {id:'continuity',label:'References',hint:'Cast, location, engine and art direction',value:'Match the current level, approved art and existing game assets.'},
+      {id:'return',label:'Return to play',hint:'Trigger, next action and skip behavior',value:'On completion or skip, give the player control facing the next objective.'},
+    ],
+    negative:null,negativeNote:'',notes:[],sources:[],
+    tips:['Use the same shot IDs for direction, panels and runtime cues. Check the handoff with audio muted.'],
+  })),
 ];
 
 export const RECIPE_BY_ID: Record<string, Recipe> = Object.fromEntries(RECIPES.map((r) => [r.id, r]));

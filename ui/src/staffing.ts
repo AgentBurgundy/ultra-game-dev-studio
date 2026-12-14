@@ -1,5 +1,6 @@
 import type {Job} from './specialists';
 import type {Step} from './workflow';
+import {cinematicIds} from './cinematicRoles.ts';
 
 // A staffing request can only select known production tasks. No model reply,
 // past conversation or project file can supply a command, path or permission.
@@ -89,7 +90,7 @@ export function validModel(bytes:ArrayBuffer,role:string){
     });
   }catch{return false}
 }
-export const productionRoles=[...modelRoles,...motionRoles,'materials','world','interface','audio','shaders','post-process'];
+export const productionRoles=[...modelRoles,...motionRoles,'materials','world','interface','audio','shaders','post-process',...cinematicIds];
 export type Assignment=Step&{slot:number;integration?:boolean};
 const tasks:Record<string,[number,string,string,string]>={
   'character-3d':[110,'Characters','Build the playable character in a neutral pose for rigging.',

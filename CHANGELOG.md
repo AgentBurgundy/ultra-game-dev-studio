@@ -8,9 +8,13 @@ All notable changes to Ultra Game Dev Studio. The format follows
 
 ### Added
 
+- Optional cutscene production with six specialists, editable prompts and a timed storyboard viewer in the Director. Prototypes and first builds skip cutscenes by default.
+
 - Follow running specialists from the Director, preview recent files and see when each agent last reported progress. Ask about a specific task in chat or check the Team screen on your phone.
 
 - Connect Grok, Gemini, DeepSeek and a local or network Ollama server to the Director, individual chats and team assignments.
+
+- Model selection uses each session’s advertised choices and skips redundant changes. Studio flags stale selections and reports a rejected model by name.
 - Discover installed agents on first launch, check configured connections without a prompt and choose models in **AI providers**.
 
 - Pair an iPhone or Android phone over trusted home Wi-Fi, a temporary Cloudflare tunnel or Tailscale. Chat with the Director, manage a build, handle one-time requests, review concept art and see playtest screenshots.

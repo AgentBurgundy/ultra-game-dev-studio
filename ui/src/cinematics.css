@@ -1,0 +1,26 @@
+.game-details .director-tabs.project-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:6px 10px;gap:3px}
+.game-details .project-tabs button{border:0;border-radius:6px;padding:7px 1px}
+.game-details .project-tabs button:hover{background:#ffffff08;color:var(--text)}
+.game-details .project-tabs button[aria-pressed=true]{background:#352b50;color:#e2ccff}
+.scene-room{display:flex;flex-direction:column;gap:11px;color:#e7e3f5;font-size:13px}
+.scene-room>*{flex:none}
+.scene-room small{color:#b2acc7;line-height:1.5}
+.scene-room button:disabled{opacity:.52;cursor:default}
+.scene-room .deck-btn{justify-content:center;white-space:normal}
+.scene-empty{border:1px dashed #54456f;border-radius:10px;background:#211e31;padding:16px}
+.scene-empty p,.scene-caption p{color:#cbc5df;line-height:1.55;overflow-wrap:anywhere}
+.scene-heading,.scene-transport,.scene-strip{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.scene-heading button{margin-left:auto}
+.scene-transport button{flex:1}
+.scene-expand{padding:0;border:0;background:none;cursor:zoom-in}
+.scene-stage{aspect-ratio:16/9;overflow:hidden;background:#090912;border:1px solid #494061;color:#c0b9d1;border-radius:9px}
+.scene-stage>div:not([hidden]){height:100%;display:grid;place-items:center}
+.scene-stage img{width:100%;height:100%;min-height:0;object-fit:contain}
+.scene-strip button{min-width:28px;font-variant-numeric:tabular-nums;padding:5px 7px}
+.scene-strip [aria-pressed=true]{border-color:#b69bfa;color:#efe5ff;background:#392a56}
+.scene-caption span{float:right;color:#cdb9ff}
+.scene-caption p{margin:5px 0 0}
+.scene-room dialog{width:min(80vw,960px,115vh);border-radius:14px;background:#191825;color:#efedf8;border:1px solid #575074}
+.scene-room dialog[open]{display:grid;gap:13px}
+.scene-room dialog::backdrop{background:#04030dcc}
+.scene-room dialog .scene-transport{width:min(100%,320px);margin:auto}

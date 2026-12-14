@@ -104,7 +104,7 @@ type ExplorerProps=FileProps&{mode?:Mode;target?:string;ask?:(input:string)=>voi
 export function FileContent({id,selected,rig=false,sheet=false}:{id:number;selected:Entry;rig?:boolean;sheet?:boolean}){
   return <Suspense fallback={<p>Loading…</p>}>
     {selected.kind==='Audio'?<AudioPreview id={id} path={selected.path}/>:
-     ['Shader','Script','Web','Stylesheet'].includes(selected.kind)?<Source id={id} path={selected.path}/>:
+     ['Shader','Script','Web','Stylesheet','Cinematic'].includes(selected.kind)?<Source id={id} path={selected.path}/>:
      selected.kind==='Image'&&!sheet?<Picture id={id} path={selected.path}/>:
      ['GLB','Image'].includes(selected.kind)?<Preview projectId={id} path={selected.path} mode={selected.kind==='Image'?'sprite':rig?'rig':'3d'}/>:
      <p>{selected.kind} · {fileSize(selected)}<br/>{selected.kind==='Model'?'Export an embedded GLB for a 3D preview.':'Open the game folder to view this file in its editor.'}</p>}

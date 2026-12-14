@@ -314,7 +314,7 @@ function dispatch(msg) {
         },
         models: effortId?undefined:{
           currentModelId: state.model,
-          availableModels: models.map((m) => ({
+          availableModels: (fileCfg.nativeModels??models).map((m) => ({
             modelId: m,
             name: m,
             _meta: {
@@ -324,13 +324,21 @@ function dispatch(msg) {
             },
           })),
         },
-        configOptions: configOptions(),
+        configOptions: configOptions().map(option=>option.id==='model'&&fileCfg.modelKey?
+          {...option,id:fileCfg.modelKey,type:'select',category:'model'}:option),
       });
     }
 
+    case 'session/set_model':
+      if(!fileCfg.nativeModels?.includes(params.modelId))return fail(id,-32602,'Invalid params');
+      state.model=params.modelId;
+      return respond(id,{currentModelId:state.model});
+
     case 'session/set_config_option': {
       const wireId = params && params.configId;
-      const configId = effortId ? (wireId===effortId?'thinkingEffort':wireId==='mode'?'permissionMode':wireId)
+      if(fileCfg.typedSelector&&params.type!=='select')return fail(id,-32602,'Invalid params');
+      if(fileCfg.modelKey&&wireId==='model')return fail(id,-32602,'Invalid params');
+      const configId = fileCfg.modelKey&&wireId===fileCfg.modelKey?'model':effortId ? (wireId===effortId?'thinkingEffort':wireId==='mode'?'permissionMode':wireId)
         : grouped && wireId==='mode' ? 'permissionMode' : shortKeys ? ({effort:'thinkingEffort',mode:'permissionMode'})[wireId]??wireId : wireId;
       const value = params && params.value;
       const known = ['model', 'thinkingEffort', 'contextWindow', 'permissionMode'];
@@ -342,7 +350,7 @@ function dispatch(msg) {
         return fail(id, -32602, 'fake agent rejects value: ' + value);
       }
       if(effortId&&!configOptions().find(o=>o.id===wireId)?.options.some(o=>o.value===value))return fail(id,-32602,'unsupported config');
-      state[configId] = value;
+      if(!(configId==='model'&&fileCfg.ignoreModel))state[configId] = value;
       return respond(id, { configOptions: configOptions() });
     }
 

@@ -1,7 +1,9 @@
 import {providedPrefix} from './attachments.ts';
+import {withCinematics,withoutSceneRoles} from './cinematics.ts';
+import {sceneBoundary,type SceneRequest} from './cinematicIntent.ts';
 import {hasGame,iterationGuide,iterationKind,type Iteration} from './iteration.ts';
 import {unityEngine} from './planning.ts';
-import {bytes,designContext,fileList,handoffs,shorten} from './briefContext.ts';
+import {bytes,designContext,fileList,handoffs,planningBoundary,shorten} from './briefContext.ts';
 import type {GameIndex} from './game';
 import {advisory, compileBrief, isActive, parsePlan, roleOf, ROLES, type Job, type Spec} from './specialists.ts';
 import {modelRoles,productionRoles,withStaff,type Assignment,type Staff} from './staffing.ts';
@@ -95,14 +97,17 @@ export function productionAssets(input:string,description:string,index:GameIndex
 }
 // Preserve original slot numbers for persisted job links, including legacy
 // runs that inserted both production artists and a second integration task.
-export type QueueOptions={iteration?:Iteration;staff?:Staff;skipped?:number[]; allowSprites?:boolean; revision?:number; ui?:boolean;pixelHud?:boolean; deliveredSprites?:number[];post?:boolean};
+export type QueueOptions={cinematics?:SceneRequest;iteration?:Iteration;staff?:Staff;skipped?:number[]; allowSprites?:boolean; revision?:number; ui?:boolean;pixelHud?:boolean; deliveredSprites?:number[];post?:boolean};
 // Reserve slots outside the original five-task plan and its generated steps.
 export const hudSlot=100;
 const uiSlot=101,wireSlot=102,postSlot=103;
 const integration='Connect all finished assets, UI and gameplay to the playable entry point. Load the supplied production files. Verify project-relative URLs, visible animation, controls, level progression and start/reset in the running game. Keep the integrated game playable.';
 export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:QueueOptions={}):Assignment[] {
-  const raw=parsePlan(plan.reply);
-  if(!raw.length)return [];
+  const parsed=parsePlan(plan.reply);
+  if(!parsed.length)return [];
+  const raw=withoutSceneRoles(parsed);
+  const scene=options.cinematics;
+  if(scene?.boardsOnly||!raw.length)return scene?withCinematics([],plan,scene,options.skipped):[];
   const sheets=raw.filter(t=>t.role==='concept');
   const writers=raw.filter(t=>!['concept','review'].includes(t.role));
   const reviews=raw.filter(t=>t.role==='review');
@@ -198,7 +203,13 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
   });
   // Connecting a level to an existing character must not order a new rig and world.
   const staff=options.iteration&&options.staff?{...options.staff,automatic:false}:options.staff;
-  return withStaff(visible,plan,staff,is3d,implementation&&(needsUI||!!assets.length||!!wired),options.skipped);
+  const ordered=withStaff(visible,plan,staff,is3d,implementation&&(needsUI||!!assets.length||!!wired),options.skipped);
+  if(!scene||!ordered.length&&visible.length)return ordered;
+  const skipped=[...omit];
+  // Respect a removed final task even when its original slot came from the planner.
+  if(result.some((t,i)=>omit.has(i)&&t.role==='review'))skipped.push(136);
+  if(wired&&omit.has(result.indexOf(last))&&!assets.length)skipped.push(102);
+  return withCinematics(ordered,plan,scene,skipped);
 }
 
 export function findLinks(plan:Job,items:ReturnType<typeof schedule>,rows:Job[],links:Links){
@@ -356,6 +367,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
   const task=[
     resumeBrief,
     goal,context,iterationGuide(iteration,review),
+    !review&&plan.spec.prompt.split(planningBoundary).pop()?.split('\n').includes(sceneBoundary())?'Scope limit for this milestone. '+sceneBoundary():'',
     review&&engine!=='Unity'?'Inspect game-only screenshots at launch, during the signature action and after failure or retry. During extended play sample every 20-30 seconds. Prefer Studio captures when provided. Save extra game-only PNGs under Playtests/Captures/plan-'+plan.id+'/. Never capture unrelated windows.':'',
     modelRoles.includes(role)||role==='rigging'||role==='animation'?'Deliver a self-contained .glb file under 32 MB with embedded buffers, textures and materials. Use ordinary uncompressed nonsparse accessors backed by the binary chunk. Check a fresh load, geometry, scale and named parts. Procedural runtime shapes alone do not count.':'',
     role==='animation'?'Export the supplied skinned character with functioning skeletal animation clips. Validate the tracks against its actual joints.':'',

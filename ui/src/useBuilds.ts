@@ -1,4 +1,6 @@
 import {providedPrefix,saveInputs} from './attachments';
+import {sceneDirective,sceneRequest,sceneBoundary} from './cinematicIntent';
+import {readShots,sceneRoot} from './cinematics';
 import {hasGame,iterationKind,iterationGuide,playtestEvidence} from './iteration';
 import {unityEngine,buildEngine} from './planning';
 import {planningBoundary} from './briefContext';
@@ -37,11 +39,11 @@ function load(job:Job):Run {
 }
 const delay=()=>new Promise(resolve=>setTimeout(resolve,700));
 const inspect=(p:Project)=>call<GameIndex>('inspect_game',{path:p.path});
-async function checkSheets(id:number,index:GameIndex,scope:string){
+async function checkSheets(id:number,index:GameIndex,scope:string,panels?:string[]){
   const verified:string[]=[];
   const hashes:string[]=[];
-  const paths=targetFiles(index,scope).filter(path=>!/^\/revision-\d+\//i.test(path.slice(scope.length))).sort();
-  for(const path of paths.filter(p=>/\.(?:png|webp|jpe?g)$/i.test(p)).slice(0,6)){
+  const paths=panels??targetFiles(index,scope).filter(path=>!/^\/revision-\d+\//i.test(path.slice(scope.length))).sort();
+  for(const path of paths.filter(p=>/\.(?:png|webp|jpe?g)$/i.test(p)).slice(0,panels?12:6)){
     try{
       const bytes=await call<ArrayBuffer>('read_asset',{projectId:id,path});
       const image=await createImageBitmap(new Blob([bytes]));
@@ -53,7 +55,27 @@ async function checkSheets(id:number,index:GameIndex,scope:string){
       }
     }catch{ /* skip broken or unsupported images */ }
   }
-  return {references:verified,fingerprint:JSON.stringify([verified,hashes])};
+  return {references:verified,fingerprint:JSON.stringify([verified,hashes]),distinct:new Set(hashes).size};
+}
+async function checkScene(projectId:number,role:string,plan:number,index:GameIndex){
+  const root=sceneRoot(plan);
+  const read=(path:string)=>call<string>('read_source',{projectId,path:root+path});
+  try{
+    if(role==='narrative'){
+      const script=JSON.parse((await read('/Script/script.json')).replace(/^\uFEFF/,''));
+      if(!Array.isArray(script?.beats)||!script.beats.length)return 'Expected a non-empty beats array in script.json.';
+      return;
+    }
+    const shots=readShots(await read('/Direction/shots.json'));
+    if(!shots.length)return 'Expected 1–12 numbered shots with captions and durations in shots.json.';
+    if(role==='storyboard'){
+      const panels=shots.map(s=>root+'/Storyboard/'+s.id+'.png');
+      const files=await checkSheets(projectId,index,root+'/Storyboard',panels);
+      const missing=panels.filter(p=>!files.references.includes(p));
+      if(missing.length)return 'Missing or unreadable storyboard panels (minimum 256 pixels per side) · '+missing.join(', ');
+      if(files.distinct!==shots.length)return 'Repeated storyboard images. Supply a distinct panel for each shot.';
+    }
+  }catch{return 'Could not read the required scene document in '+root+'. Check the filename and JSON format.'}
 }
 async function hasAsset(projectId:number,paths:string[],role:string){
   for(const path of paths.slice(0,12)){
@@ -300,6 +322,12 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
         for(const [slot,child] of children.entries()){
           if(!child||!finished(child)||validated.has(child.id))continue;
           const role=child.spec.role;
+          if(['narrative','cinematic-director','storyboard'].includes(role)){
+            const problem=await checkScene(p.id,role,parent.id,index);
+            if(problem)rejectOutput(child.id,problem);
+            validated.add(child.id);
+            continue;
+          }
           if(items[slot].integration&&unityEngine(engine)){
             const target=await call<{kind:string;path:string}|null>('latest_build',{projectId:p.id,engine});
             const problem=unityProblem(index,engine,target);
@@ -438,7 +466,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
   async function request(mode:Intent,input:string,lines:Line[],notes:string,title:string,engine:string,agent:string,model:string|null,files:File[]=[],provided:string[]=[]){
     if(!project)throw Error('Choose a game folder first.');
     if(files.length&&mode==='resume')throw Error('Start a new build to use new files.');
-    const reuse=mode==='resume'||(mode==='build'&&!files.length&&reuseCurrentBuild(input));
+    const reuse=mode==='resume'||(mode==='build'&&!files.length&&sceneDirective(input)!=='include'&&reuseCurrentBuild(input));
     const order=mode==='resume'&&staffingOrder(input);
     if(order){
       const rows=await board.refresh();
@@ -488,18 +516,29 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const index=await inspect(project);
     if(engine==='Auto')engine=index.profile.engine;
     if(mode==='test'&&!entryPoints(index,engine).length)throw Error('I found no game entry point in '+project.path+'. I’ll wait for a playable build.');
-    const iteration=mode!=='test'&&(hasGame(index)||entryPoints(index,engine).length)?iterationKind(briefRequest):undefined;
+    const existing=hasGame(index)||!!entryPoints(index,engine).length;
+    const cinematics=mode==='test'?undefined:sceneRequest(input,existing,getDetails(project.id).planning?.cinematics);
+    if(cinematics?.sourcePlan){
+      for(const role of ['narrative','storyboard']){
+        const issue=await checkScene(project.id,role,cinematics.sourcePlan,index);
+        if(issue)throw Error(issue);
+      }
+    }
+    const iteration=mode!=='test'&&existing&&!cinematics?.boardsOnly?
+      iterationKind(briefRequest)??(cinematics&&!playableBuild(briefRequest)?'change':undefined):undefined;
     const goal=(mode==='test'?'Playtest':mode==='plan'?'Plan':iteration==='level'?'New level':iteration==='polish'?'Polish':iteration?'Update':'Build')+' · '+title;
     const description=notes+' '+lines.filter(l=>l.who==='you').map(l=>l.text).join(' ');
     const profile={...index.profile,engine};
     const style=artDirection(input,description,profile.engine);
-    const assets=mode==='test'?[]:productionAssets(briefRequest,description,{...index,profile});
-    const ui=mode!=='test'&&playableBuild(briefRequest);
+    const producing=mode!=='test'&&!cinematics?.boardsOnly;
+    const assets=producing?productionAssets(briefRequest,description,{...index,profile}):[];
+    const ui=producing&&playableBuild(briefRequest);
     const references=mode==='test'?[]:provided;
-    const artwork=mode!=='test'&&!references.length&&(needsArt(input,{...index,profile})||!!assets.length);
+    const artwork=producing&&!references.length&&(needsArt(input,{...index,profile})||!!assets.length);
     const post=ui&&style.format==='3d'&&!/\b(?:skip|without|no) post[- ]?processing\b/i.test(input);
     const constraints=mode==='test'?['Return only a single read-only review task. No implementation or production work.']:[
       iterationGuide(iteration),
+      sceneBoundary(cinematics),
       iteration&&'For changes to gameplay, integrate into the existing entry point, refresh the requested build and finish with a regression playtest.',
       references.length?'The developer provided approved concept art and excluded concept generation. Skip the concept artist and use these images as the visual source of truth. Retain the originals. '+JSON.stringify(references):
       artwork?'Start with a 2D concept sheet for the project.':'Reuse existing art and preserve working files. Skip new art production unless requested.',
@@ -517,7 +556,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const inputs=[...new Set([...references,...await saveInputs(project.id,files,false)])];
     const job=await board.launch({role:'orchestrator',inputs,scope:'',project_id:project.id,agent:pick.agent,model:pick.model,engine,effort:roleOf('orchestrator').effort,goal,
       prompt:compileBrief('orchestrator',engine,index.profile,notes,brief,'')});
-    begin(job,{iteration,references,artFirst:artwork,assets,ui,post,staff:staffFor(undefined,input),pixelHud:style.pixelHud,allowSprites:style.sprites,testOnly:mode==='test',planOnly:mode==='plan'},agent,model);
+    begin(job,{iteration,cinematics,references,artFirst:artwork,assets,ui,post,staff:staffFor(undefined,input),pixelHud:style.pixelHud,allowSprites:style.sprites,testOnly:mode==='test',planOnly:mode==='plan'},agent,model);
     return job.id;
   }
   const working=(ids:number[])=>Array.from(runs.values()).some(r=>ids.includes(r.project)&&r.active);

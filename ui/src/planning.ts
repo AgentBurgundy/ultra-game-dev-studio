@@ -1,5 +1,6 @@
 // The interview is local. Only explicitly selected, currently visible answers
 // become part of the project brief. Hidden branches cannot opt a game into ads.
+import {sceneChoices} from './cinematicIntent.ts';
 export type Answers=Record<string,string>;
 type Question={key:string;ask:string;label:string;choices:string[];custom?:boolean;when?:(a:Answers)=>boolean};
 const web=(a:Answers)=>a.release==='Web'||a.release==='Steam + web';
@@ -35,6 +36,7 @@ export const chapters:{title:string;questions:Question[]}[]=[
   ]},
   {title:'First playable build',questions:[
     {key:'milestone',label:'First milestone',ask:'How much should the first build cover?',choices:['Test one mechanic','One polished level','Short demo','Full game'],custom:true},
+    {key:'cinematics',label:'Cutscenes',ask:'When should we make cutscenes? By default, prototypes and first builds skip them.',choices:sceneChoices},
     {key:'progress',label:'Progression',ask:'What should players keep between sessions?',choices:['Nothing','High scores','Unlocks','Campaign progress'],custom:true},
     {key:'access',label:'Accessibility',ask:'Which accessibility features matter most?',choices:['Remappable controls','Reduced motion','High contrast','Subtitles'],custom:true},
     {key:'goal',label:'Acceptance test',ask:'What must work before you’ll call this build playable?',choices:[],custom:true},

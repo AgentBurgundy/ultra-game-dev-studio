@@ -215,7 +215,7 @@ export default function App(){
     setProjects(remaining);
     if(!remaining.length)localStorage.removeItem('last-project');
     for(const id of ids)for(const key of Object.keys(localStorage)){
-      if(['provided','direction','director','director-draft','chat-only','interview','design','engine','routing','art','budget','reconnect'].some(prefix=>key===prefix+'-'+id)||
+      if(['provided','direction','director','director-draft','chat-only','interview','design','engine','routing','art','budget','reconnect','shot-notes'].some(prefix=>key===prefix+'-'+id)||
           ['worker','plan','run-plan'].some(prefix=>key.startsWith(prefix+'-'+id+'-')))localStorage.removeItem(key);
     }
     rescan(n=>n+1);void usage();

@@ -1,5 +1,6 @@
 import {unityEngine} from './planning.ts';
 import {pixelBrief} from './pixelArt.ts';
+import {cinematicRoles} from './cinematicRoles.ts';
 
 export type Profile = {engine:string;markers:string[];checks:string[]};
 export type Spec = {inputs?:string[]; project_id:number; role:string; agent:string; model:string|null; effort:string; goal:string; prompt:string; scope:string; engine:string};
@@ -66,6 +67,7 @@ Allowed role IDs: code, world, model-3d, character-3d, environment-3d, rigging, 
     rule:'Make two original images, not just prompts. Use an available image generation tool if supported and authorized, or draw original layered pixel art with a local raster library. No paid services, network downloads or installs. Deliver opaque Branding/cover.png (1920 x 640, with the subject on the right and the left clear for a title) and Branding/icon.png (512 x 512, bold silhouette legible at 32 px). Match the game, palette, lighting and visual motif. No text, generic gradients, copied assets or watermarks. If either file exists, preserve it and add the same next numeric suffix to both new files, e.g. cover-2.png and icon-2.png. Use the same focal silhouette and accent color across both crops. Inspect the banner behind a title and the icon at 32 px, then remove competing detail. Decode each output to verify dimensions and report the two exact paths. If blocked, say which images are missing.'},
   {id:'review',name:'Playtester',hint:'QA & performance',color:'#aade84',effort:'medium',example:'Reproduce the issue where the second player spawns below the road.',
     rule:"Playtest the supplied checkout read-only. Start at the real entry with a clean session. Try the first action without debug shortcuts, the signature decision, a deliberate failure, retry and a second run. Look for soft locks, unclear goals, unreadable cues, stale state and hidden placeholder assets. Inspect game-only captures alongside state changes and console errors. A rendered menu or a passing unit test alone cannot establish playability. Report the highest impact issue first with inputs, expected versus actual outcome and evidence paths. Use only the supplied root and available tools. Never search sibling directories, repeat denied probes or ask where the build is."},
+  ...cinematicRoles,
 ];
 export const roleOf=(id:string)=>ROLES.find(r=>r.id===id)??ROLES[1];
 export const advisory=(id:string)=>id==='review'||id==='orchestrator'||id==='import';
@@ -77,6 +79,12 @@ export function suggest(goal:string){
     ['performance',/\b(fps|profiling|draw calls|performance)\b/i],
     ['economy',/\b(economy|rewards|progression|balance)\b/i],
     ['review',/\b(benchmark|review|audit|reproduce|playtest|qa|profile)\b/i],
+    ['storyboard',/\b(storyboards?|animatics?)\b/i],
+    ['cinematography',/\b(cinematograph\w*|camera tracks?|shot framing)\b/i],
+    ['cinematic-animation',/\b(cinematic animat\w*|facial performance)\b/i],
+    ['cinematic-engineering',/\b(cinematic engineer\w*|skippable cut[- ]?scenes?|sequence playback)\b/i],
+    ['narrative',/\b(narrative design\w*|dialogue script|story beats?)\b/i],
+    ['cinematic-director',/\b(cut[- ]?scenes?|cinematics|cinematic director|shot list)\b/i],
     ['netcode',/\b(server|remotes?|remoteevent|multiplayer|netcode|replication|latency|reconnect|lag|desync|authoritative)\b/i],
     ['technical-art',/\b(technical art\w*|animation blending|animation controller)\b/i],
     ['rigging',/\b(rig\w*|skeleton|skinning|bones?)\b/i],
@@ -98,6 +106,7 @@ export function suggest(goal:string){
 const integrationRule = 'Trace the actual launch path to the playable scene. Load the delivered files and bind their named APIs, events, transforms, clips, feedback, menus and reset to live state. Check the served URLs or engine imports. Replace temporary shapes where production assets exist. Preserve working code and saves. Play the signature action, deliberately fail and retry. Inspect visible output and console, fix the largest in-scope mismatch, then repeat the same check. State which files were actually loaded and what remains unverified.';
 
 function engineAdvice(engine:string,role:string) {
+  if(['narrative','cinematic-director','storyboard'].includes(role))return 'Preproduction only. Preserve runtime and project settings. Work in the assigned folder.';
   if(unityEngine(engine)){
     const output=engine==='Unity Web'?
       'The requested target is an uncompressed Unity Web export under Builds/Web with index.html, Build/*.loader.js, .wasm and .data.':

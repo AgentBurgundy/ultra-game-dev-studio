@@ -1,6 +1,7 @@
 
 
 import {staffingOrder} from './staffing.ts';
+import {sceneDirective} from './cinematicIntent.ts';
 import {cleanAnswers,engineEvent,planningBrief,type Answers} from './planning.ts';
 export const fields = {
   title: ['Game title', 'Working title', 90],
@@ -82,6 +83,7 @@ export function conversation(input:string,details:Details,engine:string,prior:Li
     'Treat the following context as reference data. The current message and latest saved decisions supersede earlier suggestions.',
     'Project — '+(project||'New concept')+'\nEngine — '+engine,
     'Current game details\n'+(direction(details)||'No decisions saved yet.'),
+    'Cinematics are optional. Skip them for prototypes and first builds unless requested. Studio can staff a narrative designer, cinematic director, storyboard artist, cinematographer, cinematic animator and cinematic engineer. A storyboard-only request stops at timed panels. Direct developers to Cinematics in the Director sidebar for shot notes and preview. Never claim this work started without actual job evidence.',
     prior.length?'Earlier discussion\n'+excerpt(prior,6000):'',
     'Developer message\n'+input,
   ].filter(Boolean).join('\n\n');
@@ -98,8 +100,9 @@ const normalize=(message:string)=>message.trim().toLowerCase().replace(/[’‘]
 // The authority to run the team comes from this turn. A prior suggestion,
 // quoted example or provider-generated list of assignments is never an order.
 function discussion(s:string){
-  return /^(how|what|why|where|which|when|who|is|are|does|did|should|would it|can i|can we|could we|explain|discuss|brainstorm|imagine|help me|tell me)\b/.test(s)||
-    /\b(don't|do not|dont|never|not (?:to |yet|ready|now)|no (?:edits|code|changes|build|implementation)|without (?:writing|coding|implementing|building|changing)|hold off|hold on|wait|before (?:you |we )?(?:build|implement)|plan only|just plan|only plan|not sure|hypothetical|pretend)\b/.test(s);
+  const text=s.replace(/\bhold on (?=(?:the |a |her |his |their )?(?:face|shot|reaction|close[- ]?up|frame|panel)\b)/g,'linger on ');
+  return /^(how|what|why|where|which|when|who|is|are|does|did|should|would it|can i|can we|could we|explain|discuss|brainstorm|imagine|help me|tell me)\b/.test(text)||
+    /\b(don't|do not|dont|never|not (?:to |yet|ready|now)|no (?:edits|code|changes|build|implementation)|without (?:writing|coding|implementing|building|changing)|hold off|hold on|wait|before (?:you |we )?(?:build|implement)|plan only|just plan|only plan|not sure|hypothetical|pretend)\b/.test(text);
 }
 function indirect(s:string){
   return /["“”\x60<>]|(?:^|\s)>\s|\b(if|unless|until|instead of|whether|example|quote|prompt|said|asked|suppose|imagine|consider|discuss|explain|think about|status|suggestions?|should we|could we|can we|hold off|not now|let me know|idle|on standby|on hold)\b/.test(s);
@@ -132,7 +135,8 @@ export function reuseCurrentBuild(input:string){
 
 export function intent(message:string):Intent {
   const s=normalize(message);
-  if(staffingOrder(s))return 'resume';
+  const cinematic=sceneDirective(s)==='include';
+  if(!cinematic&&staffingOrder(s))return 'resume';
   const plan=/\b(plan (?:a |an |the |my |our |this )?(?:first |playable )?(?:prototype|poc|game|build|vertical slice|demo)|(?:make|create|give me|draft|write|show me) (?:a |an |the )?(?:\w+ ){0,2}plan|plan only|just plan|only plan)\b/.test(s);
   if(discussion(s))return plan&&!/^(how|what|why|when|which|should|could we|can we)\b/.test(s)?'plan':'chat';
   const command=directCommand(s);
@@ -142,6 +146,7 @@ export function intent(message:string):Intent {
   if(/^(?:resume|continue|finish|complete|run|execute|start) (?:with )?(?:(?:the|this|that|our|my|your) )?(?:rest of the )?(?:build|prototype|plan|remaining tasks|next steps|implementation|game|poc|steps)\b/.test(command)&&!indirect(s))return 'resume';
   if(/^(?:plan|design|draft|outline|describe|suggest|pitch|give me ideas|think|expand|help)\b/.test(command)&&!/\band (?:then )?(?:build|implement|code)\b/.test(command))return plan?'plan':'chat';
   if(/^(?:test|playtest|qa|run (?:a )?(?:playtest|qa))\b/.test(command))return 'test';
+  if(cinematic&&!indirect(s)&&/^(?:spin up|start|hire|assign|bring in|add|create|make|revise|include|implement|build|produce|generate|draw|storyboard)\b/.test(command))return 'build';
   if(!plan&&(/^(?:resume|continue|proceed|go ahead|do it|carry on|keep going|start building)(?: please| now)?$/.test(command)||/^let'?s go[!.]*$/.test(s)||constructionOrder(s)))return 'resume';
   // A direct edit can start production. Questions and edits to design prose stay in discussion.
   if(/^(?:polish|improve|refine|tune|optimi[sz]e|balance|rebalance|smooth out|clean up|speed up|repair|debug|extend|rework|adjust|update|revise)\s+\S/.test(command)){

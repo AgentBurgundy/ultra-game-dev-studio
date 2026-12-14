@@ -30,11 +30,13 @@ const portraits:Record<string,string[]>={
  review:['......wwww','....wwccccww','...wccccccccw','..wccccccccccs','..ccssccccsscs','.ccswwsccswwscc','.ccsw#sccs#wscc','.ccs##sccs##scc','.cccssccccssccc','.scccccyycccccs','..swwccyyccwws','..cswwwccwwwsc','.cccswwwwwwsccc','..ssscssccscss','....sss..sss']
 };
 
+const costumes:Record<string,string>={narrative:'import','cinematic-director':'orchestrator',storyboard:'concept',
+  cinematography:'post-process','cinematic-animation':'animation','cinematic-engineering':'technical-art'};
 export const Portrait=memo(function Portrait({role,size=44}:{role:string;size?:number}){
  const color=roleOf(role).color;
  const shades:Record<string,string>={w:'#fff4f4',c:role==='ninja'?'#9181dc':color,s:'color-mix(in srgb,'+(role==='ninja'?'#574ea2':color)+' 55%,#302356)',y:'#ffc661','#':'#130e27',m:'#5af6ff',r:'#ff6889',p:'#c12967'};
  const paths:Record<string,string>={};
- (portraits[role]??portraits.code).forEach((row,y)=>[...row].forEach((p,x)=>{
+ (portraits[costumes[role]??role]??portraits.code).forEach((row,y)=>[...row].forEach((p,x)=>{
    if(p!=='.')paths[p]=(paths[p]??'')+'M'+x+' '+y+'h1v1h-1z';
  }));
  return <svg width={size} height={size} viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true" data-role={role} className="portrait">

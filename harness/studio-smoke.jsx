@@ -16,6 +16,7 @@ import {DirectorChat} from '../ui/src/DirectorChat';
 import {ActivityPane,ActivityDetails} from '../ui/src/AgentActivity';
 import {activity,activityReply,duration,noteText} from '../ui/src/activity';
 import {DirectorAssets,ProjectFiles} from '../ui/src/DirectorAssets';
+import {Cinematics} from '../ui/src/SceneRoom';
 import {QuickFind} from '../ui/src/QuickFind';
 import {useDirector} from '../ui/src/useDirector';
 import {useBuilds} from '../ui/src/useBuilds';
@@ -123,6 +124,11 @@ const finished={...stub,board:{rows:[job,qa]},get:()=>({complete:true,links:{0:4
 const review=render(<DirectorPlan inChat prepare={()=>{}} showFrames={()=>{}} job={job} builds={finished}/>);
 assert.ok(review.includes('Needs fixes')&&review.includes('Draft fixes')&&review.includes('Full report')&&review.includes('Screenshots')&&review.includes('Show assignments')&&!review.includes('More details'));
 const gallery=render(<DirectorAssets id={14} index={index} tests gallery={{task:44,plan:42}}/>);
+assert.match(render(<Cinematics id={14} index={index}/>),/Draft a storyboard request/);
+const timed=render(<Cinematics id={14} index={{entries:[{kind:'Image',bytes:99,path:'Cinematics/plan-5/Storyboard/shot-001.png'}]}}/>);
+assert.match(timed,/Timed storyboard/);
+assert.match(timed,/Shot 1 notes/);
+assert.match(timed,/Draft shot revision/);
 assert.ok(gallery.includes('frame-01.png')&&gallery.includes('Playtest #44'));
 const files=render(<ProjectFiles id={14} mode="files" index={index} target="Assets/Jump.cs"/>);
 assert.ok(files.includes('Jump.cs')&&files.includes('Copy path'));
@@ -213,9 +219,11 @@ async function rigScenario(mode){
 }
 
 async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=[],attachments=[]){
-  const local={...index,profile:{...index.profile,markers:['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json']}};
+  const local={...index,entries:[...index.entries],profile:{...index.profile,markers:['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json']}};
   const rows=[];
   const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
+    const file={narrative:'script.json','cinematic-director':'shots.json',storyboard:'shot-001.png',cinematography:'Shots.playable','cinematic-animation':'Turn.anim','cinematic-engineering':'Intro.cs'}[spec.role];
+    if(file)local.entries.push({path:spec.scope+'/'+file,kind:'Cinematic',bytes:320});
     const j={id:rows.length+1,started:1,status:'review',reply:spec.role==='orchestrator'?JSON.stringify({tasks}):spec.role==='review'?'PASS: loop and retry tested':'done',approvals:[],models:[],spec};
     rows.unshift(j);return j;
   }};
@@ -226,7 +234,10 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
       assert.deepEqual(args.attachments,[{name:'levels.md',data:'SGVsbG8='}]);
       return ['StudioInputs/levels.md'];
     }
-    assert.ok(cmd==='inspect_game'||cmd==='latest_build');
+      if(cmd==='read_source'&&args.path.endsWith('/Script/script.json'))return '{"beats":["Reveal"]}';
+      if(cmd==='read_source'&&args.path.endsWith('/Direction/shots.json'))return '{"shots":[{"id":"shot-001","caption":"Reveal","seconds":3}]}';
+      if(cmd==='read_asset'&&args.path.endsWith('/Storyboard/shot-001.png'))return new Uint8Array([1,2,3]).buffer;
+      assert.ok(cmd==='inspect_game'||cmd==='latest_build');
     return cmd==='inspect_game'?local:player?{kind:'Windows',path:player}:{kind:'Unity project',path:'ProjectSettings/ProjectVersion.txt'};
   }}}};
   let team;
@@ -246,6 +257,17 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
 (async()=>{
   for(const mode of ['upgrade','restart','auto','stale','damaged','partial','repeat'])await rigScenario(mode);
   const tasks=[{role:'review',scope:'',goal:'Check the level.'}];
+    globalThis.createImageBitmap=async()=>({width:512,height:288,close(){}});
+    const proposed=[{role:'storyboard',scope:'art',goal:'Draw the intro.'},{role:'code',scope:'Assets/Jump.cs',goal:'Integrate the scene.'},...tasks];
+    const regular=await runScenario('build','Update the first playable with cinematic lighting.',proposed);
+    assert.deepEqual(regular.map(s=>s.role),['orchestrator','code','review']);
+    assert.match(regular[1].prompt,/Cinematics are out of scope/);
+    const draft=await runScenario('build','Create a storyboard only for the opening.',proposed);
+    assert.deepEqual(draft.map(s=>s.role),['orchestrator','narrative','cinematic-director','storyboard']);
+    const movie=await runScenario('build','Add a skippable opening cutscene.',proposed);
+    assert.deepEqual(movie.map(s=>s.role),['orchestrator','narrative','cinematic-director','storyboard','cinematography','cinematic-animation','cinematic-engineering','code','review']);
+    assert.match(movie.at(-1).prompt,/late skip/);
+    delete globalThis.createImageBitmap;
   const test=await runScenario('test',nextSteps[2][2],tasks);
   assert.deepEqual(test.map(s=>s.role),['orchestrator','review']);
   assert.ok(test[1].prompt.includes('Builds/Snow.exe'));

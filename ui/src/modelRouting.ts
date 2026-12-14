@@ -52,8 +52,8 @@ export function providers(agents:AgentStatus[],live:Record<string,ConnectInfo>,r
 // not comparisons of version numbers across vendors or a quality benchmark.
 function quality(role:string,p:Provider,model:string){
   const text=(model+' '+(p.hints[model]||'')).toLowerCase().replace(/[_-]/g,' ');
-  const visual=['concept','textures','branding','materials'].includes(role);
-  const programming=['code','integration','technical-art','performance','netcode','shaders','post-process'].includes(role);
+  const visual=['concept','textures','branding','materials','storyboard'].includes(role);
+  const programming=['code','integration','technical-art','performance','netcode','shaders','post-process','cinematic-engineering'].includes(role);
   const reasons:string[]=[];
   let score=0;
   function add(weight:number,why:string){score+=weight;reasons.push(why)}

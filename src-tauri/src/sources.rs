@@ -12,10 +12,24 @@ pub(crate) fn source(path: &Path) -> bool {
         "lua"|"luau"|"cs"|"js"|"jsx"|"ts"|"tsx"|"mjs"|"glsl"|"vert"|"frag"|"shader"|"hlsl"|"wgsl"|"rs")
 }
 
+// Only the two project-relative handoffs produced by the scene team are
+// readable as JSON. Never allow arbitrary project configuration or credentials.
+pub(crate) fn cinematic_document(path: &Path) -> bool {
+    let Some(name) = path.to_str() else { return false };
+    let clean = name.replace('\\', "/");
+    let mut parts = clean.split('/');
+    matches!(parts.next(), Some("Cinematics"))
+        && parts.next().and_then(|p| p.strip_prefix("plan-"))
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+        && matches!((parts.next(), parts.next(), parts.next()),
+            (Some("Script"), Some("script.json"), None) |
+            (Some("Direction"), Some("shots.json"), None))
+}
+
 // The web entry point and stylesheets are displayable as plain text.
 // Keep the patch application allowlist (source) separate.
 pub(crate) fn preview_text(path: &Path) -> bool {
-    source(path) || matches!(path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase().as_str(),
+    source(path) || cinematic_document(path) || matches!(path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase().as_str(),
         "html" | "css")
 }
 
@@ -55,8 +69,9 @@ pub fn scan(root:&Path) -> Result<(Vec<(String,u64,Option<u64>)>,bool),String> {
             if meta.is_dir() && depth>=14 {truncated=true;continue;}
             if meta.is_dir() {
                 dirs.push_back((path,depth+1));
-            } else if meta.is_file() && (source(&path)||crate::workspace::kind(&path).is_some()) {
+            } else if meta.is_file() {
                 if let Ok(rel)=path.strip_prefix(root) {
+                    if crate::workspace::kind(rel).is_none() {continue;}
                     let modified=meta.modified().ok().and_then(|t|t.duration_since(std::time::UNIX_EPOCH).ok()).map(|t|t.as_secs());
                     files.push((rel.to_string_lossy().replace('\\',"/"),meta.len(),modified));
                 }
@@ -90,6 +105,25 @@ pub fn read(root:&Path, rel:&str) -> Result<String,String> {
         .read_to_string(&mut text).map_err(|_|"Cannot read file as UTF-8.")?;
     if text.len()>MAX_FILE_BYTES || text.contains('\0') {return Err("Choose a text file up to 256 KB.".into());}
     Ok(text)
+}
+
+#[test]
+fn cinematic_handoffs_are_read_only_and_scoped() {
+    let root=std::env::temp_dir().join(format!("studio-boards-{}",std::process::id()));
+    let dir=root.join("Cinematics/plan-7/Direction");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("shots.json"),"[]").unwrap();
+    fs::write(dir.join("other.json"),"{}").unwrap();
+    let rel="Cinematics/plan-7/Direction/shots.json";
+    assert_eq!(list(&root).unwrap(),vec![rel]);
+    assert_eq!(read(&root,rel).unwrap(),"[]");
+    assert!(!source(Path::new(rel)));
+    assert!(preview_text(Path::new("Cinematics/plan-2/Script/script.json")));
+    for p in ["Cinematics/plan-7/Direction/other.json","settings.json","Cinematics/plan-x/Direction/shots.json","Cinematics/plan-7/../shots.json"] {
+        assert!(!preview_text(Path::new(p)));
+        assert!(read(&root,p).is_err());
+    }
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

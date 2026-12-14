@@ -1,5 +1,6 @@
 // node --experimental-strip-types --test harness/director.test.mjs
 import './crew-cases.mjs';
+import './cinematic-cases.mjs';
 import './planning-cases.mjs';
 import './iteration-cases.mjs';
 import './studio-smoke.mjs';

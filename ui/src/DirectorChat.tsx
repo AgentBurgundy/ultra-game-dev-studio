@@ -22,6 +22,7 @@ import {Icon,ICONS} from './kit';
 import {Markdown} from './markdown';
 import type {ConnectInfo,Project} from './types';
 import './director-chat.css';
+import {Cinematics} from './SceneRoom';
 
 const starters=[
   ['Expand my idea','Help me expand this idea into a game. Give me two distinct directions and recommend the stronger one. My idea is '],
@@ -69,7 +70,8 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const stick=useRef(true);
   const {lines,draft}=d.thread;
   const actual=buildEngine(engine,details.planning,detected);
-  const options=Array.from(new Set([...(d.session?.models||[]),...(models[d.provider]?.models||[]),d.thread.model].filter(Boolean)));
+  const options=Array.from(new Set(d.session?.models??models[d.provider]?.models??[]));
+  const unavailable=!!d.thread.model&&!options.includes(d.thread.model);
   const review=builds.pending;
   const current=builds.active?builds.board.rows.find(j=>j.id===builds.active!.id):review??builds.paused;
   const specialists=builds.board.running;
@@ -279,8 +281,9 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
               {!d.selected&&<option value={d.provider} disabled>{scanning?'Scanning…':'Choose provider'}</option>}
               {d.available.map(a=><option key={a.id} value={a.id}>{a.name}{a.auth==='signed out'?' · Signed out':''}</option>)}
             </select>
-            {options.length>0&&<select aria-label="Director model" disabled={d.busy} value={d.thread.model} onChange={e=>void d.choose(d.provider,e.target.value)}>
+            {(options.length>0||unavailable)&&<select aria-label="Director model" disabled={d.busy} value={d.thread.model} onChange={e=>void d.choose(d.provider,e.target.value)}>
               <option value="">{!d.thread.model&&(d.session?.current_model||models[d.provider]?.current_model)||'Provider default'}</option>
+              {unavailable&&<option disabled value={d.thread.model}>{d.thread.model} · {options.length?'Unavailable':'Unverified'}</option>}
               {options.map(m=><option value={m} key={m}>{m}</option>)}
             </select>}
             {d.phase==='thinking'?<button className="stop" onClick={()=>void d.disconnect()}>Stop</button>:
@@ -299,13 +302,14 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
       </>}
     </div>
     {open&&<aside className="game-details" aria-label="Game details">
-      <div className="details-heading"><Glyph name={pane==='Details'?'details':pane==='Assets'?'files':'verify'} size={20}/><h2>{pane==='Activity'?'Agent activity':pane==='Models'?'Team models':pane==='Details'?'Game details':pane==='Assets'?'Project assets':'Playtest gallery'}</h2>
+      <div className="details-heading"><Glyph name={pane==='Details'?'details':pane==='Assets'||pane==='Cinematics'?'files':'verify'} size={20}/><h2>{pane==='Activity'?'Agent activity':pane==='Models'?'Team models':pane==='Details'?'Game details':pane==='Assets'?'Project assets':pane==='Cinematics'?pane:'Playtest gallery'}</h2>
         <button className="iconbtn" aria-label="Hide game details" title="Hide game details" onClick={()=>toggle(false)}><Icon d={panelIcon} size={17}/></button>
       </div>
-      <div className="director-tabs">{(project?['Details','Activity','Models','Assets','Playtests']:['Details','Models']).map(label=><button key={label} aria-pressed={pane===label} onClick={()=>{setGallery(undefined);setPane(label);if(label==='Activity')setWatch(undefined)}}>
+      <div className={project?'director-tabs project-tabs':'director-tabs'}>{(project?['Details','Activity','Models','Assets','Cinematics','Playtests']:['Details','Models']).map(label=><button key={label} aria-pressed={pane===label} onClick={()=>{setGallery(undefined);setPane(label);if(label==='Activity')setWatch(undefined)}}>
         {label}{label==='Assets'&&fileCount>0&&<small>{fileCount}</small>}{label==='Playtests'&&captures.length>0&&<small>{captures.length}</small>}
       </button>)}</div>
-      {pane==='Activity'?<ActivityPane key={watch} running={specialists} rows={builds.board.rows} selected={watch} choose={showActivity}/>:
+      {pane==='Cinematics'&&project?<Cinematics key={id} id={id} index={index} refresh={refresh} ask={prepare}/>:
+       pane==='Activity'?<ActivityPane key={watch} running={specialists} rows={builds.board.rows} selected={watch} choose={showActivity}/>:
        pane==='Models'?<TeamModels id={id} connect={project?connectModels:undefined} providers={builds.catalog(d.provider)} director={{agent:d.provider,model:d.thread.model||null}}/>:project&&pane!=='Details'?<DirectorAssets key={pane+(gallery?.task??'')} gallery={gallery} id={id} index={index} tests={pane==='Playtests'} testing={testing} refresh={refresh} ask={prepare}/>:<><div className="details-scroll">
         {project&&<ProvidedArt id={id} paths={d.provided} busy={d.busy} remove={d.unpin} attach={d.attach}/>}
         {project?<Artwork art={art} working={working} create={()=>assign(brandDraft(title,lines,d.provider))}/>:<div className="concept-note"><Portrait role="concept" size={31}/>Create a project to save your game files and start making concept art.</div>}

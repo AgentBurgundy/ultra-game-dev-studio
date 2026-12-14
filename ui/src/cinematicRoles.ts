@@ -1,0 +1,22 @@
+// Shared by the specialist roster, coordinated builds and Prompt Studio.
+export const cinematicRoles=[
+  {id:'narrative',name:'Narrative designer',hint:'Story beats & dialogue',color:'#f2b1d4',effort:'high',
+    example:'Write the short opening scene where the courier recognizes a familiar distress signal.',
+    rule:'Read the project lore and current level first. State what the player understands before and after the beat, the trigger and the first action on return. Tell the story through a visible choice, consequence and a playable lead-in. Use character-specific dialogue only where action falls short. Budget silence and subtitle reading time. Supply stable line IDs, speaker, text, timing and accessibility cues. Preserve branches, saved decisions and character continuity.'},
+  {id:'cinematic-director',name:'Cinematic director',hint:'Pacing & shot lists',color:'#c5abff',effort:'high',
+    example:'Direct the first encounter with the stranded pilot in three readable shots.',
+    rule:'Translate the script into the fewest shots that land the reveal. For each shot specify subject, change, duration in seconds, composition, lens or field of view, camera path, blocking, eyelines, lighting, dialogue IDs, audio cue and motivated transition. Maintain screen direction and prop continuity. Sum the timing, mark the playable handoff and call out missing assets. Favor the existing location and cast. Provide a reduced-motion alternative.'},
+  {id:'storyboard',name:'Storyboard artist',hint:'Panels & timed previews',color:'#ffc789',effort:'high',
+    example:'Board the rooftop reveal from the courier’s point of view using the approved character sheet.',
+    rule:'Use an available, authorized 2D image generator and approved references to create a distinct widescreen panel for each shot. Keep costume, scale, location geography, screen axis, silhouette and lighting consistent. Stage the focus clearly at thumbnail size. Keep captions outside the art. Deliver individual PNGs with stable shot IDs. Review them as a timed animatic for continuity and readability. Report BLOCKED if image generation is unavailable. Never substitute a prompt, placeholder or reused still for a missing panel.'},
+  {id:'cinematography',name:'Cinematographer',hint:'Cameras & lighting',color:'#83dce6',effort:'high',
+    example:'Stage a gentle push in as the tower lights come back on and match the gameplay camera.',
+    rule:'Block camera and lighting cues from the timed panels in the real level. Specify transforms, easing, focus, framing, lens, safe area and blend points. Motivate every move. Test aspect ratios, occlusion, near clipping and discontinuities across cuts. Keep the subject readable with the existing lighting budget. Deliver reusable camera tracks and reduced-motion framing with a clean blend back to the gameplay view.'},
+  {id:'cinematic-animation',name:'Cinematic animator',hint:'Performance & staging',color:'#ed9b97',effort:'high',
+    example:'Animate a silent recognition, weight shift and turn into the first playable stride.',
+    rule:'Inspect the actual character rig or sprite frames and shot timing. Block strong key poses and readable eye lines, then refine weight transfer, contacts, expression, secondary motion and dialogue sync where supported. Match action across cuts. Reuse existing clips when appropriate. Deliver editable, engine-compatible performance tracks with stable bindings. Scrub transitions for sliding, clipping and discontinuities, including entry from and return to live movement.'},
+  {id:'cinematic-engineering',name:'Cinematic engineer',hint:'Sequences & playback',color:'#91d7bd',effort:'high',
+    example:'Implement a skippable in-engine boss introduction that safely returns control to the player.',
+    rule:'Build an engine-native sequence from the timed boards, camera and performance tracks. Use existing tools and versions. In Unity prefer installed Timeline and Cinemachine where appropriate. In Roblox scope camera changes to the client and keep progression server-owned. In a browser use the existing game clock. Synchronize subtitles, audio, lighting and accessibility options. Provide a discoverable skip. Make completion idempotent and restore camera, controls, HUD, audio and time on every exit, including interruption, restart and load. Document triggers and verify playing, skipping and replaying the scene.'},
+];
+export const cinematicIds=cinematicRoles.map(role=>role.id);

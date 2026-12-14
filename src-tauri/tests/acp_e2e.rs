@@ -347,6 +347,57 @@ async fn codex_selects_read_only_from_grouped_modes() {
 }
 
 #[tokio::test]
+async fn model_routes_match_the_current_session_catalog() {
+    let dir = workdir("model-routing");
+    let log = dir.join("requests.log");
+    let cfg = write_config(&dir, json!({
+        "log": log, "models":["first","second","both"],
+        "nativeModels":["first","both","third[high]"],"rejectConfigValues":["first","both"]
+    }));
+    let mgr = AcpManager::default();
+    let (sink, _rx) = recorder();
+    let mut o = opts(1, "C:/work", agent_command(&cfg));
+    o.model = Some("first".into());
+    let info = connect_ok(&mgr, sink, o).await;
+    assert_eq!(info.current_model.as_deref(),Some("first"));
+    assert!(requests(&read_log(&log), "session/set_config_option").is_empty());
+    assert!(mgr.set_config("model","stale").await.unwrap_err().contains("did not offer"));
+    mgr.set_config("model","third[high]").await.unwrap();
+    assert!(requests(&read_log(&log), "session/set_config_option").is_empty());
+    mgr.set_config("model","second").await.unwrap();
+    mgr.set_config("model","both").await.unwrap();
+    let events = read_log(&log);
+    let sent = requests(&events,"session/set_model");
+    assert_eq!(sent.len(),2);
+    assert_eq!(sent[0]["params"]["modelId"],"third[high]");
+    assert_eq!(sent[1]["params"]["modelId"],"both");
+    assert!(requests(&events,"session/prompt").is_empty());
+    mgr.disconnect().await.unwrap();
+}
+
+#[tokio::test]
+async fn model_selector_uses_advertised_key_and_checks_confirmation() {
+    for ignore in [false, true] {
+        let dir = workdir(if ignore {"ignored-selection"} else {"typed-selection"});
+        let cfg = write_config(&dir, json!({
+            "models":["first","second"],"nativeModels":["first"],
+            "modelKey":"engine_model","typedSelector":true,"ignoreModel":ignore
+        }));
+        let mgr = AcpManager::default();
+        let (sink, _rx) = recorder();
+        let mut o = opts(1, "C:/work", agent_command(&cfg));
+        o.model = Some("second".into());
+        let result = mgr.connect(sink,o).await;
+        if ignore {
+            assert!(result.err().unwrap().contains("different model"));
+        } else {
+            assert_eq!(result.unwrap().current_model.as_deref(), Some("second"));
+            mgr.disconnect().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
 async fn config_is_applied_model_first() {
     let dir = workdir("config-order");
     let log_path = dir.join("agent.log");

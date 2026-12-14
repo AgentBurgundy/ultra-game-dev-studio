@@ -96,6 +96,15 @@ Choose **Import game** and select the source folder. **Local scan only** opens t
 
 For example, try *Polish the rooftop landing. Keep the jump arc and controls. Compare the landing before and after, then test the checkpoint and retry.* Or try *Add a second rooftop level with a moving train. Keep level one intact and test the transition in both directions.*
 
+## Add cinematics when you're ready
+
+The Director skips cutscenes in prototypes and first builds by default. You can opt in under **First playable build** in the game plan, or ask for a specific sequence in chat. Cinematic lighting, a camera style and a request for the whole team leave cutscene production off.
+
+- **“Create a storyboard only for the opening.”** The narrative designer scripts the beat, the cinematic director times the shots and the storyboard artist makes a panel for each one. This requires a connected agent with image generation.
+- **“Add a skippable introduction cutscene for the new level.”** The cinematographer and cinematic animator work from the boards. The cinematic engineer coordinates playback, captions and sound. Integration and QA check skipping, replay and the return to gameplay.
+
+Open **Director → Cinematics** to play timed panels, save notes per shot and draft revisions. Once the board works, choose **Draft implementation from board** to reuse it. You can edit every draft before sending. Use the playable build to check the final scene.
+
 ## Meet the crew
 
 <img src="docs/brand/crew.png" width="100%" alt="The 22 pixel portraits of the Director, artists, engineers, designers and playtester">

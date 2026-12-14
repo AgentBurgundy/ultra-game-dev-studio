@@ -52,11 +52,11 @@ for (const c of CATEGORIES) {
     if (r.negative !== null) {
       lines.push('', 'Negative prompt: `' + r.negative + '`', '', r.negativeNote);
     }
-    lines.push('', 'From the docs:', '');
+    if (r.notes.length) lines.push('', 'From the docs:', '');
     for (const n of r.notes) lines.push('- ' + n);
     lines.push('', 'Studio rules:', '');
     for (const t of r.tips) lines.push('- ' + t);
-    lines.push('', 'Sources:', '');
+    if (r.sources.length) lines.push('', 'Sources:', '');
     for (const s of r.sources) lines.push('- ' + s.label + ': ' + s.url);
     lines.push('');
   }

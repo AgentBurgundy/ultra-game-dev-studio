@@ -325,7 +325,9 @@ struct Conn {
     alive: Arc<AtomicBool>,
     next_id: u64,
     in_turn: Arc<AtomicBool>,
-    native_model: bool,
+    model_config: Option<String>,
+    config_models: Vec<String>,
+    native_models: Vec<String>,
     prompt_caps: Value,
     session_id: String,
     agent_info: Value,
@@ -408,6 +410,11 @@ fn choices(settings:&Value,key:&str)->Vec<String>{
     result
 }
 
+fn model_setting(settings: &Value) -> Option<&Value> {
+    setting(settings, "model").or_else(|| settings.as_array()?.iter()
+        .find(|o| o["category"] == "model" && o["id"].is_string() && o["type"] == "select"))
+}
+
 // OpenCode can return every provider in the user's account. Never let its
 // default, a stale override or an interactive model switch cross providers.
 fn pin_models(models:&mut Vec<String>,server:Option<&crate::ollama::Server>,requested:Option<&str>,current:Option<&str>)->Result<String,String>{
@@ -425,13 +432,57 @@ fn pin_models(models:&mut Vec<String>,server:Option<&crate::ollama::Server>,requ
 }
 
 fn check_selected(settings:&Value,model:&str)->Result<(),String>{
-    if let Some(actual)=setting(settings,"model").and_then(|s|s["currentValue"].as_str()) {
+    if let Some(actual)=model_setting(settings).and_then(|s|s["currentValue"].as_str()) {
         if actual!=model{return Err("OpenCode selected a different model. Reconnect and check your provider settings.".into())}
     }
     Ok(())
 }
 
 impl AcpManager {
+    // Native model IDs (sometimes including effort) and select values are
+    // different namespaces. Never guess an alias or switch providers on error.
+    async fn select_model(conn: &mut Conn, value: &str) -> Result<Value, String> {
+        if conn.model.as_deref() == Some(value) {
+            return Ok(Value::Null);
+        }
+        let native = conn.native_models.iter().any(|m| m == value);
+        let config = conn.model_config.clone().filter(|_| conn.config_models.iter().any(|m| m == value));
+        let agent = &conn.agent_id;
+        if !native && config.is_none() {
+            return Err(format!("{agent} did not offer “{value}” for this session. Refresh AI providers and choose an available model or Provider default."));
+        }
+        let session = conn.session_id.clone();
+        let invalid = |err: &str| err.contains("\"code\":-32602") || err.contains("\"code\":-32601");
+        let result = if let Some(id) = config {
+            let mut params = json!({"sessionId":session,"configId":id,"value":value});
+            let mut response = Self::call(conn, "session/set_config_option", params.clone()).await;
+            // Some adapters require an explicit selector type, older ones reject it.
+            if response.as_ref().is_err_and(|e| e.contains("\"code\":-32602")) {
+                params["type"] = json!("select");
+                response = Self::call(conn, "session/set_config_option", params).await;
+            }
+            if native && response.as_ref().is_err_and(|e| invalid(e)) {
+                Self::call(conn, "session/set_model", json!({"sessionId":session,"modelId":value})).await
+            } else {
+                response
+            }
+        } else {
+            Self::call(conn, "session/set_model", json!({"sessionId":session,"modelId":value})).await
+        };
+        let reply = result.map_err(|e| if invalid(&e) {
+            format!("{} rejected “{value}”. Refresh AI providers and choose another model or Provider default.", conn.agent_id)
+        } else { e })?;
+        let selected = model_setting(&reply["configOptions"]).and_then(|o| o["currentValue"].as_str())
+            .or_else(|| reply["currentModelId"].as_str());
+        if selected.is_some_and(|actual| actual != value) {
+            conn.alive.store(false, Ordering::SeqCst);
+            let _ = conn.child.kill().await;
+            return Err(format!("{} selected a different model than “{value}”. Reconnect and check the provider selection.",conn.agent_id));
+        }
+        conn.model = Some(value.to_owned());
+        Ok(reply)
+    }
+
     pub async fn connected_to(&self,project:i64)->bool {
         self.conn.lock().await.as_ref().is_some_and(|c|c.project_id==project && c.alive.load(Ordering::SeqCst))
     }
@@ -652,7 +703,9 @@ impl AcpManager {
             child,
             _tree: tree,
             in_turn: Arc::new(AtomicBool::new(false)),
-            native_model: false,
+            model_config: None,
+            native_models: Vec::new(),
+            config_models: Vec::new(),
             prompt_caps: Value::Null,
             outbound,
             pending,
@@ -704,7 +757,10 @@ impl AcpManager {
         }
 
         conn.model = sess.pointer("/models/currentModelId").and_then(Value::as_str).map(String::from);
-        if let Some(option) = settings.as_array().and_then(|a| a.iter().find(|x| x["id"]=="model")) {
+        conn.native_models = models.clone();
+        if let Some(option) = model_setting(&settings) {
+            conn.model_config = option["id"].as_str().map(String::from);
+            collect_values(&option["options"], &mut conn.config_models);
             collect_values(&option["options"], &mut models);
             if let Some(m) = option["currentValue"].as_str() { conn.model=Some(m.into()); }
         }
@@ -719,8 +775,6 @@ impl AcpManager {
             .into_iter().find(|id| supports(id)).unwrap_or("thinkingEffort");
         let mode_config = supports(mode_key) || opts.agent_id == "mcode";
         let effort_config = supports(effort_key) || opts.agent_id == "mcode";
-        let use_native_model = !supports("model") && sess.get("models").is_some();
-        conn.native_model = use_native_model;
         // Order matters: changing the model resets effort and context window to
         // that model's defaults, so model must be applied first.
         let mut applied = Vec::new();
@@ -815,8 +869,8 @@ impl AcpManager {
             } else if config_id == effort_key && !effort_config && setting(&settings,effort_key).is_none() {
                 warnings.push("Effort control unavailable. Using the agent's configured effort.".into());
                 continue;
-            } else if config_id == "model" && use_native_model {
-                Self::call(&mut conn, "session/set_model", json!({"sessionId":sid,"modelId":value})).await
+            } else if config_id == "model" {
+                Self::select_model(&mut conn, &value).await
             } else {
                 Self::call(&mut conn, "session/set_config_option",
                     json!({ "sessionId": sid, "configId": config_id, "value": value })).await
@@ -843,7 +897,6 @@ impl AcpManager {
             match updated {
                 Ok(reply) => {
                     if let Some(options) = reply.get("configOptions") { settings = options.clone(); }
-                    if config_id == "model" { conn.model = Some(value.clone()); }
                     applied.push(format!("{config_id}={value}"));
                 }
                 Err(e) if config_id == mode_key || config_id == "model" => return Err(format!("{config_id} rejected: {e}")),
@@ -853,7 +906,7 @@ impl AcpManager {
 
         if let Some(pinned)=&conn.pinned_models{
             check_selected(&settings,conn.model.as_deref().unwrap_or_default())?;
-            if let Some(option)=settings.as_array_mut().and_then(|opts|opts.iter_mut().find(|o|o["id"]=="model")){
+            if let Some(option)=settings.as_array_mut().and_then(|opts|opts.iter_mut().find(|o|o["id"]=="model"||o["category"]=="model")){
                 option["options"]=Value::Array(pinned.iter().map(|m|json!({"value":m,"name":m})).collect());
             }
         }
@@ -915,17 +968,14 @@ impl AcpManager {
             }
         }
         let sid = conn.session_id.clone();
-        if config_id=="model" && conn.native_model {
-            Self::call(conn,"session/set_model",json!({"sessionId":sid,"modelId":value})).await?;
-            conn.model=Some(value.into());
-            return Ok(vec![format!("model={value}")]);
-        }
-        let res = Self::call(
+        let res = if config_id=="model" {
+            Self::select_model(conn, value).await?
+        } else { Self::call(
             conn,
             "session/set_config_option",
             json!({ "sessionId": sid, "configId": config_id, "value": value }),
         )
-        .await?;
+        .await? };
         if conn.pinned_models.is_some() {
             let expected=if config_id=="model"{value}else{conn.model.as_deref().unwrap_or_default()};
             if let Err(error)=check_selected(&res["configOptions"],expected){
@@ -933,9 +983,6 @@ impl AcpManager {
                 let _=conn.child.kill().await;
                 return Err(error)
             }
-        }
-        if config_id == "model" {
-            conn.model = Some(value.to_string());
         }
         let mut out = Vec::new();
         if let Some(opts) = res.get("configOptions").and_then(|v| v.as_array()) {

@@ -13,8 +13,9 @@ These are the recipes in the Prompt studio of Ultra Game Dev Studio. Each one na
 | Shader | 4 |
 | 2D art | 5 |
 | Code | 5 |
+| Cinematics | 6 |
 
-Total: 22 recipes.
+Total: 28 recipes.
 
 ## 3D model
 
@@ -914,3 +915,167 @@ Sources:
 
 - Anthropic: prompt engineering best practices: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
 - OpenAI: prompt engineering: https://platform.openai.com/docs/guides/prompt-engineering
+
+## Cinematics
+
+### Narrative designer
+
+- For: Studio · Narrative designer
+- Engines: Roblox, Unity, three.js
+- Limit: Keep the scene within its agreed time and shot budget.
+
+Template:
+
+```text
+{{beat}}
+{{timing}}
+{{continuity}}
+{{return}}
+Read the project lore and current level first. State what the player understands before and after the beat, the trigger and the first action on return. Tell the story through a visible choice, consequence and a playable lead-in. Use character-specific dialogue only where action falls short. Budget silence and subtitle reading time. Supply stable line IDs, speaker, text, timing and accessibility cues. Preserve branches, saved decisions and character continuity.
+```
+
+Slots:
+
+- Scene (What changes for the player?): `Write the short opening scene where the courier recognizes a familiar distress signal.`
+- Timing (Duration and shot budget): `Allow eight seconds and at most three shots.`
+- References (Cast, location, engine and art direction): `Match the current level, approved art and existing game assets.`
+- Return to play (Trigger, next action and skip behavior): `On completion or skip, give the player control facing the next objective.`
+
+Studio rules:
+
+- Use the same shot IDs for direction, panels and runtime cues. Check the handoff with audio muted.
+
+### Cinematic director
+
+- For: Studio · Cinematic director
+- Engines: Roblox, Unity, three.js
+- Limit: Keep the scene within its agreed time and shot budget.
+
+Template:
+
+```text
+{{beat}}
+{{timing}}
+{{continuity}}
+{{return}}
+Translate the script into the fewest shots that land the reveal. For each shot specify subject, change, duration in seconds, composition, lens or field of view, camera path, blocking, eyelines, lighting, dialogue IDs, audio cue and motivated transition. Maintain screen direction and prop continuity. Sum the timing, mark the playable handoff and call out missing assets. Favor the existing location and cast. Provide a reduced-motion alternative.
+```
+
+Slots:
+
+- Scene (What changes for the player?): `Direct the first encounter with the stranded pilot in three readable shots.`
+- Timing (Duration and shot budget): `Allow eight seconds and at most three shots.`
+- References (Cast, location, engine and art direction): `Match the current level, approved art and existing game assets.`
+- Return to play (Trigger, next action and skip behavior): `On completion or skip, give the player control facing the next objective.`
+
+Studio rules:
+
+- Use the same shot IDs for direction, panels and runtime cues. Check the handoff with audio muted.
+
+### Storyboard artist
+
+- For: Studio · Storyboard artist
+- Engines: Roblox, Unity, three.js
+- Limit: Keep the scene within its agreed time and shot budget.
+
+Template:
+
+```text
+{{beat}}
+{{timing}}
+{{continuity}}
+{{return}}
+Use an available, authorized 2D image generator and approved references to create a distinct widescreen panel for each shot. Keep costume, scale, location geography, screen axis, silhouette and lighting consistent. Stage the focus clearly at thumbnail size. Keep captions outside the art. Deliver individual PNGs with stable shot IDs. Review them as a timed animatic for continuity and readability. Report BLOCKED if image generation is unavailable. Never substitute a prompt, placeholder or reused still for a missing panel.
+```
+
+Slots:
+
+- Scene (What changes for the player?): `Board the rooftop reveal from the courier’s point of view using the approved character sheet.`
+- Timing (Duration and shot budget): `Allow eight seconds and at most three shots.`
+- References (Cast, location, engine and art direction): `Match the current level, approved art and existing game assets.`
+- Return to play (Trigger, next action and skip behavior): `On completion or skip, give the player control facing the next objective.`
+
+Studio rules:
+
+- Use the same shot IDs for direction, panels and runtime cues. Check the handoff with audio muted.
+
+### Cinematographer
+
+- For: Studio · Cinematographer
+- Engines: Roblox, Unity, three.js
+- Limit: Keep the scene within its agreed time and shot budget.
+
+Template:
+
+```text
+{{beat}}
+{{timing}}
+{{continuity}}
+{{return}}
+Block camera and lighting cues from the timed panels in the real level. Specify transforms, easing, focus, framing, lens, safe area and blend points. Motivate every move. Test aspect ratios, occlusion, near clipping and discontinuities across cuts. Keep the subject readable with the existing lighting budget. Deliver reusable camera tracks and reduced-motion framing with a clean blend back to the gameplay view.
+```
+
+Slots:
+
+- Scene (What changes for the player?): `Stage a gentle push in as the tower lights come back on and match the gameplay camera.`
+- Timing (Duration and shot budget): `Allow eight seconds and at most three shots.`
+- References (Cast, location, engine and art direction): `Match the current level, approved art and existing game assets.`
+- Return to play (Trigger, next action and skip behavior): `On completion or skip, give the player control facing the next objective.`
+
+Studio rules:
+
+- Use the same shot IDs for direction, panels and runtime cues. Check the handoff with audio muted.
+
+### Cinematic animator
+
+- For: Studio · Cinematic animator
+- Engines: Roblox, Unity, three.js
+- Limit: Keep the scene within its agreed time and shot budget.
+
+Template:
+
+```text
+{{beat}}
+{{timing}}
+{{continuity}}
+{{return}}
+Inspect the actual character rig or sprite frames and shot timing. Block strong key poses and readable eye lines, then refine weight transfer, contacts, expression, secondary motion and dialogue sync where supported. Match action across cuts. Reuse existing clips when appropriate. Deliver editable, engine-compatible performance tracks with stable bindings. Scrub transitions for sliding, clipping and discontinuities, including entry from and return to live movement.
+```
+
+Slots:
+
+- Scene (What changes for the player?): `Animate a silent recognition, weight shift and turn into the first playable stride.`
+- Timing (Duration and shot budget): `Allow eight seconds and at most three shots.`
+- References (Cast, location, engine and art direction): `Match the current level, approved art and existing game assets.`
+- Return to play (Trigger, next action and skip behavior): `On completion or skip, give the player control facing the next objective.`
+
+Studio rules:
+
+- Use the same shot IDs for direction, panels and runtime cues. Check the handoff with audio muted.
+
+### Cinematic engineer
+
+- For: Studio · Cinematic engineer
+- Engines: Roblox, Unity, three.js
+- Limit: Keep the scene within its agreed time and shot budget.
+
+Template:
+
+```text
+{{beat}}
+{{timing}}
+{{continuity}}
+{{return}}
+Build an engine-native sequence from the timed boards, camera and performance tracks. Use existing tools and versions. In Unity prefer installed Timeline and Cinemachine where appropriate. In Roblox scope camera changes to the client and keep progression server-owned. In a browser use the existing game clock. Synchronize subtitles, audio, lighting and accessibility options. Provide a discoverable skip. Make completion idempotent and restore camera, controls, HUD, audio and time on every exit, including interruption, restart and load. Document triggers and verify playing, skipping and replaying the scene.
+```
+
+Slots:
+
+- Scene (What changes for the player?): `Implement a skippable in-engine boss introduction that safely returns control to the player.`
+- Timing (Duration and shot budget): `Allow eight seconds and at most three shots.`
+- References (Cast, location, engine and art direction): `Match the current level, approved art and existing game assets.`
+- Return to play (Trigger, next action and skip behavior): `On completion or skip, give the player control facing the next objective.`
+
+Studio rules:
+
+- Use the same shot IDs for direction, panels and runtime cues. Check the handoff with audio muted.

@@ -35,11 +35,11 @@ export function toMarkdown(recipe: Recipe, text: string, negative: string): stri
   if (recipe.negative !== null && negative.trim()) {
     lines.push('## Negative prompt', '', negative.trim(), '');
   }
-  lines.push('## From the docs', '');
+  if (recipe.notes.length) lines.push('## From the docs', '');
   for (const n of recipe.notes) lines.push('- ' + n);
   lines.push('', '## Studio rules', '');
   for (const t of recipe.tips) lines.push('- ' + t);
-  lines.push('', '## Sources', '');
+  if (recipe.sources.length) lines.push('', '## Sources', '');
   for (const s of recipe.sources) lines.push('- ' + s.label + ': ' + s.url);
   lines.push('');
   return lines.join('\n');
@@ -353,7 +353,7 @@ export function PromptStudio({
         </div>
 
         <div className="pnotes">
-          <div className="pnote">
+          {!!(recipe.notes.length || recipe.sources.length) && <div className="pnote">
             <span className="flabel">from the docs</span>
             <ul>
               {recipe.notes.map((n, i) => (
@@ -367,7 +367,7 @@ export function PromptStudio({
                 </span>
               ))}
             </div>
-          </div>
+          </div>}
           <div className="pnote">
             <span className="flabel">studio rules</span>
             <ul>
