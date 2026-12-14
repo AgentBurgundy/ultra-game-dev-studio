@@ -66,6 +66,26 @@ globalThis.localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.
 const project={name:'Snow Day',id:14,path:'/games/snow'};
 const index={profile:{engine:'Unity',markers:[],checks:[]},entries:[{kind:'Scene',bytes:88,path:'Assets/Town.unity'},{kind:'Script',bytes:99,path:'Assets/Jump.cs'},{kind:'Image',bytes:2000,path:'Playtests/Captures/task-44/frame-01.png'}]};
 const builds={board:{rows:[],running:[]}};
+// An older Studio could reject the build system's own C# rules. Reloading
+// a blocked plan must revalidate it without dispatching any work.
+for(const [scope,valid] of [['Source/Snow.Target.cs,Source/Snow/Snow.Build.cs',true],['Source/Snow.Target.cs,Other.cs',false]]){
+  const saved={...job,started:1,spec:{...job.spec,engine:'Unreal',project_id:14,prompt:''},
+    reply:JSON.stringify({tasks:[{role:'code',goal:'Integrate the project.',scope,dependsOn:[]}]})};
+  storage.set('run-plan-14-42-1',JSON.stringify({issue:'This Unreal plan targets a different engine. Use Content, Config and native Source modules or Unreal editor scripts.',links:{}}));
+  function Reopen(){
+    const board={rows:[saved],running:[],launch:()=>assert.fail('Must wait for the developer')};
+    const team=useBuilds(project,board,null,[],{current:{}});
+    const run=team.get(saved);
+    assert.equal(team.paused?.id,42);
+    assert.equal(run.active,false);
+    assert.equal(run.recovered,valid);
+    if(valid)assert.equal(run.issue,'');
+    else assert.match(run.issue,/Other\.cs/);
+    return null;
+  }
+  render(<Reopen/>);
+  storage.delete('run-plan-14-42-1');
+}
 function TestChat({project,index,files=[]}){
  const director=useDirector(project,[{id:'codex',name:'Demo',installed:true,auth:'signed in'}],()=>{},builds,index);
  return <DirectorChat project={project} builds={builds} director={{...director,files}} index={index} art={{picks:{},images:[]}} detected="Unity" models={{}}/>;
@@ -131,7 +151,9 @@ assert.ok(pinned.includes('Your concept art')&&pinned.includes('Unpin hero.png')
 assert.ok(!render(<TestChat project={null} index={null}/>).includes('1 pinned reference'));
 storage.delete('provided-14');
 assert.ok(home.includes('Add a level')&&home.includes('Polish gameplay')&&home.includes('Playtest gallery')&&!home.includes('Surprise me'));
-assert.ok(render(<TestChat project={null} index={null}/>).includes('Expand my idea'));
+const newGameChat=render(<TestChat project={null} index={null}/>);
+assert.ok(newGameChat.includes('What should players do in your game?')&&newGameChat.includes('Guide me'));
+assert.ok(newGameChat.includes('Choose folder')&&!newGameChat.includes('Create project'));
 storage.set('director-draft-14','Fix the landing animation');
 assert.ok(render(<TestChat project={project} index={index}/>).includes('Update game'));
 storage.set('chat-only-14','yes');
@@ -356,8 +378,10 @@ async function designScenario(){
   delete globalThis.createImageBitmap;
 }
 import {assetDraft} from '../ui/src/assetInstall.ts';
+import {motionDraft,motionPacks,motionPath} from '../ui/src/motionLibraryData.ts';
 async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=[],attachments=[],lines=[]){
   const local={...index,entries:[...index.entries],profile:{...index.profile,markers:['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json']}};
+  if(request.includes('Recipe · motion-clip'))local.entries.push({kind:'GLB',path:motionPath(motionPacks[0]),bytes:motionPacks[0].bytes});
   const rows=[];
   const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
     if(spec.role==='animation'&&spec.scope.startsWith('Assets/Animations/'))
@@ -368,6 +392,12 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
     rows.unshift(j);return j;
   }};
   globalThis.window={__TAURI__:{core:{invoke:async(cmd,args)=>{
+    if(cmd==='install_motion'){
+      assert.equal(args.projectId,14);
+      assert.equal(args.packId,motionPacks[0].id);
+      assert.equal(rows.length,0,'verify source before planner dispatch');
+      return {path:motionPath(motionPacks[0]),reused:true};
+    }
     if(cmd==='save_inputs'){
       assert.equal(args.projectId,14);
       assert.equal(args.art,false);
@@ -424,6 +454,18 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   await designScenario();
   for(const mode of ['upgrade','restart','auto','stale','damaged','partial','repeat'])await rigScenario(mode);
   const tasks=[{role:'review',scope:'',goal:'Check the level.'}];
+  const library=motionPacks[0];
+  for(const input of [motionDraft(library,'Sprint_Loop',motionPath(library)),'Add free online sprint animations to the character.']){
+    const jobs=await runScenario('dispatch',input,tasks);
+    assert.deepEqual(jobs.map(j=>j.role),['orchestrator','animation','code','review']);
+    for(const j of jobs){
+      assert.ok(j.prompt.includes(motionPath(library)),j.role);
+      assert.match(j.prompt,/Sprint_Loop/);
+      assert.match(j.prompt,/CC0 1.0/);
+    }
+    assert.match(jobs[1].prompt,/map the source joints/);
+    assert.match(jobs[2].prompt,/Walk.anim/);
+  }
   for(const request of ['good builf the new animations','alright build the new animations now']){
     const sent=await runScenario('dispatch',request,tasks);
     assert.deepEqual(sent.map(t=>t.role),['orchestrator','animation','code','review']);

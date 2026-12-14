@@ -5,6 +5,8 @@ mod provider_setup;
 pub mod files;
 mod sources;
 pub mod media;
+mod motion_fetch;
+mod motion_library;
 mod play;
 mod mobile;
 pub mod workspace;
@@ -483,6 +485,21 @@ async fn export_world(store:tauri::State<'_,Store>,project_id:i64,engine:String,
 }
 
 #[tauri::command]
+async fn preview_motion(store:tauri::State<'_,Store>, project_id:Option<i64>, pack_id:String) -> Result<tauri::ipc::Response,String> {
+    let root=project_id.map(|id|store.project(id).map(|project|project.path)).transpose()?;
+    let bytes=tauri::async_runtime::spawn_blocking(move || motion_library::preview(root.as_deref().map(std::path::Path::new), &pack_id))
+        .await.map_err(|e|e.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+async fn install_motion(store:tauri::State<'_,Store>, project_id:i64, pack_id:String) -> Result<motion_library::Installed,String> {
+    let root=store.project(project_id)?.path;
+    tauri::async_runtime::spawn_blocking(move || motion_library::install(std::path::Path::new(&root), &pack_id))
+        .await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
 async fn read_asset(store:tauri::State<'_,Store>,project_id:i64,path:String)->Result<tauri::ipc::Response,String>{
     let root=store.project(project_id)?.path;
     let bytes=tauri::async_runtime::spawn_blocking(move || workspace::asset(std::path::Path::new(&root),&path)).await.map_err(|e|e.to_string())??;
@@ -668,6 +685,8 @@ pub fn run() {
             play::open_game_folder,
             play::launch_latest,
             read_asset,
+            preview_motion,
+            install_motion,
             export_world,
             unreal::unreal_status,
             unreal::background::engine_control,

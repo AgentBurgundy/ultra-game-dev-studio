@@ -5,12 +5,14 @@ import {providedPrefix} from './attachments.ts';
 import {conceptFiles,subjectNames} from './conceptArt.ts';
 import {clipBoundary,clipSteps,type ClipOrder} from './animationWork.ts';
 import {motionIntegration,motionPlayback,motionReview} from './motionDirection.ts';
+import {isMotionSource} from './motionLibraryData.ts';
 import {withCinematics} from './cinematics.ts';
 import {cinematicIds} from './cinematicRoles.ts';
 import {sceneBoundary,type SceneRequest} from './cinematicIntent.ts';
 import {hasGame,iterationGuide,iterationKind,type Iteration} from './iteration.ts';
 import {unityEngine} from './planning.ts';
 import {managedEngine} from './enginePolicy.ts';
+import {commandText} from './commands.ts';
 import {bytes,designContext,fileList,handoffs,planningBoundary,shorten} from './briefContext.ts';
 import type {GameIndex} from './game';
 import {advisory, compileBrief, isActive, parsePlan, roleOf, ROLES, type Job, type Spec} from './specialists.ts';
@@ -100,7 +102,7 @@ export function productionAssets(input:string,description:string,index:GameIndex
   if(!gameRequest(input))return [];
   const {format,sprites}=artDirection(input,description,index.profile.engine);
   const result:string[]=[];
-  if(format==='3d'&&!index.entries.some(e=>e.kind==='GLB'))result.push('model-3d');
+  if(format==='3d'&&!index.entries.some(e=>e.kind==='GLB'&&!isMotionSource(e.path)))result.push('model-3d');
   if(sprites&&!index.entries.some(e=>e.kind==='Image'&&/sprite|atlas/i.test(e.path)))result.push('textures');
   return result;
 }
@@ -257,7 +259,7 @@ export function findLinks(plan:Job,items:ReturnType<typeof schedule>,rows:Job[],
 }
 export const blockedReport=(j:Job)=>/(^|\n)\s*[*#\s]*BLOCKED\s*[*:]/i.test(j.reply);
 export type StopOffer={plan:number;slot:number;role:string;job?:number};
-export type QueueCommand={team?:boolean;step?:number;role?:string;job?:number;offer?:StopOffer};
+export type QueueCommand={team?:boolean;step?:number;role?:string;job?:number;offer?:StopOffer;revise?:string};
 const taskAliases:Record<string,string>={
   'character artist':'character-3d','character modeler':'character-3d','character modeller':'character-3d',
   'player model':'character-3d','new player model':'character-3d','player modeler':'character-3d',
@@ -266,22 +268,59 @@ const taskAliases:Record<string,string>={
   'gameplay engineer':'code','qa':'review','qa tester':'review','play tester':'review',
   'post processing artist':'post-process','post processing':'post-process','vfx artist':'shaders',
 };
-export function queueCommand(input:string,offer?:StopOffer):QueueCommand|undefined{
-  const command=input.trim().toLowerCase().replace(/\s+/g,' ').replace(/[?!.]+$/,'')
-    .replace(/^(?:(?:director|please|hey|(?:can|could|would) you)[, ]+)+/,'');
+const taskNames=new Map([...Object.entries(taskAliases),...ROLES.flatMap(r=>[
+  [r.name.toLowerCase(),r.id] as const,[r.id,r.id] as const
+])]);
+function taskSelector(target:string,editing=false):QueueCommand|undefined{
+  const number=target.match(/^(job #?|task #|#|step #?|task )([1-9]\d{0,12})\b(.*)$/);
+  if(number){
+    const [,type,id,rest]=number;
+    if(rest&&!editing)return;
+    if(/^(?:[-–.]\d|(?:[, ]+| (?:or|and|through|to) +)(?:(?:step|task|job) )?#?\d)/.test(rest))return;
+    if(type==='task '||type.startsWith('step'))return id.length<=2?{step:Number(id)}:undefined;
+    return {job:Number(id)};
+  }
+  if(!editing){
+    const role=taskNames.get(target.replace(/ (?:agent|task|assignment)$/,''));
+    if(role)return {role};
+    return;
+  }
+  // Only resolve the subject of the order. Notes like “keep the rig”
+  // describe constraints on this task, never additional assignments.
+  const subject=target.replace(/^(?:the |this |that |those |these |my |our )?(?:current |existing |new )?/,'');
+  if(/^(?:(?:idle|run|walk|jump|combat|attack|movement|character|player) )?(?:animations?|clips?|walk cycle|run cycle)\b/.test(subject))
+    return {role:'animation'};
+  for(const [name,role] of taskNames){
+    if(subject.startsWith(name)&&(!subject[name.length]||/[\s.,!:]/.test(subject[name.length])))return {role};
+  }
+}
+function reviseCommand(input:string,command:string):QueueCommand|undefined{
+  const revise=input.trim();
+  if(/["“”\x60<>?]|\b(?:if|unless|until|whether|maybe|perhaps|later|someday|when ready|not now|not yet|(?:don't|do not|never) (?:retry|redo|try)|plan only|hold off|wait|instead of|hypothetical|example|suggestions?|explain|discuss)\b/.test(command))return;
+  if(revise.includes('?')&&!/\b(?:can|could|would) you\b/i.test(revise))return;
+  const delegated=command.match(/^(?:tell|ask|get|have) (.{1,48}?) (?:to )?(?:try again|retry|redo|rework|revise|change|edit|update|fix|make|improve)\b/);
+  const complaint=command.match(/^(?:i (?:hate|dislike|don't like|didn't like) )?(.{1,90}?)(?:[,!.:;—]+| suck(?:ed|s)? )\s*(?:(?:can|could|would) you )?(?:please )?(?:try (?:it )?again|retry|redo (?:it|them|that))\b/);
+  const retry=command.match(/^try (?:again (?:on|with) (.+)|(.{1,48}?) again\b)/);
+  const edit=command.match(/^(?:redo|retry|rerun|rework|remake|revise|edit|update|fix|improve|adjust|change|polish|replace|regenerate|make(?= (?:the|those|these|this) )) (.+)$/);
+  const subject=delegated?.[1]??complaint?.[1]??retry?.[1]??retry?.[2]??edit?.[1];
+  if(subject){
+    const target=taskSelector(subject,true);
+    if(target)return {...target,revise};
+    if(/^(?:(?:step|task|job) |#)\s*#?\d/.test(subject))return;
+    if(/^(?:(?:this|that|the|my|our) )?(?:current |active )?(?:task|build|assignment)(?:$|[.,:!]| (?:to|with|so|and)\b)/.test(subject))return {revise};
+  }
+  if(/^(?:try (?:it |this |that )?again|do (?:it|that|this) again|redo (?:it|that|this|them)|retry)(?:$|[.,:!]| (?:please|now|with|and|but|using|without|on|from)\b)/.test(command))return {revise};
+}
+export function queueCommand(input:string,offer?:StopOffer,unfinished=true):QueueCommand|undefined{
+  const command=commandText(input).replace(/[?!.]+$/,'');
   if(offer&&/^(?:(?:yes|yeah|yep|ok|okay|sure|agreed)[, ]*)?(?:do that|do it|go ahead|stop (?:it|them)|cancel (?:it|that)|please|yes|yeah|yep|ok|okay|sure|agreed)(?: please)?$/.test(command))
     return {role:offer.role,offer};
+  if(unfinished&&/^(?:cancel|stop|pause|abort)(?: (?:it|this|that|building|(?:the |this |that |my |our )?(?:current |active |ongoing |whole )?(?:build|team)))?(?:,? (?:please|now|immediately|right now))?$/.test(command))
+    return {team:true};
   const target=command.match(/^(?:skip|cancel|remove|stop|drop|don['’]?t use|do not use) (?:the |that )?(.+?)(?:,? (?:please|now|immediately|right now))?$/)?.[1];
-  if(!target)return;
+  if(!target)return unfinished?reviseCommand(input,command):undefined;
   if(/^(team|build|everything)$/.test(target))return {team:true};
-  const job=target.match(/^(?:job #?|task #|#)([1-9]\d{0,12})$/);
-  if(job)return {job:Number(job[1])};
-  const step=target.match(/^(?:task|step) #?([1-9]\d?)$/);
-  if(step)return {step:Number(step[1])};
-  const name=target.replace(/ (?:agent|task|assignment)$/,'');
-  const role=ROLES.find(r=>r.name.toLowerCase()===name||r.id===name)?.id??
-    (Object.hasOwnProperty.call(taskAliases,name)?taskAliases[name]:undefined);
-  if(role)return {role};
+  return taskSelector(target);
 }
 export const finished=(j?:Job)=>!!j&&j.status==='review'&&!blockedReport(j)&&(!j.tree||j.applied);
 // "review" is the legacy storage value for a returned report. Only an
@@ -309,12 +348,14 @@ function scopesOverlap(a:string,b:string){
   const left=paths(a),right=paths(b);
   return !left.length||!right.length||left.some(x=>right.some(y=>x===y||x.startsWith(y+'/')||y.startsWith(x+'/')));
 }
-export function readyStep(items:Step[],children:(Job|undefined)[],rows:Job[],parallel=false){
+export function readyStep(items:(Step&{slot?:number})[],children:(Job|undefined)[],rows:Job[],parallel=false,priority?:number){
   const running=rows.filter(isActive);
   if(running.length>=(parallel?8:4)||running.some(j=>j.spec.role==='review'))return -1;
   const writers=running.filter(j=>!advisory(j.spec.role));
-  return items.findIndex((item,i)=>!children[i]&&item.dependsOn.every(n=>finished(children[n-1]))&&
-    (item.role==='review'?!writers.length:!writers.some(j=>scopesOverlap(scopeFor(item),j.spec.scope||''))));
+  const ready=(item:Step,i:number)=>!children[i]&&item.dependsOn.every(n=>finished(children[n-1]))&&
+    (item.role==='review'?!writers.length:!writers.some(j=>scopesOverlap(scopeFor(item),j.spec.scope||'')));
+  const next=priority===undefined?-1:items.findIndex(t=>t.slot===priority);
+  return next>=0&&ready(items[next],next)?next:items.findIndex(ready);
 }
 export function targetFiles(index:GameIndex,scope:string){
   const paths=scope.split(',').map(p=>p.trim().replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase()).filter(Boolean);
@@ -347,7 +388,7 @@ export function rigFiles(index:GameIndex,scope:string){
   return targetFiles(index,scope).filter(path=>/\.(glb|fbx|blend)$|(?:^|[\/_. -])pose[-_ ]?(?:sheet|test|check|preview)\.(?:png|webp|jpe?g)$/i.test(path));
 }
 export function primaryRigs(paths:string[]){
-  return paths.filter(path=>/\.glb$/i.test(path)&&!/(?:^|[\/_. -])(?:pose[-_ ]?(?:check|test)|preview|test)\.glb$/i.test(path));
+  return paths.filter(path=>/\.glb$/i.test(path)&&!isMotionSource(path)&&!/(?:^|[\/_. -])(?:pose[-_ ]?(?:check|test)|preview|test)\.glb$/i.test(path));
 }
 export function rigResumeBrief(id:number,files:string[],checked:string[],reply=''){
   return [
@@ -361,9 +402,19 @@ export function rigResumeBrief(id:number,files:string[],checked:string[],reply='
   ].filter(Boolean).join('\n');
 }
 export function unityPlanIssue(engine:string,steps:Step[]){
-  if(engine==='Unreal'&&steps.some(t=>['world','code','interface','post-process','shaders','netcode'].includes(t.role)&&
-    /(?:\.(?:unity|html?|lua[u]?|[cm]?jsx?|tsx?|cs)|^Assets\/)(?:\s*,|\s*$)|^Assets\//i.test(t.scope)))
-    return 'This Unreal plan targets a different engine. Use Content, Config and native Source modules or Unreal editor scripts.';
+  if(engine==='Unreal'){
+    for(const step of steps){
+      if(!['world','code','interface','post-process','shaders','netcode'].includes(step.role))continue;
+      for(const item of step.scope.split(',')){
+        const path=item.trim().replace(/\\/g,'/').replace(/^\.\//,'');
+        // UnrealBuildTool compiles target and module rules in C#.
+        const rules=/\.(?:target|build)\.cs$/i.test(path);
+        if(/^Assets\//i.test(path)||(!rules&&/\.(?:unity|html?|luau?|[cm]?jsx?|tsx?|cs)$/i.test(path)))
+          return 'The Unreal plan assigns “'+item.trim()+'” to '+roleOf(step.role).name+'. Request an Unreal plan using Content, Config, native Source modules or Unreal editor scripts.';
+      }
+    }
+    return;
+  }
   if(!unityEngine(engine))return;
   const runtime=steps.filter(t=>['code','world','interface','netcode','technical-art','post-process','shaders'].includes(t.role));
   const wrong=runtime.find(t=>/\.(?:html?|[cm]?jsx?|tsx?|css)(?:\s*,|\s*$)/i.test(t.scope)||
@@ -405,6 +456,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
   const review=role==='review';
   const has=(role:string)=>previous.some(j=>j.spec.role===role);
   const boundaries=plan.spec.prompt.split(planningBoundary).pop()?.split('\n')??[];
+  const motionSource=boundaries.find(line=>line.startsWith('Verified motion source · Art/MotionSources/'));
   const clips=clipRun||boundaries.includes(clipBoundary);
   const request=plan.spec.prompt.split(planningBoundary)[0].split('Current developer request\n')[1]||'';
   const motion=clips||has('animation')||review&&/\b(animation|animations|locomotion|movement and transition|foot sliding|motion audit|rig stress)\b/i.test(request);
@@ -420,13 +472,14 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
     return paths.slice(0,8);
   });
   const rigInputs=!resumeBrief&&['animation','rigging','technical-art'].includes(role)
-    ?index.entries.filter(f=>f.bytes&&/\.(glb|fbx|avatar|controller|rbxm|rbxmx)$/i.test(f.path)&&
+    ?index.entries.filter(f=>f.bytes&&!isMotionSource(f.path)&&/\.(glb|fbx|avatar|controller|rbxm|rbxmx)$/i.test(f.path)&&
       !/(?:^|\/)(?:examples|tests|samples|fixtures|previews|backups)(?:\/|$)/i.test(f.path))
       .sort((a,b)=>Number(/rig|avatar|player|character/i.test(b.path))-Number(/rig|avatar|player|character/i.test(a.path)))
       .map(f=>f.path).slice(0,12):[];
   const task=[
     resumeBrief,
     goal,context,iterationGuide(iteration,review),
+    motionSource&&['rigging','animation','technical-art','code','review'].includes(role)?motionSource:'',
     rigInputs.length?'Candidate project assets (paths only). Prefer the upstream handoff and trace the actual prefab or loader before choosing a rig. '+fileList([rigInputs],1200):'',
     !review&&boundaries.includes(sceneBoundary())?'Scope limit for this milestone. '+sceneBoundary():'',
     review&&!managedEngine(engine)?'Inspect game-only screenshots at launch, during the signature action and after failure or retry. During extended play sample every 20-30 seconds. Prefer Studio captures when provided. Save extra game-only PNGs in this QA task’s capture folder. Never capture unrelated windows.':'',

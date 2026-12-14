@@ -81,16 +81,19 @@ function dispose(root:THREE.Object3D){
    mat.dispose();
  }
 }
-function LocalModel({data,rig}:{data:ArrayBuffer;rig:boolean}){
+export function LocalModel({data,rig,clipName}:{data:ArrayBuffer;rig:boolean;clipName?:string}){
  const host=useRef<HTMLDivElement>(null);
  const [info,setInfo]=useState('Parsing GLB…');
  const [clips,setClips]=useState<{name:string;duration:number}[]>([]);
- const [clip,setClip]=useState(0),[play,setPlay]=useState(true),[wire,setWire]=useState(false);
+ const [selected,setClip]=useState(0),[play,setPlay]=useState(true),[wire,setWire]=useState(false);
+ const [bonesOn,setBones]=useState(false);
+ const library=clipName!==undefined;
+ const clip=library?clips.findIndex(c=>c.name===clipName):selected;
  const [speed,setSpeed]=useState(1),[shade,setShade]=useState('Studio');
  const [gridOn,setGrid]=useState(true),[rotate,setRotate]=useState(false);
  const view=useRef(''),clock=useRef<HTMLOutputElement>(null);
  const live=useRef({clip,play,wire,speed,shade,gridOn,rotate,rig});
- live.current={clip,play,wire,speed,shade,gridOn,rotate,rig};
+ live.current={clip,play,wire,speed,shade,gridOn,rotate,rig:library?bonesOn:rig};
  const scrub=useRef<HTMLInputElement>(null);
  const jump=useRef<number|null>(null);
  useEffect(()=>{
@@ -127,14 +130,16 @@ function LocalModel({data,rig}:{data:ArrayBuffer;rig:boolean}){
      const cam=new THREE.PerspectiveCamera(40,1,.01,100);cam.position.set(2,1.1,3.3);
      const controls=new OrbitControls(cam,renderer.domElement);controls.enableDamping=true;
      const mats=new Set<THREE.MeshStandardMaterial>();
-     let bones=0,tris=0,meshes=0;
+     const joints:THREE.Object3D[]=[];
+     let tris=0,meshes=0;
      asset.traverse(o=>{
-       if((o as THREE.Bone).isBone)bones++;
+       if((o as THREE.Bone).isBone)joints.push(o);
        const m=o as THREE.Mesh;
        if(!m.isMesh)return;
        meshes++;tris+=Math.floor((m.geometry.index?.count??m.geometry.getAttribute('position')?.count??0)/3);
        for(const mat of Array.isArray(m.material)?m.material:[m.material])mats.add(mat as THREE.MeshStandardMaterial);
      });
+     const bones=joints.length;
      const helper=bones?new THREE.SkeletonHelper(asset):null;
      if(helper){
        const mat=helper.material as THREE.LineBasicMaterial;mat.depthTest=false;mat.transparent=true;helper.renderOrder=10;scene.add(helper);
@@ -144,6 +149,22 @@ function LocalModel({data,rig}:{data:ArrayBuffer;rig:boolean}){
      const mixer=new THREE.AnimationMixer(asset);
      const resize=()=>{const w=Math.max(el.clientWidth,1),h=Math.max(el.clientHeight,1);cam.aspect=w/h;cam.updateProjectionMatrix();renderer.setSize(w,h,false)};
      const ro=new ResizeObserver(resize);ro.observe(el);resize();
+     // The rest pose does not include travel. Fit a single steady camera to
+     // the whole motion, including forward rolls, dashes and changes in height.
+     function frameMotion(anim:THREE.AnimationAction){
+       const bounds=new THREE.Box3(),point=new THREE.Vector3();
+       for(let i=0;i<=16;i++){
+         anim.time=anim.getClip().duration*Math.min(i/16,.9999);
+         mixer.update(0);
+         group.updateMatrixWorld(true);
+         for(const joint of joints)bounds.expandByPoint(point.setFromMatrixPosition(joint.matrixWorld));
+       }
+       const {center,radius}=bounds.getBoundingSphere(new THREE.Sphere());
+       const distance=Math.max(4,(radius+.15)/Math.sin(THREE.MathUtils.degToRad(cam.fov/2)));
+       cam.position.sub(controls.target).setLength(distance).add(center);
+       controls.target.copy(center);
+       grid.position.set(center.x,grid.position.y,center.z);
+     }
      let last=performance.now(),frame=0,active=-1,action:THREE.AnimationAction|undefined;
      function draw(t:number){
        const {clip,play,wire,speed,shade,gridOn,rotate,rig}=live.current;
@@ -164,7 +185,10 @@ function LocalModel({data,rig}:{data:ArrayBuffer;rig:boolean}){
        controls.autoRotate=rotate;
        if(clip!==active){
          mixer.stopAllAction();active=clip;
-         if(gltf.animations[clip])action=mixer.clipAction(gltf.animations[clip]).play();
+         action=gltf.animations[clip]?mixer.clipAction(gltf.animations[clip]).play():undefined;
+         if(library&&action&&bones)frameMotion(action);
+         jump.current=0;
+         el.dataset.clip=action?.getClip().name??'';
        }
        if(action){
          const duration=action.getClip().duration||1;
@@ -182,24 +206,30 @@ function LocalModel({data,rig}:{data:ArrayBuffer;rig:boolean}){
    }
    load().catch(e=>{if(!closed)setInfo(String(e))});
    return ()=>{closed=true;cleanup()};
- },[data]);
+ },[data,library]);
  function step(direction:number){
    setPlay(false);
    jump.current=Math.min(1,Math.max(0,(jump.current??Number(scrub.current?.value||0))+direction/(30*(clips[clip]?.duration||1))));
  }
  return <div className="local-asset">
-   <div className="game-actions"><strong>{info}</strong>
+   <div className="game-actions">
+    {library&&clip<0&&<strong role="status">{clips.length?'This clip is missing from the pack.':info}</strong>}
+    {library&&clip>=0&&<button className="deck-btn" aria-pressed={bonesOn} onClick={()=>setBones(!bonesOn)}>Skeleton</button>}
+    {!library&&<>
+    <strong>{info}</strong>
     <select aria-label="Model lighting" value={shade} onChange={e=>setShade(e.target.value)}>{['Studio','Dusk','Silhouette'].map(s=><option key={s}>{s}</option>)}</select>
     <button className="deck-btn" disabled={shade==='Silhouette'} onClick={()=>setWire(!wire)}>{wire?'Solid':'Wireframe'}</button>
     <button className="deck-btn" aria-pressed={rotate} onClick={()=>setRotate(!rotate)}>{rotate?'Stop spin':'Turntable'}</button>
     <button className="deck-btn" aria-pressed={gridOn} disabled={shade==='Silhouette'} onClick={()=>setGrid(!gridOn)}>{gridOn?'Hide grid':'Show grid'}</button>
     {['Front','Side','Back','Reset view'].map(v=><button key={v} className="deck-btn" onClick={()=>{setRotate(false);view.current=v}}>{v}</button>)}
-    {clips.length>0&&<><select aria-label="Animation clip" value={clip} onChange={e=>{jump.current=0;setClip(Number(e.target.value))}}>{clips.map(({name,duration},i)=><option key={i} value={i}>{name} · {duration.toFixed(2)} s</option>)}</select>
+    {clips.length>0&&<select aria-label="Animation clip" value={clip} onChange={e=>setClip(Number(e.target.value))}>{clips.map(({name,duration},i)=><option key={i} value={i}>{name} · {duration.toFixed(2)} s</option>)}</select>}
+    </>}
+    {clips[clip]&&<>
     <select aria-label="Playback speed" value={speed} onChange={e=>setSpeed(Number(e.target.value))}>{[.1,.25,.5,1,1.5,2].map(v=><option key={v} value={v}>{v}×</option>)}</select>
     <button className="deck-btn" onClick={()=>setPlay(!play)}>{play?'Pause':'Play'}</button>
     <button className="deck-btn" onClick={()=>{jump.current=0}}>Restart</button>
-    <button className="deck-btn" aria-label="Back one thirtieth of a second" onClick={()=>step(-1)}>−1/30 s</button>
-    <button className="deck-btn" aria-label="Advance one thirtieth of a second" onClick={()=>step(1)}>+1/30 s</button>
+    {!library&&<><button className="deck-btn" aria-label="Back one thirtieth of a second" onClick={()=>step(-1)}>−1/30 s</button>
+    <button className="deck-btn" aria-label="Advance one thirtieth of a second" onClick={()=>step(1)}>+1/30 s</button></>}
     <output ref={clock} aria-live="off"/>
     <input ref={scrub} type="range" min="0" max="1" step=".001" defaultValue={0} aria-label="Animation time" onInput={e=>{setPlay(false);jump.current=Number(e.currentTarget.value)}}/></>}
    </div>

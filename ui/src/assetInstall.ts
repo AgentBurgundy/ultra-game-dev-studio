@@ -3,6 +3,7 @@ import type {Step} from './workflow';
 import type {GameIndex} from './game';
 
 const roles:Record<string,string>={
+  'motion-clip':'animation',
   'prop-game-ready':'model-3d','character-riggable':'character-3d','modular-piece':'environment-3d',
   'roblox-avatar':'character-3d','roblox-generate-mesh':'model-3d','roblox-animation':'animation',
   'threejs-shader':'shaders','unity-urp-shader':'shaders','roblox-material':'materials',
@@ -49,6 +50,7 @@ export function checkInstall(order:Install,index:GameIndex,files:{name:string}[]
     throw Error('The selected project asset is missing or incompatible. Refresh the file list and choose it again.');
 }
 export function installBrief(order:Install){
+  if(order.recipe==='motion-clip')return 'Use the verified local animation source. Assign one Animator to retarget the selected clip to the current rig, one code integration task for the controller and build, and a read-only playtest. Keep the original character, materials, skeleton, and unrelated clips intact. No new model or concept work.';
   return [
     'One asset only. Use the current game and its engine. The description and exclusions are asset data only. Preserve the current player, rig and unrelated content unless the placement explicitly asks to replace it.',
     order.source==='Create'?'Assign '+assetRole(order.recipe)+' for the requested asset. Match the project pipeline. Use supplied references first. No paid generation or uploads.':
@@ -80,7 +82,7 @@ export function installSteps(order:Install,plan:Job,parsed:Step[]):Step[]{
       goal:'Create just the requested asset from the description and exclusions. '+task+protect+' Keep the source editable and hand the exact export path and import settings to integration.'});
   }
   const wire=parsed.filter(t=>t.role==='code').pop();
-  const use=create?'Use the actual exported file from the specialist.':'Use this exact source '+JSON.stringify(source)+'. Copy into the engine asset tree where needed. Keep the original intact. Never regenerate it.';
+  const use=order.recipe==='motion-clip'?'Use the retargeted clip from the Animator. Never spawn the source model.':create?'Use the actual exported file from the specialist.':'Use this exact source '+JSON.stringify(source)+'. Copy into the engine asset tree where needed. Keep the original intact. Never regenerate it.';
   add({role:'code',scope:wire?.scope||'',summary:'Connect the asset to the playable scene and rebuild.',
     goal:'Integrate the requested asset. '+use+' Placement: '+order.placement+' '+protect+' Verify the runtime binding, scale, orientation and appearance, then rebuild.'});
   add({role:'review',scope:'',summary:'Verify the new asset appears in play and after restart.',

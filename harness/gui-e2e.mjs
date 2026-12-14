@@ -10,6 +10,7 @@
 // process starts with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS.
 
 import { spawn, execSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +30,7 @@ mkdirSync(dataDir, { recursive: true });
 // The second project points at a folder that does not exist yet: the app has to
 // create it, and only after the dialog explains that it is missing.
 const projectDir2 = projectDir + '-two';
+const demoDir = join(artifacts, 'Untitled demo');
 // The app reads UGDS_WEBVIEW_DATA_DIR and points its WebView2 profile there.
 // Without it a run shares the profile of an instance the user already has
 // open, and WebView2 refuses to create a second environment on one profile
@@ -293,6 +295,324 @@ const killTree = (pid) => {
 
 // ---- the scenario -----------------------------------------------------------
 
+const gameTitle = '.game-details input[aria-label="Game title"]';
+const directorInput = '.director-box textarea';
+async function newGame() {
+  const turns = readAgentLog().filter(e => e.method === 'session/prompt').length;
+  await click('.newprojbtn');
+  await waitFor(`!!document.querySelector(".new-game-welcome") &&
+    document.activeElement === document.querySelector(${q(directorInput)}) &&
+    document.querySelector(${q(directorInput)})?.value === ""`, { label: 'new game design conversation' });
+  check('New game starts with a focused, blank Director chat and no project form', await evalJs(`
+    document.querySelector(".nav-selected")?.dataset.page === "director" &&
+    document.querySelector(${q(gameTitle)})?.value === "" &&
+    !document.querySelector(".modal, .brief-interview, .projcard.active, .dir-you, .build-card")`));
+  check('opening a design chat does not send a provider request',
+    readAgentLog().filter(e => e.method === 'session/prompt').length === turns);
+}
+
+async function openProjectFolder() {
+  await click('.save-game-project');
+  await waitFor('document.activeElement?.getAttribute("data-field") === "folder" && !!document.querySelector(".modal")',
+    { label: 'project folder dialog' });
+}
+
+async function discussIdea(idea, answer, details) {
+  const original = readFileSync(agentConfig, 'utf8');
+  try {
+    const reply = details ? answer + '\n<<<DETAILS>>>' + JSON.stringify(details) : answer;
+    writeFileSync(agentConfig, JSON.stringify({ ...JSON.parse(original), reply }));
+    await typeInto(directorInput, idea);
+    await pressEnter();
+    await waitFor(`!!document.querySelector(".brief-interview, .build-card") ||
+      (Array.from(document.querySelectorAll(".dir-director")).at(-1)?.textContent.includes(${q(answer)}) &&
+      document.querySelector(${q(directorInput)})?.disabled === false)`, { label: 'Director reply to ' + idea });
+    check('the Director discusses the idea without starting an interview or build',
+      await evalJs('!document.querySelector(".brief-interview, .build-card")'), idea);
+  } finally {
+    writeFileSync(agentConfig, original);
+  }
+}
+
+async function designSecondGame() {
+  await newGame();
+  const idea = 'I want to make a cozy game about a lighthouse';
+  const answer = 'What should the light reveal each night?';
+  const next = 'The beam reveals a hidden path through the mist.';
+  const from = readAgentLog().length;
+  await discussIdea(idea, answer);
+  const messages = readAgentLog().slice(from).filter(e => e.method === 'session/prompt');
+  const brief = messages[0]?.params.prompt[0].text || '';
+  check('an unnamed idea reaches the Director without previous project context or build work',
+    messages.length === 1 && brief.includes(idea) && !/Harbor Rush|Harness Project|What about multiplayer/.test(brief) &&
+    await evalJs('!document.querySelector(".modal, .brief-interview, .build-card") && document.querySelectorAll(".projcard").length === 1'));
+  await typeInto(gameTitle, 'Second Project');
+  await typeInto(directorInput, next);
+  await shot('05d-design-chat');
+
+  const restored = `document.querySelector(${q(gameTitle)})?.value === "Second Project" &&
+    document.querySelector(${q(directorInput)})?.value === ${q(next)} &&
+    document.querySelector(".director-log")?.textContent.includes(${q(idea)}) &&
+    document.querySelector(".director-log")?.textContent.includes(${q(answer)})`;
+  await newGame();
+  await waitFor('!!document.querySelector(".idea-draft")', { label: 'earlier design chat in sidebar' });
+  check('a second idea keeps the first design and the original project accessible',
+    (await textOf('.idea-draft')).includes('Second Project') && await textOf('.projcard .projname') === 'Harness Project');
+  await click('.idea-draft');
+  await waitFor(restored, { label: 'design chat, working title and unsent draft restored' });
+  await openProjectFolder();
+  await pressEscape();
+  await waitFor('!document.querySelector(".modal")', { label: 'dialog closed by Escape' });
+  check('Escape closes the dialog and keeps the design conversation', await evalJs(restored));
+  await openProjectFolder();
+  check('an existing working title is offered when choosing a folder',
+    await evalJs('document.querySelector(\'.modal [data-field="name"]\').value') === 'Second Project');
+  return restored;
+}
+
+async function pivotGameIdea() {
+  await newGame();
+  await openProjectFolder();
+  mkdirSync(demoDir, { recursive: true });
+  await typeInto('.modal [data-field="folder"]', demoDir);
+  check('the project name can be left blank', await evalJs('document.querySelector(\'.modal [data-field="name"]\').value === ""'));
+  await clickText('.modalactions .btn', 'Create project');
+  await waitFor(`!document.querySelector(".modal") && document.querySelector(".projcard.active .projname")?.textContent === "Untitled demo" &&
+    document.querySelector(${q(directorInput)})?.disabled === false`, { label: 'empty project named after its folder' });
+
+  const opening = 'I want to make a new, visually impressive game in unreal engine 5.9 with beautiful animations and action, help me come up with ideas';
+  const pivot = 'Actually I know what I want, I want a wave survival game with glowing swords. Real simple demo but I want beautiful characters. Build destructible environments and add force powers. Also let me control the glow.';
+  const question = 'I’d make the first wave react to the glow. When you switch it off, do enemies hesitate or rush you?';
+  const from = readAgentLog().length;
+  await discussIdea(opening, 'One idea is GRAVEN, where a stone guardian wakes to defend a ruined city.', { title: 'GRAVEN (working concept)' });
+  check('a suggested concept does not become the game title', await evalJs(`document.querySelector(${q(gameTitle)})?.value === ""`));
+
+  // The fake provider reads one reply per process. Reconnect in the same chat
+  // to give the new idea a different answer and check what context is restored.
+  const disconnect = '[aria-label="Disconnect Director"]';
+  await click(disconnect);
+  await waitFor(`!document.querySelector(${q(disconnect)}) && document.querySelector(${q(directorInput)})?.disabled === false`,
+    { label: 'Director disconnected between ideas' });
+  await discussIdea(pivot, question,{loop:'Survive waves of enemies in a destructible arena.'});
+  const prompts = readAgentLog().slice(from).filter(e => e.method === 'session/prompt').map(e => e.params.prompt[0].text);
+  check('changing direction sends exactly two discussion prompts, including the embedded build sentence',
+    prompts.length === 2 && [opening, pivot].every((idea, i) =>
+      prompts[i].includes('design conversation') && prompts[i].includes('Developer message\n' + idea)));
+  check('the discarded concept is absent from the next Director prompt', !prompts[1].includes('GRAVEN'));
+  check('the chosen engine survives the change of direction',prompts[1].includes('Engine — Unreal'));
+  check('the original suggestion stays in chat and the Director follows up on the new idea without adopting a title',
+    await evalJs(`document.querySelectorAll(".dir-director").length === 2 &&
+      document.querySelector(".dir-director")?.textContent.includes("GRAVEN") &&
+      document.querySelectorAll(".dir-director")[1].innerText.includes(${q(question)}) &&
+      document.querySelector(${q(gameTitle)})?.value === ""`));
+  await shot('15-design-pivot');
+  await typeInto(directorInput,'Build it');
+  check('an explicit go-ahead after design uses the conversation without another questionnaire',
+    (await textOf('.send-director')).trim()==='Build');
+}
+
+async function browseMotionLibrary() {
+  const from = readAgentLog().length;
+  const noPrompts = () => !readAgentLog().slice(from).some(e => e.method === 'session/prompt');
+  const search = '.motion-library[open] input[type="search"]';
+  const sprint = '.motion-clip[data-pack="quaternius-ual1"][data-clip="Sprint_Loop"]';
+  const dialogReady = `document.activeElement === document.querySelector(${q(search)}) &&
+    document.querySelector(".motion-library[open]")?.getAnimations().every(a => a.playState === "finished")`;
+  // Watch for both direct pack requests and WebView2 calls to the native downloader.
+  let requests = 0;
+  cdp.on('Network.requestWillBeSent', ({ request }) => {
+    if (/\/(preview_motion|install_motion)\b|^https?:.*\.glb(?:$|\?)/i.test(request.url)) requests++;
+  });
+  await cdp.send('Network.enable');
+  await clearAndType(directorInput, 'Find free running animations');
+  await pressEnter();
+  await waitFor('!!document.querySelector(".motion-results-button")', { label: 'Director animation results' });
+  await click('.motion-results-button');
+  await waitFor(dialogReady, { label: 'animation library opened by Director' });
+  check('the Director opens the library with matching running clips',
+    await evalJs(`!!document.querySelector(${q(search)}).value && !!document.querySelector(${q(sprint)})`));
+  await pressEscape();
+  await waitFor('!document.querySelector(".motion-library[open]")', { label: 'animation library dismissed' });
+
+  await click('[data-page="rig"]');
+  await waitFor('!!document.querySelector(".open-motion-library")', { label: 'animation library on the Rig tab' });
+  await click('.open-motion-library');
+  await waitFor(dialogReady, { label: 'animation browser ready' });
+  const total = await evalJs('document.querySelectorAll(".motion-clip").length');
+  await typeInto(search, 'run');
+  await waitFor(`document.querySelectorAll(".motion-clip").length < ${total} && !!document.querySelector(${q(sprint)})`,
+    { label: 'run matches Sprint_Loop' });
+  await click(sprint);
+  check('the Rig browser lists three packs and shows the sprint clip with its CC0 license',
+    (await textOf('.motion-heading')).includes('3 packs') && (await textOf('.motion-selection code')).includes('Sprint_Loop') &&
+    await textOf('.motion-pack span') === 'CC0 1.0' && (await textOf('.motion-pack')).includes('Quaternius'));
+  await shot('16-motion-library');
+  await cdp.send('Network.disable');
+  check('searching animations leaves the project untouched with no pack request or agent turn',
+    requests === 0 && noPrompts() && !existsSync(join(demoDir, 'Art/MotionSources')) &&
+    await evalJs('!!document.querySelector(".motion-preview-btn:enabled") && !document.querySelector(".motion-stage canvas")'));
+  if (process.env.UGDS_LIVE_MOTION !== '1') {
+    await pressEscape();
+    return;
+  }
+
+  // Opt in to loading the pinned GLB and exercising the real animation mixer.
+  const ready = clip => '!!document.querySelector(' + q('.motion-stage .model-view[data-ready="1"][data-clip="' + clip + '"] canvas') + ')';
+  await click('.motion-preview-btn');
+  await waitFor(`${ready('Sprint_Loop')} || !!document.querySelector(".motion-error")`,
+    { label: 'live sprint preview', timeout: 75000 });
+  check('the selected sprint renders on its source rig', await evalJs(ready('Sprint_Loop')), await textOf('.motion-error'));
+  const clock = 'parseFloat(document.querySelector(".motion-stage output").value)';
+  const time = await evalJs(clock);
+  await waitFor(`Number.isFinite(${clock}) && ${clock} !== ${time}`, { label: 'animation clock advancing' });
+  await clickText('.motion-stage .deck-btn', 'Pause');
+  await waitFor('Array.from(document.querySelectorAll(".motion-stage button")).some(b => b.textContent === "Play")',
+    { label: 'preview paused' });
+  check('preview plays before adding any project files', Number.isFinite(time) && !existsSync(join(demoDir, 'Art/MotionSources')));
+  // Wait for a render after pausing or resizing the stage for the saved path.
+  const pausedShot = async name => {
+    await evalJs('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
+    await shot(name);
+  };
+  await pausedShot('16a-motion-preview');
+  await clearAndType(search, 'walk');
+  await click('.motion-clip[data-pack="quaternius-ual1"][data-clip="Walk_Loop"]');
+  await waitFor(ready('Walk_Loop'), { label: 'walk clip on the same preview rig' });
+  await click('.motion-add');
+  await waitFor('!!document.querySelector(".motion-saved, .motion-error")', { label: 'motion pack saved' });
+  const catalog = JSON.parse(readFileSync(join(repo, 'ui/src/motion-packs.json'), 'utf8'));
+  const pack = catalog.find(p => p.id === 'quaternius-ual1');
+  const stem = 'Art/MotionSources/' + pack.id + '-' + pack.sha256.slice(0, 12);
+  const path = stem + '.glb';
+  check('the added motion pack has the verified project path', await textOf('.motion-saved code') === path, await textOf('.motion-error'));
+  const glb = readFileSync(join(demoDir, path));
+  const credits = JSON.parse(readFileSync(join(demoDir, stem + '.json'), 'utf8'));
+  check('the animation file and saved credits agree with the catalog',
+    glb.length === pack.bytes && createHash('sha256').update(glb).digest('hex') === pack.sha256 &&
+    ['id', 'author', 'license', 'licenseUrl', 'source', 'sha256'].every(k => credits[k] === pack[k]) &&
+    credits.clips.some(c => c.name === 'Walk_Loop'));
+  await pausedShot('16b-motion-saved');
+  await click('.motion-draft');
+  await waitFor('!!document.querySelector(".director-asset-draft") && !document.querySelector(".motion-library[open]")',
+    { label: 'retarget request in Director' });
+  await clickText('.director-asset-draft .deck-btn', 'Edit draft');
+  const draft = await evalJs(`document.querySelector(${q(directorInput)}).value`);
+  check('the Director offers an unsent retarget request for the selected walk clip',
+    draft.startsWith('Add this asset to the current game.\nRecipe · motion-clip\nProject · ' + path) && draft.includes('Walk_Loop') && noPrompts() &&
+    await evalJs('!document.querySelector(".build-card, .brief-interview")'));
+  await clearAndType(directorInput, 'Download free sprint animations');
+  await pressEnter();
+  await waitFor('document.querySelector(".director-log")?.textContent.includes("Verified the existing pack")',
+    { label: 'Director reuses an existing pack' });
+  check('a direct animation download verifies the saved pack without starting a build or agent turn',
+    (await textOf('.director-log')).includes(path) && noPrompts() &&
+    await evalJs('!document.querySelector(".build-card, .brief-interview")'));
+  const kay = catalog.find(p => p.id === 'kaykit-adventurers');
+  const dodge = 'Art/MotionSources/' + kay.id + '-' + kay.sha256.slice(0,12) + '.glb';
+  await clearAndType(directorInput, 'Download free dodge animations');
+  await pressEnter();
+  await waitFor('document.querySelector(".director-log")?.textContent.includes(' + q(dodge) + ')',
+    { label: 'Director downloads a new matching pack', timeout: 75000 });
+  check('the Director downloads KayKit for dodge clips and leaves the first pack intact',
+    createHash('sha256').update(readFileSync(join(demoDir, dodge))).digest('hex') === kay.sha256 &&
+    glb.equals(readFileSync(join(demoDir, path))) && noPrompts());
+  await click('.motion-results-button', 2);
+  await waitFor(dialogReady, { label: 'library reopens with saved pack' });
+  await waitFor('document.querySelector(".motion-add")?.textContent.includes("Use saved pack")',
+    { label: 'saved clip source in the project index' });
+  await click('.motion-add');
+  await waitFor('!!document.querySelector(".motion-saved")', { label: 'saved motion ready for retargeting' });
+  check('the library reuses the Director download', await textOf('.motion-saved code') === dodge && noPrompts());
+  await pressEscape();
+}
+
+async function reviseLiveBuild() {
+  // An Animator returns while an independent Sound designer stays at a
+  // permission prompt. Gameplay can start as soon as motion.ts is available.
+  // Use the fake provider only. Every retry must go through the native host.
+  const plan = { tasks: [
+    { role: 'animation', scope: 'motion.ts', goal: 'Tune the runtime walk cycle.' },
+    { role: 'audio', scope: 'audio.ts', goal: 'Add the arrival cue.' },
+    { role: 'code', scope: 'steps.ts', goal: 'Drive footsteps from the walk cycle.', dependsOn: [1] },
+  ] };
+  const original = readFileSync(agentConfig, 'utf8');
+  const script = 'export const stepDuration = 0.35;';
+  writeFileSync(join(projectDir, 'motion.ts'), script);
+  writeFileSync(agentConfig, JSON.stringify({
+    ...JSON.parse(original), permissionRoles: ['Director'], teamReplies: { Director: JSON.stringify(plan), Animator: 'The walk cycle uses motion.ts.' },
+  }));
+  const from = readAgentLog().length;
+  const prompts = () => readAgentLog().slice(from).filter(e => e.method === 'session/prompt').map(e => e.params.prompt[0].text);
+  const direct = async text => {
+    await waitFor('!document.querySelector(".director-box textarea").disabled');
+    await typeInto('.director-box textarea', text);
+    await pressEnter();
+  };
+  const step = slot => '.build-step[data-slot="' + slot + '"]';
+  const state = (slot, label) => '!!document.querySelector(' + q(step(slot) + ' em[data-state="' + label + '"]') + ')';
+  const task = slot => 'document.querySelector(' + q(step(slot) + ' .step-info') + ')?.textContent.match(/Task #(\\d+)/)?.[1]';
+  const pending = slot => state(slot, 'Approval needed');
+  const edit = async (slot, feedback) => {
+    const button = step(slot) + ' .edit-step';
+    await waitFor('document.querySelector(' + q(button) + ')?.disabled === false');
+    await click(button);
+    await waitFor('!!document.querySelector(".step-feedback textarea")');
+    await clearAndType('.step-feedback textarea', feedback);
+    await waitFor('document.querySelector(".step-feedback textarea").value === ' + q(feedback));
+    if (slot === 0) {
+      await evalJs('document.querySelector(".step-feedback").scrollIntoView({block:"center",behavior:"instant"})');
+      await shot('05c-edit-assignment');
+    }
+    await click('.step-feedback .apply-revision');
+    await waitFor('!document.querySelector(".step-feedback")', { label: 'assignment edit accepted' });
+  };
+  await direct('Implement the movement controller and audio cues. Code only.');
+  await waitFor('!!document.querySelector(".build-card .permcard")',{ label: 'new plan pending approval' });
+  await direct('Edit the sound designer task. Use a soft chime.');
+  await waitFor('document.querySelector(".director-messages").textContent.includes("Saved the change for the first assignments")');
+  await clickText('.build-card .permcard .btn','Allow once');
+  await waitFor([state(0, 'Complete'), pending(1), pending(2)].join(' && '), { label: 'finished Animator, independent audio and dependent gameplay' });
+  check('feedback during planning reaches the matching specialist before their first attempt',
+    prompts().some(p=>p.startsWith('Role - Sound designer ') && p.includes('Use a soft chime.')));
+  // New agents will now wait for permission, including the next Animator.
+  writeFileSync(agentConfig, original);
+  const audioId = await evalJs(task(1));
+  check('the running plan has a completed animation and two active jobs', !!audioId && prompts().length === 4);
+
+  await direct('Redo the animations. Keep the feet planted.');
+  await waitFor([pending(0), pending(1), state(2, 'Waiting')].join(' && '), { label: 'Animator restarted and dependent gameplay waiting' });
+  const retry = await evalJs(task(0));
+  const afterChat = prompts();
+  check('Director sends the feedback to the Animator without restarting audio',
+    !!retry && await evalJs(task(1)) === audioId && afterChat.length === 5 &&
+    afterChat.at(-1).startsWith('Role - Animator ') && afterChat.at(-1).includes('Keep the feet planted.'));
+
+  await edit(2, 'Use the heel strike for each step.');
+  check('editing queued Gameplay saves feedback without launching it',
+    (await textOf(step(2) + ' .step-revision'))?.includes('heel strike') && await evalJs(state(2, 'Waiting')) &&
+    await evalJs(task(0)) === retry && prompts().length === 5);
+  await edit(0, 'Add a longer toe lift.');
+  await waitFor(pending(0) + ' && ' + task(0) + ' !== ' + q(retry), { label: 'a replacement for the running Animator' });
+  const afterEdit = prompts();
+  check('editing a running assignment sends one new brief and keeps dependent work queued',
+    afterEdit.length === 6 && afterEdit.at(-1).startsWith('Role - Animator ') && afterEdit.at(-1).includes('Add a longer toe lift.') &&
+    await evalJs(task(1)) === audioId && await evalJs(state(2, 'Waiting')) &&
+    (await textOf(step(2) + ' .step-revision'))?.includes('heel strike'));
+
+  await direct('Cancel this build.');
+  await waitFor('!document.querySelector(".stop-team, .build-card .permcard") && !document.querySelector(".director-box textarea").disabled',
+    { label: 'build cancellation through Director chat' });
+  await click('[data-page="deck"]');
+  await waitFor('!!document.querySelector(".run-row") && !document.querySelector(".class-card.deployed")');
+  const stopped = await evalJs('Array.from(document.querySelectorAll(".run-row:has(.run-state.cancelled) .run-copy small"), s => s.textContent.split(" · ")[0])');
+  check('the stale Gameplay job and both Animator retries stopped, along with the independent job on cancellation',
+    stopped.filter(name => name === 'Animator').length === 2 && stopped.includes('Gameplay') && stopped.includes('Sound designer'), stopped.join(', '));
+  check('cancelling preserves project files and the queued Playtester never starts',
+    readFileSync(join(projectDir, 'motion.ts'), 'utf8') === script && prompts().length === 6);
+  await click('[data-page="director"]');
+  await waitFor('!!document.querySelector(".make-brand")');
+}
+
 const appOutput = [];
 let child = null;
 let childExit = null;
@@ -481,20 +801,20 @@ const run = async () => {
   check('the composer asks for a project first', /add a project/i.test(placeholderBefore || ''), placeholderBefore);
   await shot('01-agents');
 
-  // 2. create a project through the dialog
-  await click('.newprojbtn');
-  await waitFor('!!document.querySelector(".modal")', { label: 'new project dialog' });
-  const focusedField = await evalJs(
-    '(() => { const a = document.activeElement; return a ? a.getAttribute("data-field") : null; })()'
-  );
-  check('the dialog opens with the name field focused', focusedField === 'name', String(focusedField));
+  // 2. Start a design chat first. A folder is only needed when saving the project.
+  await newGame();
+  await waitFor('document.querySelector(".new-game-welcome").getAnimations().every(a => a.playState === "finished")',
+    { label: 'new game welcome animation settled' });
+  await shot('01a-new-game');
+  await openProjectFolder();
+  check('the folder field is focused when creating the project',
+    await evalJs('document.activeElement.getAttribute("data-field") === "folder"'));
   const hasPicker = await evalJs('!!document.querySelector(".modal .inputrow .btn")');
   check('the dialog offers a folder picker', hasPicker === true, String(hasPicker));
   const createDisabled = await evalJs(
     '(() => { const b = document.querySelector(".modalactions .btn.primary"); return b ? b.disabled : null; })()'
   );
   check('Create stays disabled until the form is valid', createDisabled === true, String(createDisabled));
-  await typeInto('.modal [data-field="name"]', 'Harness Project');
   await typeInto('.modal [data-field="folder"]', 'not-an-absolute-path');
   // Blur the field so the problem is shown next to it rather than at submit.
   await click('.modaltitle');
@@ -502,6 +822,9 @@ const run = async () => {
   const folderHint = await textOf('.modal .fieldhint.bad');
   check('a relative folder is explained where it happens', /full path/i.test(folderHint || ''), folderHint);
   await clearAndType('.modal [data-field="folder"]', projectDir);
+  check('a valid folder enables Create without requiring a name',
+    await evalJs('!document.querySelector(\'.modal [data-field="name"]\').value && !document.querySelector(".modalactions .btn.primary").disabled'));
+  await typeInto('.modal [data-field="name"]', 'Harness Project');
   await clickText('.modalactions .btn', 'Create project');
   await waitFor('!document.querySelector(".modal")', { label: 'dialog closed' });
   await waitFor('document.querySelectorAll(".projcard").length >= 1', { label: 'project card' });
@@ -762,7 +1085,9 @@ const run = async () => {
   check('planning stays in the Director',await evalJs('!document.querySelector(".inspector[open]")&&!document.querySelector(".plan-prototype")'));
   check('planning includes the conversation',readAgentLog().some(e=>e.method==='session/prompt'&&e.params.prompt[0].text.includes('multiplayer?')&&e.params.prompt[0].text.includes('Build a POC')));
   await click('.stop-team');
-  await waitFor('!document.querySelector(".stop-team")',{label:'stopped plan'});
+  await waitFor('document.querySelector(".build-head [role=status]")?.textContent === "Stopped" && !document.querySelector(".stop-team, .build-card .permcard")',
+    {label:'planning stopped and its approval cleared'});
+  await reviseLiveBuild();
   await click('.make-brand');
   await waitFor('!!document.querySelector(".brief-form textarea")',{label:'Brand artist'});
   check('Brand artist uses the game title and scoped output',await evalJs('document.querySelector(".brief-form textarea").value.includes("Harbor Rush")&&document.querySelector(".brief-form input").value==="Branding"'));
@@ -785,16 +1110,8 @@ const run = async () => {
   await click('.deck-x');
   await click('[data-page="chat"]');
 
-  // 13. a second project takes over, and the ledger follows it
-  await click('.newprojbtn');
-  await waitFor('!!document.querySelector(".modal")', { label: 'second dialog' });
-  await pressEscape();
-  await waitFor('!document.querySelector(".modal")', { label: 'dialog closed by Escape' });
-  const closedByEscape = await evalJs('document.querySelectorAll(".modal").length === 0');
-  check('Escape closes the dialog', closedByEscape === true, String(closedByEscape));
-  await click('.newprojbtn');
-  await waitFor('!!document.querySelector(".modal")', { label: 'dialog again' });
-  await typeInto('.modal [data-field="name"]', 'Second Project');
+  // 13. Switch projects via an unnamed idea. Its conversation follows the new project.
+  const designRestored = await designSecondGame();
   await typeInto('.modal [data-field="folder"]', projectDir2);
   await clickText('.modalactions .btn', 'Create project');
   await waitFor('!!document.querySelector(".modalerror")', { label: 'missing folder error' });
@@ -808,6 +1125,7 @@ const run = async () => {
   await waitFor('document.querySelector(".crumb").textContent.includes("Second Project") && !document.querySelector(".sessionbar")',{label:'project isolation'});
   const crumb = await textOf('.crumb');
   check('creating a project selects it', /Second Project/.test(crumb || ''), crumb);
+  check('project creation carries over the design chat, game details and pending draft', await evalJs(designRestored));
   await click('.costpill');
   await waitFor('!!document.querySelector(".usagepop")', { label: 'usage popover again' });
   const secondUsage = await textOf('.usagepop');
@@ -1059,7 +1377,13 @@ const run = async () => {
   );
   check('the conversation comes back with its messages', transcriptBack === true, String(transcriptBack));
 
-  // 15. the window must be clean
+  // 15. A folder name alone does not turn a design discussion into a build.
+  await pivotGameIdea();
+
+  // 16. Browse locally by default. UGDS_LIVE_MOTION=1 also previews and adds a real CC0 pack.
+  await browseMotionLibrary();
+
+  // 17. the window must be clean
   const problems = consoleErrors.concat(exceptions);
   check('no console errors or uncaught exceptions', problems.length === 0, problems.join(' | ').slice(0, 400));
 };

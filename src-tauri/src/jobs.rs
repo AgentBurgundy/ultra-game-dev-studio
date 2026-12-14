@@ -474,6 +474,9 @@ impl Hub {
         pending
     }
 }
+const RECENT_JOBS:usize=40;
+const PLAN_HISTORY_LIMIT:i64=128;
+
 impl Store {
     pub fn project(&self,id:i64)->Result<Project,String>{
         self.list_projects()?.into_iter().find(|p|p.id==id).ok_or("Select a project first.".into())
@@ -490,17 +493,29 @@ impl Store {
     }
     fn history(&self,project_id:i64)->Result<Vec<Job>,String>{
         let db=self.conn.lock().map_err(|e|e.to_string())?;
-        let mut s=db.prepare("SELECT id,payload FROM studio_jobs WHERE project_id=?1 ORDER BY id DESC LIMIT 40").map_err(|e|e.to_string())?;
-        let rows=s.query_map([project_id],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).map_err(|e|e.to_string())?;
+        // Each revision adds new job IDs. Keep the most recent plan and its
+        // assignments together, bounding the extra history read on every poll.
+        let mut s=db.prepare("SELECT id,payload FROM studio_jobs WHERE project_id=?1 ORDER BY id DESC LIMIT ?2").map_err(|e|e.to_string())?;
+        let rows=s.query_map(rusqlite::params![project_id,PLAN_HISTORY_LIMIT],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).map_err(|e|e.to_string())?;
         let mut list=vec![];
+        let mut found_plan=false;
         for row in rows {
             let (id,json)=row.map_err(|e|e.to_string())?;
-            let mut j:Job=serde_json::from_str(&json).map_err(|e|e.to_string())?;
+            let mut j:Job=match serde_json::from_str(&json){
+                Ok(job)=>job,
+                // An incompatible older record cannot complete a plan. Keep
+                // today's history available even when that extra lookup fails.
+                Err(_) if list.len()>=RECENT_JOBS=>break,
+                Err(e)=>return Err(e.to_string()),
+            };
             j.id=id;
             j.applied_patch=None;
             if j.ended.is_none(){j.status="interrupted".into(); j.activity="Studio closed during this task. Check the working tree before retrying.".into();}
+            found_plan|=j.spec.role=="orchestrator";
             list.push(j);
+            if found_plan&&list.len()>=RECENT_JOBS{break;}
         }
+        if !found_plan{list.truncate(RECENT_JOBS);}
         Ok(list)
     }
 }
@@ -577,6 +592,42 @@ mod tests {
         }
         spec.agent="codex".into();
         assert_eq!(permission_mode(&spec,true),"workspace-write");
+    }
+    #[test]
+    fn revisions_keep_the_latest_project_plan_and_live_jobs_in_bounded_history(){
+        let store=Store::open(Path::new(":memory:")).unwrap();
+        let project=store.create_project("Test",env!("CARGO_MANIFEST_DIR")).unwrap();
+        let hub=Hub::default();
+        let live=hub.start(&store,Spec{project_id:project.id,..assignment()}).unwrap();
+        let mut job=live.snapshot();
+        job.status="review".into();
+        job.ended=Some(now());
+        let append=|role:&str,id:i64|{
+            let mut row=job.clone();
+            row.spec.role=role.into();
+            row.spec.project_id=id;
+            store.new_job(&row).unwrap()
+        };
+        let id=project.id;
+        append("orchestrator",id);
+        let plan=append("orchestrator",id);
+        let original=append("rigging",id);
+        assert_eq!(hub.list(&store,id).unwrap().len(),4);
+        for _ in 0..RECENT_JOBS{append("animation",id);}
+        append("orchestrator",id+1);
+        let list=hub.list(&store,id).unwrap();
+        assert_eq!(list.len(),RECENT_JOBS+3);
+        assert_eq!(list[RECENT_JOBS].id,original);
+        assert_eq!(list[RECENT_JOBS+1].id,plan);
+        assert_eq!(list.last().unwrap().status,"starting");
+        assert!(list.iter().all(|j|j.spec.project_id==id));
+
+        for _ in 0..PLAN_HISTORY_LIMIT{append("animation",id);}
+        let list=hub.list(&store,id).unwrap();
+        assert_eq!(list.len(),RECENT_JOBS+1);
+        assert_eq!(list.last().unwrap().id,live.snapshot().id);
+        append("orchestrator",id);
+        assert_eq!(store.history(id).unwrap().len(),RECENT_JOBS);
     }
     #[test]
     fn interrupted_job_restores_notes_without_replaying_permissions(){

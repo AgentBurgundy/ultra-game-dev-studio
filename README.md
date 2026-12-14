@@ -35,7 +35,14 @@
 | Linux x64 | Install the DEB on Ubuntu 22.04+ or Debian 12+. On other compatible distributions, extract the tar.gz and run `./ultra-game-dev-studio` with GTK 3 and WebKitGTK 4.1 installed. |
 
 1. Open **AI providers**. Studio looks for installed agents and asks configured providers for a model list without sending a prompt. Choose a model and select **Use for Director**. One working provider is enough.
-2. Choose **New** for an empty project folder or **Import game** for an existing one. Tell the **Director** what you want to play.
+2. Choose **New game** to start a fresh Director chat. Share a rough idea or pick **Guide me** and send the prompt. The Director walks through the design one question at a time. Use **Import game** to open an existing game.
+3. When ready, click **Choose folder** or ask the Director to build it. The conversation and game details follow you into the project. Leave the name blank to use the folder name.
+
+Starting another game keeps unfinished ideas under **Projects** as local drafts, including unsent text. Unsent attachments stay in memory until you close Studio.
+
+Ask for ideas freely. If you change direction during design, earlier pitches stay in the chat while the new idea goes to the team. Check the button beside the composer before sending. **Send** continues the conversation. **Build** starts work. Use **Chat only** to keep discussing even when you mention a build command.
+
+Try a prompt like this one.
 
 > A robot courier has one night to deliver a package across a city of moving rooftops. Build a playable browser prototype with a double jump, a shortcut and a race against the first train.
 
@@ -43,6 +50,16 @@
   <img src="docs/brand/director.png" width="100%" alt="The Director workspace with the Neon Courier game brief, starter prompts and project controls">
   <br><sub>The Director workspace with a sample project and simulated provider data.</sub>
 </p>
+
+### Free animations
+
+Open **Rig & animation → Free animations** or ask the Director to **Find free running animations**. Search works offline. Choose **Preview** to play a clip on its source character, scrub through the motion or slow it down. Previewing a pack leaves the project untouched.
+
+The catalog includes humanoid clips from Quaternius’ [Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html) and [Library 2](https://quaternius.com/packs/universalanimationlibrary2.html), and Kay Lousberg’s [KayKit Adventurers](https://kaylousberg.itch.io/kaykit-adventurers). The first preview or download needs internet access and system `curl`. Studio checks each pack against its recorded SHA-256 hash.
+
+- **Download free sprint animations** saves the best matching pack in `Art/MotionSources` with a JSON record of its author, CC0 license, source and clips. **Add pack** saves the pack you selected in the browser. Studio reuses matching local copies and preserves edited files.
+- In a playable project with a rigged character, choose a clip and **Draft retarget request**. Review it in the Director before sending. The Animator adapts the motion to the game’s skeleton, then the team connects and tests it in play.
+- To include sourcing in a build request, try **Add free online sprint animations to the character**. Studio downloads the source before assigning work. The source mannequin stays separate from the playable character.
 
 ### Preview the request an agent receives
 
@@ -105,6 +122,14 @@ Choose **Import game** and select the source folder. **Local scan only** opens t
 - Expand **Full report** for test evidence. Use **Screenshots** to see frames from that run. Pin one and choose another to compare. **Draft fixes** references a failed report and leaves the request open for editing.
 
 For example, try *Polish the rooftop landing. Keep the jump arc and controls. Compare the landing before and after, then test the checkpoint and retry.* Or try *Add a second rooftop level with a moving train. Keep level one intact and test the transition in both directions.*
+
+### Change a build in progress
+
+In Director, try *Redo the animations. Keep the feet planted and give the landing more weight.* You can also say *Redo step 2* with feedback or open **View team** and choose **Edit task** or **Edit & retry**. Keep **Chat only** off for team commands.
+
+You can edit queued work and retry running or finished assignments while the build is in progress. Studio waits for the old attempt and any dependent jobs to stop before reassigning them. Unrelated work continues. A retry uses the existing project files, role and scope and can use provider credits. Plan-only and concept review builds keep their approval steps.
+
+**Cancel build** or *cancel this build* stops the current plan and its active jobs. Files already written and task history stay in place. Use **Continue build** to resume an existing plan.
 
 ## Build a world
 

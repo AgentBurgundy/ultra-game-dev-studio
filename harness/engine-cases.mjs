@@ -2,10 +2,22 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {managedEngine,allowsCheck,editorBlockReason,visualQA,nativeBuild} from '../ui/src/enginePolicy.ts';
 import {intent} from '../ui/src/design.ts';
-import {schedule,stepSpec} from '../ui/src/workflow.ts';
+import {schedule,stepSpec,unityPlanIssue} from '../ui/src/workflow.ts';
 import {suggest} from '../ui/src/specialists.ts';
 import {installMock} from '../ui/src/mock.ts';
 import {fixRequest,playtestEvidence} from '../ui/src/iteration.ts';
+
+test('Unreal build rules are valid C# files inside a native integration scope',()=>{
+  const paths=['Demo.uproject','Config','Source/Demo.Target.cs','Source/DemoEditor.Target.cs',
+    'Source/Demo/Demo.Build.cs','Source/Demo/Demo.cpp','Source/Demo/Demo.h','Content','Tools/Integration','Builds'];
+  for(const scope of [paths.join(','),paths.join(', '),'Source/Demo.Target.cs','Plugins/Fog/Source/Fog/Fog.build.cs','Source\\GameEditor.TARGET.CS']){
+    assert.equal(unityPlanIssue('Unreal',[{role:'code',scope}]),undefined,scope);
+  }
+  for(const path of ['Demo.cs','Main.unity','index.html','src/play.ts','game.luau','Assets/Scripts','Assets\\Scenes','Game.Target.cs.js']){
+    const issue=unityPlanIssue('Unreal',[{role:'code',scope:'Source/Demo.Target.cs, '+path+', Source/Demo/Demo.Build.cs'}]);
+    assert.ok(issue?.includes(path),path);
+  }
+});
 
 test('headless mode limits interactive runners, including while the saved mode loads',()=>{
   for(const engine of ['Unity','Unreal','Roblox'])assert.equal(managedEngine(engine),engine);

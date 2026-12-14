@@ -1,4 +1,4 @@
-import {artDecision,canDelegate,intent} from './design.ts';
+import {artDecision,canDelegate,intent,reuseCurrentBuild,type Intent} from './design.ts';
 import {assetOrder} from './assetInstall.ts';
 import {worldOrder} from './world/request.ts';
 import {previewRequest} from './noProse.ts';
@@ -6,6 +6,7 @@ import {shouldInterview} from './planning.ts';
 import {queueCommand,type StopOffer} from './workflow.ts';
 import {iterationKind} from './iteration.ts';
 import {commandText,wantsClips} from './commands.ts';
+import {designDiscussion} from './designIntent.ts';
 
 type State={project:boolean;active:boolean;pending:boolean;paused:boolean;started:boolean;planned:boolean;offer?:StopOffer};
 export const draftLimit=8000;
@@ -13,6 +14,19 @@ export const draftLimit=8000;
 export function appendDraft(draft:string,text:string){
   const combined=draft.trim()?draft.trimEnd()+'\n\n'+text:text;
   return combined.length<=draftLimit?combined:undefined;
+}
+
+// Before a game is underway, “build bridges” or “make it faster” can
+// describe what the player does. Only narrow existing production intents.
+function sketchMode(input:string,mode:Intent):Intent{
+  const text=commandText(input).replace(/[.!?]+$/,'');
+  if(mode==='plan')return /^(?:plan|just plan|only plan|make|create|give me|draft|write|show me)\b/.test(text)?mode:'chat';
+  if(mode!=='build'||assetOrder(input)||worldOrder(input)||wantsClips(input)||reuseCurrentBuild(input))return mode;
+  if(/(?:^|[.,!] | (?:and|then) )(?:code|implement|prototype|develop|start building|start coding|design and build|build it)\b/.test(text))return mode;
+  if(/^make\b.*\b(?:playable|prototype|vertical slice|demo)\b/.test(text))return mode;
+  if(/^make (?:it|this|that|the game|this game) /.test(text))return 'chat';
+  if(/\b(?:build|make|create|start) (?:[\w'-]+ ){0,6}(?:game|project|prototypes?|demo|poc|vertical slice|playable build|concept art|platformer|rpg|roguelike|shooter|racer|simulator|adventure|metroidvania)\b/.test(text))return mode;
+  return 'chat';
 }
 
 // The composer and the dispatcher must agree, especially for a follow-up
@@ -25,14 +39,19 @@ export function directorAction(text:string,state:State,discuss=false){
   if(!discuss&&project&&assetOrder(input))return {mode:'build' as const,interview:false,label:'Add to game',control:undefined,approve:false,mayResume:false};
   const follow=/^(?:continue|resume|proceed|go ahead|carry on|keep going|do it|let['’]?s go)[.!]*$/i.test(commandText(input));
   const approve=!discuss&&project&&pending&&artDecision(input);
-  const control=!discuss&&project?queueCommand(input,state.offer):undefined;
-  const mode=discuss||follow&&!paused&&!pending&&!active?'chat':intent(input);
-  const interview=!discuss&&!control&&!approve&&shouldInterview(mode,input,planned,started);
-  const label=approve?'Approve art':control?control.team?'Stop team':'Remove task':
-    interview?'Plan together':mode==='chat'?'Send':!project?'Choose project':
+  const control=!discuss&&project?queueCommand(input,state.offer,!!(active||paused||pending)):undefined;
+  const idle=!paused&&!pending&&!active;
+  const sketch=!project||idle&&!started;
+  const designing=idle&&designDiscussion(input);
+  const requested=discuss||control||designing||follow&&idle?'chat':intent(input);
+  const mode=sketch?sketchMode(input,requested):requested;
+  const canPlan=!designing&&(!sketch||mode!=='chat'||/^plan\b/.test(commandText(input)));
+  const interview=canPlan&&!discuss&&!control&&!approve&&shouldInterview(mode,input,planned,started);
+  const label=approve?'Approve art':control?control.team?'Cancel build':control.revise?'Revise task':'Remove task':
+    interview?'Plan together':mode==='chat'?'Send':!project?'Choose folder':
     mode==='test'?'Playtest':mode==='plan'?'Plan only':mode==='resume'?'Direct team':
     wantsClips(input)?'Build animations':iterationKind(input)?'Update game':'Build';
-  const mayResume=mode==='chat'&&!discuss&&paused&&canDelegate(input);
+  const mayResume=mode==='chat'&&!control&&!discuss&&paused&&canDelegate(input);
   return {mode,interview,label,control,approve,mayResume};
 }
 

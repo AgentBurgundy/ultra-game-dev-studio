@@ -91,10 +91,10 @@ export function useBoard(pid:number|null, onDone:()=>void) {
  return {rows, running, profile, launch, start, command, error, setError, refresh};
 }
 
-type Props={builds:Builds;art:Branding;incoming?:Draft;consumed:()=>void;git:boolean;refresh:()=>void;openImport:()=>void;project:Project|null;agents:AgentStatus[];board:ReturnType<typeof useBoard>;open:()=>void;models:Record<string,ConnectInfo>};
+type Props={builds:Builds;art:Branding;incoming?:Draft;consumed:()=>void;git:boolean;refresh:()=>void;openImport:()=>void;project:Project|null;idea?:number;agents:AgentStatus[];board:ReturnType<typeof useBoard>;open:()=>void;models:Record<string,ConnectInfo>};
 type Sheet={kind:'task';draft:Draft}|{kind:'result';id:number}|{kind:'brief'};
 
-export function Deck({builds,art,incoming,consumed,git,refresh,openImport,project,agents,board,open,models}:Props){
+export function Deck({builds,art,incoming,consumed,git,refresh,openImport,project,idea=0,agents,board,open,models}:Props){
  const {rows,running,profile,command}=board;
  const [sheet,setSheet]=useState<Sheet|null>(null);
  useEffect(()=>{if(incoming){setSheet({kind:'task',draft:incoming});consumed()}},[incoming]);
@@ -102,7 +102,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
  const [filter,setFilter]=useState('All');
  const [rawNotes,setNotes]=useState(()=>localStorage.getItem('direction-'+project?.id)??'');
  const [engine,setEngine]=useState(()=>localStorage.getItem('engine-'+project?.id)??'Auto');
- const details=getDetails(project?.id??0);
+ const details=getDetails(project?.id??idea);
  const notes=direction(details);
  const actual=buildEngine(engine,details.planning,profile.engine);
  const artReview=builds.pending&&Object.values(builds.get(builds.pending).links);

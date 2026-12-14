@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import {accountLabel} from './Connections';
 import { choiceValues } from './types';
 import type { AgentStatus, ConnectInfo, ProbeState, Project } from './types';
+import type {Idea} from './gameIdeas';
 
 export function ProjectsPanel({
   projects,
@@ -19,8 +20,12 @@ export function ProjectsPanel({
   onSelect,
   onRemove,
   onNew,
+  ideas,
+  onIdea,
 }: {
   projects: Project[];
+  ideas: Idea[];
+  onIdea: (id:number)=>void;
   activeIcon?: string;
   activeProject: number | null;
   onSelect: (id: number) => void;
@@ -41,26 +46,29 @@ export function ProjectsPanel({
           <Icon d={ICONS.folder} size={13} />
           Projects
         </span>
-        {projects.length>1&&<button className="clear-projects" title="Clear projects" onClick={()=>ask(projects)}>Clear all</button>}
-        <button className="btn subtle newprojbtn" onClick={onNew} title="New project" aria-label="New project">
+        {projects.length>1&&<button className="clear-projects" title="Clear all projects" aria-label="Clear all projects" onClick={()=>ask(projects)}><Icon d={ICONS.trash} size={14}/></button>}
+        <button className="btn subtle newprojbtn" onClick={onNew} title="Start a fresh Director chat" aria-label="New game">
           <Icon d={ICONS.plus} size={13} />
-          New
+          New game
         </button>
       </div>
 
-      {projects.length === 0 && (
+      {projects.length === 0 && ideas.length === 0 && (
         <div className="emptyproj">
           <p className="emptynote">
-            No projects yet. A project is the folder an agent works in.
+            Explore a new idea with the Director.
           </p>
           <button className="btn primary" onClick={onNew}>
             <Icon d={ICONS.plus} size={13} />
-            New project
+            New game
           </button>
         </div>
       )}
 
       <div className="projlist">
+        {ideas.map(idea=><button key={idea.id} className="idea-draft" title={idea.label} onClick={()=>onIdea(idea.id)}>
+          <small>Draft</small><span>{idea.label}</span>
+        </button>)}
         {projects.map((p) => (
           <div className="project-item" key={p.id}>
           <button

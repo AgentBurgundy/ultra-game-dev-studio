@@ -2,6 +2,7 @@ import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
 import {call,type Entry,type GameIndex} from './game';
 import {Icon,ICONS} from './kit';
 import {CopyText} from './CopyText';
+import {isMotionSource} from './motionLibraryData';
 import {captured,frames,frameGroup,runFrames,type Gallery} from './captures';
 export {frames} from './captures';
 
@@ -100,7 +101,7 @@ function Folder({name:folder,...props}:TreeProps&{name:string}){
 
 type FileProps={id:number;index:GameIndex|null;refresh:()=>void};
 type Mode='files'|'3d'|'rig'|'sprite'|'shader';
-type ExplorerProps=FileProps&{mode?:Mode;target?:string;ask?:(input:string)=>void;editor?:()=>void};
+type ExplorerProps=FileProps&{mode?:Mode;target?:string;ask?:(input:string)=>void;editor?:()=>void;openMotion?:()=>void};
 export function FileContent({id,selected,rig=false,sheet=false}:{id:number;selected:Entry;rig?:boolean;sheet?:boolean}){
   return <Suspense fallback={<p>Loading…</p>}>
     {selected.kind==='Audio'?<AudioPreview id={id} path={selected.path}/>:
@@ -110,7 +111,7 @@ export function FileContent({id,selected,rig=false,sheet=false}:{id:number;selec
      <p>{selected.kind} · {fileSize(selected)}<br/>{selected.kind==='Model'?'Export an embedded GLB for a 3D preview.':'Open the game folder to view this file in its editor.'}</p>}
   </Suspense>;
 }
-export function ProjectFiles({id,index,refresh,mode,target,ask,editor}:ExplorerProps){
+export function ProjectFiles({id,index,refresh,mode,target,ask,editor,openMotion}:ExplorerProps){
   const initial:Record<Mode,Filter>={files:'All art','3d':'3D models',rig:'3D models',sprite:'Sprite sheets',shader:'Shaders'};
   const [filter,pick]=useState<Filter>(target?'All files':(mode==='files'&&index&&!index.entries.some(artFile)?'All files':initial[mode||'files']));
   const [query,search]=useState('');
@@ -140,13 +141,14 @@ export function ProjectFiles({id,index,refresh,mode,target,ask,editor}:ExplorerP
     </header>
     <FileContent id={id} selected={selected} rig={rig} sheet={sheet}/>
     <footer><span>{selected.path}</span><CopyText value={selected.path} label="Copy path"/>
-      {ask&&<button className="deck-btn" onClick={()=>{
+      {ask&&!isMotionSource(selected.path)&&<button className="deck-btn" onClick={()=>{
         dialog.current?.close();
         ask('Update the project file '+selected.path+'. Preserve existing references. Here’s what I want to change — ');
       }}>Draft change</button>}
     </footer>
   </div>;
   const browser=<div className="file-browser">
+    {mode==='rig'&&openMotion&&<button className="deck-btn open-motion-library" onClick={openMotion}>Free animations</button>}
     <div className="file-tools">
       <select aria-label="File type" value={filter} onChange={e=>{pick(e.target.value as Filter);select(undefined);showSheet(e.target.value==='Sprite sheets');showRig(false)}}>
         {Object.keys(filters).map(f=><option key={f}>{f}</option>)}

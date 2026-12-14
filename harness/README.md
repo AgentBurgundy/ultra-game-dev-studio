@@ -18,12 +18,26 @@ layer failed.
 | ui: type check | tsc --noEmit | the UI compiles |
 | ui: build | vite build | the bundle the executable embeds is current |
 | app: build | cargo build | the desktop app links |
-| ui: Director checks | node --experimental-strip-types --test harness/director.test.mjs | task routing, engine modes, playtest evidence and other Director behavior |
+| ui: Director checks | node --experimental-strip-types --test harness/director.test.mjs | design conversations, draft persistence, live assignment edits, engine modes, Unreal build rules and playtest evidence |
 | rust: tests | cargo test | unit tests including editor ownership and cancellation, headless ACP end-to-end tests, command surface guards |
 | docs: prompt pack | node --experimental-strip-types scripts/export-prompts.mjs --check | docs/prompts.md still matches the recipes the app ships |
 | docs: prompt checks | node --experimental-strip-types scripts/check-prompts.mjs | every recipe's default prompt passes the prompt checks the app shows |
 | gui: end to end | harness/gui-e2e.mjs | the real window works: version label, agent card layout, the new-project dialog (validation, folder picker, creating a missing folder, Escape), connect, host policy switch, prompt, permission request, streamed reply, the usage popover with connected models and cost per project, the preview tabs (model, rig, sprite, code), the shader workbench (compile, template and mesh switch, a broken shader reported against the editor line, a save into the project), the prompt studio (recipes, slots, checks, filters, save, replace, use in chat), mid-session config change, clear transcript, reconnect, disconnect |
 
+
+The desktop pass also checks a new game with no name or folder, a draft reopened after switching games, a change of direction after brainstorming, and editing and cancelling a running team build. It uses scripted provider replies to verify what Studio sends and when it starts work.
+
+## Free animation checks
+
+The normal run searches the bundled catalog without downloading packs. It also simulates sending a selected clip to the Animator, integration engineer and QA. To preview a real clip, switch clips, save a pack with its license and verify reuse through the Director, run this in PowerShell.
+
+    $env:UGDS_LIVE_MOTION = '1'
+    powershell -ExecutionPolicy Bypass -File harness\run-harness.ps1
+    Remove-Item Env:UGDS_LIVE_MOTION
+
+To fetch and verify every catalog pack in temporary projects, run the following in Developer PowerShell with Cargo on PATH. Both live checks need system curl and access to raw.githubusercontent.com.
+
+    cargo test --manifest-path src-tauri/Cargo.toml --lib motion_ -- --include-ignored
 
 ## Optional live engine checks
 

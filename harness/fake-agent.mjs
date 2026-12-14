@@ -179,7 +179,7 @@ const askHost = (method, params) =>
 
 async function handlePrompt(id, params) {
   const prompt=params.prompt?.[0]?.text||'';
-  const role=prompt.split('\n')[0].match(/^Role — (.+?) on a game development team/)?.[1];
+  const role=prompt.split('\n')[0].match(/^Role [-—] (.+?) on a game development team/)?.[1];
   const reply=(role&&fileCfg.teamReplies?.[role])||baseReply;
   if (wantNoise) {
     // Plain text on stdout must be ignored by the client, and a response with
@@ -207,7 +207,7 @@ async function handlePrompt(id, params) {
     notify('session/update',{sessionId,update:{sessionUpdate:'tool_call_update',toolCallId:'fixture-call',
       status:'completed',rawOutput:'private tool output'}});
   }
-  if (wantPermission && !(role&&fileCfg.teamReplies?.[role])) {
+  if (wantPermission && (!(role&&fileCfg.teamReplies?.[role])||fileCfg.permissionRoles?.includes(role))) {
     const r = await askHost('session/request_permission', {
       sessionId,
       toolCall: { toolCallId: 'tc-1', title: permissionTitle },

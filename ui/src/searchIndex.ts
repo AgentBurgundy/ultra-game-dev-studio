@@ -8,12 +8,12 @@ export const screens:[Screen,string][]=[
   ['chat','Direct chat'],['prompts','Prompt library'],['files','Project files'],
   ['3d','3D models'],['rig','Rig & animation'],['sprite','Sprite sheets'],['shader','Shader lab'],['code','Code']
 ];
-export const pages=(project:boolean)=>screens.filter(([id])=>project?!['3d','rig','sprite'].includes(id):id!=='files');
+export const pages=(project:boolean)=>screens.filter(([id])=>project?!['3d','sprite'].includes(id):id!=='files');
 export type Destination={page:Screen;title:string;hint:string;category:string;file?:string;project?:number};
 const aliases:Partial<Record<Screen,string>>={
   director:'game details team models planning',deck:'agents tasks approvals queue',
   verify:'QA checks tests',files:'assets artwork references shaders sprites models',
-  code:'scripts source'
+  code:'scripts source',rig:'free animations library motion clips download CC0'
 };
 
 export function results(query:string,project:number|null,projects:Project[],index:GameIndex|null){

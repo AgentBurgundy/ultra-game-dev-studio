@@ -107,13 +107,14 @@ export function PreviewPane({
   tab,
   onUsePrompt,
   projectId,
-  projectName,game,target,refresh,onAsk,
+  projectName,game,target,refresh,onAsk,openMotion,
 }: {
   refresh:()=>void;
   game:GameIndex|null;
   target:string;
   tab: PreviewSurface;
   onAsk?:(text:string,file?:File,start?:boolean)=>void;
+  openMotion?:()=>void;
   onUsePrompt: (text: string) => void;
   projectId: number | null;
   projectName: string | null;
@@ -122,13 +123,14 @@ export function PreviewPane({
   const [editing,setEditing]=useState(false);
   if(projectId&&['files','3d','rig','sprite','shader'].includes(tab)&&!editing){
     return <ProjectFiles mode={tab as 'files'|'3d'|'rig'|'sprite'|'shader'} id={projectId} index={game} target={target}
-      refresh={refresh} ask={onAsk} editor={tab==='shader'?()=>setEditing(true):undefined}/>;
+      refresh={refresh} ask={onAsk} openMotion={openMotion} editor={tab==='shader'?()=>setEditing(true):undefined}/>;
   }
   return (
     <div className="previewpane" data-tab={tab}>
       <div className="previewhead">
         {editing&&<button className="deck-btn" onClick={()=>{refresh();setEditing(false)}}>Back to files</button>}
         <span className="previewtitle">{meta.title}</span>
+        {tab==='rig'&&openMotion&&<button className="deck-btn open-motion-library" onClick={openMotion}>Free animations</button>}
         <span className={'chip ' + (meta.live ? 'ok' : 'warn')}>{meta.badge}</span>
         <span className="previewnote">{meta.note}</span>
       </div>
