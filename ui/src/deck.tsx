@@ -17,6 +17,7 @@ import {Icon, ICONS, usd} from './kit';
 import {Markdown} from './markdown';
 import {PermCard} from './panels';
 import {Portrait} from './pixel';
+import {cinematicIds} from './cinematicRoles';
 import {ROLES, ENGINES, advisory, suggest, compileBrief, roleOf, isActive, type Profile, type Job, type Spec} from './specialists';
 import {choiceValues} from './types';
 import type {AgentStatus, ConnectInfo, Project} from './types';
@@ -104,12 +105,79 @@ export function useBoard(pid:number|null, onDone:()=>void) {
 type Props={builds:Builds;art:Branding;incoming?:Draft;consumed:()=>void;git:boolean;refresh:()=>void;openImport:()=>void;project:Project|null;idea?:number;agents:AgentStatus[];board:ReturnType<typeof useBoard>;open:()=>void;models:Record<string,ConnectInfo>};
 type Sheet={kind:'task';draft:Draft}|{kind:'result';id:number}|{kind:'brief'};
 
+const disciplines:Record<string,string[]>={
+ 'Design':['orchestrator','world','economy','interface','narrative'],
+ 'Engineering':['code','netcode','import','performance','review','cinematic-engineering'],
+ 'Art & audio':['model-3d','character-3d','environment-3d','materials','audio','textures','shaders','post-process','concept','branding'],
+ 'Animation':['rigging','animation','technical-art','cinematic-animation'],
+ 'Cinematics':cinematicIds,
+};
+const searchWords=(s:string)=>s.toLowerCase().split(/[\s&_\-]+/).filter(Boolean);
+function Roster({project,running,compose}:{project:Project|null;running:Job[];compose:(draft:Draft)=>void}){
+ const [group,setGroup]=useState('All roles');
+ const [query,search]=useState('');
+ const input=useRef<HTMLInputElement>(null);
+ const first=useRef<HTMLButtonElement>(null);
+ const terms=searchWords(query);
+ const matches=ROLES.filter(r=>{
+   if(disciplines[group]&&!disciplines[group].includes(r.id))return false;
+   const text=searchWords([r.id,r.name,r.hint].join(' '));
+   return terms.every(term=>text.some(word=>word.includes(term)));
+ });
+ function reset(){
+   search('');input.current?.focus();
+ }
+ function draft(r:typeof ROLES[number]){
+   compose({role:r.id,goal:r.id==='branding'?r.example:'',scope:r.id==='branding'?'Branding':''});
+ }
+ return <section className="roster" aria-label="Agent roster">
+   <div className="section-head">
+     <h2>Agent roster</h2>
+     <span className="small-count" role="status" aria-label="Matching roles">{matches.length}</span>
+     <span className="roster-hint">{project?'Select a specialist to draft a task':'Add a project to assign tasks'}</span>
+     <div className="roster-search">
+       <Icon d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6" size={16}/>
+       <input ref={input} aria-label="Search roles and skills" placeholder="Search roles and skills" autoComplete="off" maxLength={160}
+         value={query} onChange={e=>search(e.target.value)} onKeyDown={e=>{
+           if(e.nativeEvent.isComposing)return;
+           if(e.key==='Escape'&&query){e.preventDefault();e.stopPropagation();reset()}
+           if(e.key==='ArrowDown'&&first.current){e.preventDefault();first.current.focus()}
+           if(e.key==='Enter'&&matches.length===1&&!e.repeat){e.preventDefault();draft(matches[0])}
+         }}/>
+       {query&&<button type="button" aria-label="Clear search" onClick={reset}><Icon d={ICONS.x}/></button>}
+     </div>
+   </div>
+   <div className="roster-groups" role="group" aria-label="Filter by discipline">
+     {['All roles',...Object.keys(disciplines)].map(name=><button key={name}
+       aria-pressed={group===name} onClick={()=>setGroup(name)}>{name}</button>)}
+   </div>
+   <div className="party">
+     {matches.map((r,i)=>{
+       const active=running.filter(j=>j.spec.role===r.id).length;
+       return <button className={'class-card'+(active?' deployed':'')} key={r.id} style={tone(r.color)}
+         data-role={r.id} ref={i===0?first:null} onClick={()=>draft(r)}>
+         <span className="portrait-well"><Portrait role={r.id} size={32}/></span>
+         <span className="class-copy"><strong>{r.name}</strong><small>{r.hint}</small>
+           {active>0&&<span className="role-active">{active} active</span>}
+         </span>
+         <span className="card-plus"><Icon d={ICONS.plus} size={16}/></span>
+       </button>
+     })}
+   </div>
+   {!matches.length&&<div className="roster-empty">
+     <strong>No matching roles</strong>
+     <button className="deck-btn" onClick={()=>{setGroup('All roles');reset()}}>Show all roles</button>
+   </div>}
+ </section>;
+}
+
 export function Deck({builds,art,incoming,consumed,git,refresh,openImport,project,idea=0,agents,board,open,models}:Props){
  const {rows,running,profile,command}=board;
  const [sheet,setSheet]=useState<Sheet|null>(null);
  useEffect(()=>{if(incoming){setSheet({kind:'task',draft:incoming});consumed()}},[incoming]);
  const [budget,setBudget]=useState(()=>localStorage.getItem('budget-'+project?.id)??'');
  const [filter,setFilter]=useState('All');
+ const tasks=useRef<HTMLHeadingElement>(null);
  const [rawNotes,setNotes]=useState(()=>localStorage.getItem('direction-'+project?.id)??'');
  const [engine,setEngine]=useState(()=>localStorage.getItem('engine-'+project?.id)??'Auto');
  const details=getDetails(project?.id??idea);
@@ -157,22 +225,15 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
       <button className="launch" onClick={()=>compose()}><Icon d={ICONS.plus} size={17}/>{project?'New task':'Add a project'}</button>
       {!project&&<button className="deck-btn" onClick={openImport}>Import game</button>}
       {project&&<button className="deck-btn" onClick={()=>{setNotes(details.notes??'');setSheet({kind:'brief'})}}><Icon d={settings}/>Game brief</button>}
+      {!!rows.length&&<button className="deck-btn" onClick={()=>{
+        tasks.current?.focus({preventScroll:true});tasks.current?.scrollIntoView({block:'start'});
+      }}>Tasks · {rows.length}<Icon d="M12 4v16m-6-6 6 6 6-6"/></button>}
      </div>
    </div></div>
    {!sheet&&warning}
    {waiting&&<button className="approval-banner" onClick={()=>inspect(waiting.id)}>{roleOf(waiting.spec.role).name} needs your approval <Icon d={arrow}/></button>}
-   <div className="section-head"><h2>Agent roster</h2><span className="small-count">{ROLES.length}</span><span className="aside-text">{project?'Select a specialist to start a task':'Choose a project to launch your team'}</span></div>
-   <div className="party">
-     {ROLES.map(r=>{
-       const active=running.filter(j=>j.spec.role===r.id).length;
-       return <button className={'class-card'+(active?' deployed':'')} key={r.id} style={tone(r.color)} onClick={()=>compose({role:r.id,goal:r.id==='branding'?r.example:'',scope:r.id==='branding'?'Branding':''})}>
-         <span className="portrait-well"><Portrait role={r.id} size={40}/></span>
-         <span className="class-copy"><strong>{r.name}</strong><small>{active?active+' active':r.hint}</small></span>
-         <span className="card-plus"><Icon d={ICONS.plus} size={14}/></span>
-       </button>
-     })}
-   </div>
-   <div className="section-head task-heading"><h2>Tasks</h2><span className="small-count">{rows.length}</span>
+   <Roster project={project} running={running} compose={compose}/>
+   <div className="section-head task-heading"><h2 ref={tasks} tabIndex={-1}>Tasks</h2><span className="small-count">{rows.length}</span>
      <div className="deck-filters">{['All','Active','Finished'].map(f=><button key={f} onClick={()=>setFilter(f)} className={filter===f?'chosen':''}>{f}</button>)}</div>
    </div>
    <div className="runs">

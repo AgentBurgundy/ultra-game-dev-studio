@@ -34,6 +34,12 @@
 | macOS 13+ | Open the universal DMG and drag Ultra Studio to Applications. The Mac build is ad-hoc signed and has no Apple notarization. Gatekeeper may block it. |
 | Linux x64 | Install the DEB on Ubuntu 22.04+ or Debian 12+. On other compatible distributions, extract the tar.gz and run `./ultra-game-dev-studio` with GTK 3 and WebKitGTK 4.1 installed. |
 
+On first launch, try the **Studio tour**. Choose a special move for a rooftop courier, inspect a sample walk cycle from three perspectives, then drag the divider to compare color grades. Switch engines to see how the sample build plan changes. The previews work without sending an AI request.
+
+On the last screen, edit the example and choose **Open as a new draft** to take it and your engine choice into a separate Director chat. Review the text before sending. **Start a new game** gives you a blank chat for your own idea.
+
+Skip the tour at any point. Press **F1** or choose **Studio tour** on the Director welcome screen to replay it.
+
 1. Open **AI providers**. Studio looks for installed agents and asks configured providers for a model list without sending a prompt. Choose a model and select **Use for Director**. One working provider is enough.
 2. Choose **New game** to start a fresh Director chat. Share a rough idea or pick **Guide me** and send the prompt. The Director walks through the design one question at a time. Use **Import game** to open an existing game.
 3. When ready, click **Choose folder** or ask the Director to build it. The conversation and game details follow you into the project. Leave the name blank to use the folder name.
@@ -41,6 +47,10 @@
 Starting another game keeps unfinished ideas under **Projects** as local drafts, including unsent text. Unsent attachments stay in memory until you close Studio.
 
 Open **Projects** to search your library and pin games. Press `Ctrl+K` to jump to a page, project or indexed file. Use `Ctrl+\` to collapse the sidebar. Drag the left edge of **Game details** to resize it, or double-click to reset. Use Command in place of Ctrl on macOS.
+
+Press `Ctrl+Shift+F` in Director to hide both panels while you write. Press Esc to return to your previous layout. Use `Ctrl+/` for a list of shortcuts.
+
+In **Command deck**, filter the roster by discipline or type a skill like *skin weights*. Press the down arrow to focus the first match, or Enter to select a single match. You can review the assignment before starting work.
 
 In Director, use `Ctrl+F` to search the conversation. Press Enter for the next match, Shift+Enter for the previous match and Esc to return to your draft. The **+** menu puts a suggested request in the composer for you to edit before sending.
 
@@ -112,7 +122,7 @@ Studio uses local rules to trim greetings, repeated constraints and sign-offs. I
 
 ## Connect your AI
 
-The setup screen appears automatically on a fresh install. Open **AI providers** in the top bar to add another provider, refresh after signing in or turn off automatic connections. **Ready** means Studio opened a session and received a response. The provider can still reject a turn because of account limits or model access.
+Open provider setup from the last step of the tour or **AI providers** in the top bar. You can add another provider, refresh after signing in or turn off automatic connections. **Ready** means Studio opened a session and received a response. The provider can still reject a turn because of account limits or model access.
 
 | Provider | What to install on the computer running Studio |
 | --- | --- |

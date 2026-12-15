@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 /** A sample character built in code, so the previews have something real to
  *  show without a generated asset. Every part hangs off a bone, which makes it
@@ -28,7 +29,7 @@ type PartDef = {
   size: [number, number, number];
   offset: [number, number, number];
   color: number;
-  shape?: 'box' | 'cyl';
+  bevel?: number;
 };
 
 // The model faces +Z. Heights are in metres, feet on y = 0.
@@ -47,25 +48,50 @@ const BONES: BoneDef[] = [
   { name: 'shinR', parent: 'legR', pos: [0, -0.42, 0] },
 ];
 
+// The same few finishes repeat across the shell, joints and illuminated pixels.
+const shell = 0xe6e6ff, enamel = 0x8965fa, trim = 0x52577d, joint = 0x28283f;
+const glass = 0x111429, glow = 0x64ffed, beacon = 0xff866d;
 const PARTS: PartDef[] = [
-  { bone: 'hips', size: [0.4, 0.2, 0.26], offset: [0, 0, 0], color: 0x3b4252 },
-  { bone: 'spine', size: [0.32, 0.2, 0.22], offset: [0, 0.1, 0], color: 0x4c566a },
-  { bone: 'chest', size: [0.5, 0.38, 0.3], offset: [0, 0.19, 0], color: 0x6ea8ff },
-  { bone: 'chest', size: [0.3, 0.12, 0.04], offset: [0, 0.22, 0.16], color: 0x1b2430 },
-  { bone: 'head', size: [0.3, 0.26, 0.28], offset: [0, 0.13, 0], color: 0xe5e9f0 },
-  { bone: 'head', size: [0.24, 0.08, 0.02], offset: [0, 0.15, 0.15], color: 0x1b2430 },
-  { bone: 'head', size: [0.03, 0.16, 0.03], offset: [0, 0.33, 0], color: 0xf0705f, shape: 'cyl' },
-  { bone: 'armL', size: [0.12, 0.3, 0.12], offset: [0, -0.15, 0], color: 0x4c566a },
-  { bone: 'forearmL', size: [0.1, 0.28, 0.1], offset: [0, -0.14, 0], color: 0x8b5cf6 },
-  { bone: 'armR', size: [0.12, 0.3, 0.12], offset: [0, -0.15, 0], color: 0x4c566a },
-  { bone: 'forearmR', size: [0.1, 0.28, 0.1], offset: [0, -0.14, 0], color: 0x8b5cf6 },
-  { bone: 'legL', size: [0.15, 0.42, 0.15], offset: [0, -0.21, 0], color: 0x4c566a },
-  { bone: 'shinL', size: [0.13, 0.4, 0.13], offset: [0, -0.2, 0], color: 0x6ea8ff },
-  { bone: 'shinL', size: [0.16, 0.07, 0.26], offset: [0, -0.4, 0.05], color: 0x2e3440 },
-  { bone: 'legR', size: [0.15, 0.42, 0.15], offset: [0, -0.21, 0], color: 0x4c566a },
-  { bone: 'shinR', size: [0.13, 0.4, 0.13], offset: [0, -0.2, 0], color: 0x6ea8ff },
-  { bone: 'shinR', size: [0.16, 0.07, 0.26], offset: [0, -0.4, 0.05], color: 0x2e3440 },
+  { bone: 'hips', size: [0.41, 0.19, 0.27], offset: [0, 0, 0], color: trim, bevel: 0.044 },
+  { bone: 'hips', size: [0.18, 0.09, 0.04], offset: [0, 0.01, 0.135], color: joint, bevel: 0.01 },
+  { bone: 'spine', size: [0.32, 0.25, 0.22], offset: [0, 0.09, 0], color: joint, bevel: 0.025 },
+  { bone: 'spine', size: [0.33, 0.07, 0.24], offset: [0, 0.07, 0], color: trim, bevel: 0.014 },
+  { bone: 'chest', size: [0.46, 0.38, 0.31], offset: [0, 0.18, 0], color: enamel, bevel: 0.055 },
+  { bone: 'chest', size: [0.4, 0.18, 0.07], offset: [0, 0.22, 0.14], color: shell, bevel: 0.03 },
+  { bone: 'chest', size: [0.14, 0.115, 0.035], offset: [0, 0.22, 0.18], color: glass, bevel: 0.013 },
+  { bone: 'chest', size: [0.04, 0.08, 0.01], offset: [0, 0.22, 0.2], color: glow },
+  { bone: 'chest', size: [0.08, 0.04, 0.01], offset: [0, 0.22, 0.2], color: glow },
+  { bone: 'chest', size: [0.31, 0.27, 0.13], offset: [0, 0.18, -0.19], color: trim, bevel: 0.035 },
+  { bone: 'chest', size: [0.18, 0.035, 0.012], offset: [0, 0.22, -0.256], color: glow },
+  { bone: 'chest', size: [0.19, 0.12, 0.17], offset: [0, 0.39, 0], color: joint, bevel: 0.016 },
+  { bone: 'head', size: [0.4, 0.29, 0.335], offset: [0, 0.155, 0], color: shell, bevel: 0.049 },
+  { bone: 'head', size: [0.36, 0.18, 0.085], offset: [0, 0.155, 0.143], color: glass, bevel: 0.036 },
+  { bone: 'head', size: [0.022, 0.116, 0.022], offset: [0.095, 0.35, -0.05], color: trim },
+  { bone: 'head', size: [0.056, 0.056, 0.056], offset: [0.095, 0.415, -0.05], color: beacon, bevel: 0.01 },
 ];
+
+for (const side of ['L', 'R']) {
+  const sign = side === 'L' ? 1 : -1;
+  const arm = 'arm' + side, forearm = 'forearm' + side, leg = 'leg' + side, shin = 'shin' + side;
+  PARTS.push(
+    { bone: 'head', size: [0.042, 0.082, 0.012], offset: [sign * 0.075, 0.16, 0.186], color: glow, bevel: 0.005 },
+    { bone: 'head', size: [0.048, 0.135, 0.14], offset: [sign * 0.208, 0.15, -0.01], color: enamel, bevel: 0.017 },
+    { bone: arm, size: [0.135, 0.33, 0.14], offset: [0, -0.143, 0], color: joint, bevel: 0.027 },
+    { bone: arm, size: [0.21, 0.185, 0.24], offset: [0, -0.02, 0], color: shell, bevel: 0.043 },
+    { bone: arm, size: [0.035, 0.07, 0.14], offset: [sign * 0.102, -0.02, 0], color: enamel, bevel: 0.012 },
+    { bone: forearm, size: [0.123, 0.335, 0.128], offset: [0, -0.145, 0], color: trim, bevel: 0.022 },
+    { bone: forearm, size: [0.177, 0.205, 0.195], offset: [0, -0.125, 0], color: enamel, bevel: 0.028 },
+    { bone: forearm, size: [0.179, 0.035, 0.195], offset: [0, -0.17, 0], color: shell, bevel: 0.009 },
+    { bone: forearm, size: [0.132, 0.132, 0.157], offset: [0, -0.303, 0.012], color: joint, bevel: 0.028 },
+    { bone: leg, size: [0.16, 0.46, 0.16], offset: [0, -0.202, 0], color: joint, bevel: 0.028 },
+    { bone: leg, size: [0.187, 0.235, 0.192], offset: [0, -0.16, 0], color: shell, bevel: 0.032 },
+    { bone: shin, size: [0.14, 0.405, 0.15], offset: [0, -0.19, 0], color: joint, bevel: 0.02 },
+    { bone: shin, size: [0.183, 0.29, 0.201], offset: [0, -0.166, 0], color: enamel, bevel: 0.032 },
+    { bone: shin, size: [0.12, 0.122, 0.065], offset: [0, -0.025, 0.09], color: trim, bevel: 0.019 },
+    { bone: shin, size: [0.204, 0.104, 0.306], offset: [0, -0.372, 0.04], color: shell, bevel: 0.03 },
+    { bone: shin, size: [0.209, 0.05, 0.317], offset: [0, -0.415, 0.04], color: joint, bevel: 0.011 },
+  );
+}
 
 // The rest pose is a relaxed A-pose: arms a little away from the body.
 const REST_Z: Record<string, number> = { armL: 0.22, armR: -0.22 };
@@ -102,16 +128,17 @@ export function buildSampleRig(): SampleRig {
     if (!material) {
       material = new THREE.MeshStandardMaterial({
         color: part.color,
-        roughness: 0.55,
-        metalness: 0.15,
-        flatShading: true,
+        roughness: part.color === glass ? 0.22 : 0.48,
+        metalness: part.color === trim ? 0.4 : 0.1,
+        emissive: part.color === glow || part.color === beacon ? part.color : 0,
+        emissiveIntensity: 0.9,
       });
       materials.set(part.color, material);
     }
     const geometry =
-      part.shape === 'cyl'
-        ? new THREE.CylinderGeometry(part.size[0] / 2, part.size[0] / 2, part.size[1], 8)
-        : new THREE.BoxGeometry(part.size[0], part.size[1], part.size[2]);
+      part.bevel
+        ? new RoundedBoxGeometry(...part.size, 1, part.bevel)
+        : new THREE.BoxGeometry(...part.size);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(part.offset[0], part.offset[1], part.offset[2]);
     mesh.name = part.bone + '-part';

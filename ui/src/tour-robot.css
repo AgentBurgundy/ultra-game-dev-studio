@@ -1,0 +1,27 @@
+.tour-robot {
+  position:relative;width:100%;height:100%;isolation:isolate;overflow:hidden;
+  background:radial-gradient(ellipse 66% 65% at 50% 40%,#493b73,#29223e 59%,#161327);
+}
+.tour-robot-stage,.tour-robot-stage canvas {display:block;width:100%;height:100%}
+.tour-robot-stage canvas {cursor:grab}
+.tour-robot-stage canvas:active {cursor:grabbing}
+.tour-robot-legend {
+  position:absolute;inset:auto 0 0;display:flex;gap:6px;align-items:end;justify-content:space-between;
+  padding:32px 16px 14px;background:linear-gradient(transparent,#100d2199 64%,#100d21bd);
+  font:12px/1.45 var(--sans);color:#dbd4ee;pointer-events:none;
+}
+.tour-robot-legend strong {display:block;color:#fff;font-size:13px;font-weight:600}
+.tour-robot[data-role=animator] .tour-robot-legend strong {color:#89ffdf}
+.tour-robot .tour-robot-play {
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  min-width:80px;height:32px;padding:0 10px;border-radius:8px;
+  color:#fff;background:#302746;border:1px solid #665585;
+  font:600 12px var(--sans);cursor:pointer;pointer-events:auto;
+}
+.tour-robot .tour-robot-play:hover {background:#443862;border-color:#af91e0}
+.tour-robot .tour-robot-play:focus-visible {outline:2px solid #e0c9ff;outline-offset:3px}
+.tour-robot-fallback {
+  display:flex;flex-direction:column;justify-content:center;align-items:center;
+  padding:38px 18px 16px;gap:12px;text-align:center;color:#fff;
+}
+.tour-robot-fallback span {max-width:260px;color:#ded6f1;font:13px/1.5 var(--sans)}

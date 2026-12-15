@@ -1,6 +1,7 @@
 import type {GameIndex} from './game';
 import {ProjectFiles} from './DirectorAssets';
 import {BlenderCheck} from './BlenderCheck';
+import {Glyph} from './PixelBrand';
 import { Suspense, lazy } from 'react';
 
 // Loaded on demand: three.js and CodeMirror are most of the bundle, and the
@@ -34,14 +35,14 @@ type SurfaceMeta = { title: string; note: string; badge: string; live: boolean }
 const SURFACES: Record<PreviewSurface, SurfaceMeta> = {
   files:{title:'Project files',note:'',badge:'',live:false},
   '3d': {
-    title: 'Model',
-    note: 'A character built in code, so the viewer has something to show.',
+    title: 'Model viewer',
+    note: 'Open a project to inspect your own models.',
     badge: 'sample asset',
     live: false,
   },
   rig: {
-    title: 'Rig',
-    note: 'The same model with its skeleton, and a walk cycle you can scrub.',
+    title: 'Rig inspector',
+    note: 'Scrub the walk cycle to inspect a pose.',
     badge: 'sample asset',
     live: false,
   },
@@ -117,6 +118,7 @@ export function PreviewPane({
   return (
     <div className="previewpane" data-tab={tab}>
       <div className="previewhead">
+        {(tab==='3d'||tab==='rig')&&<Glyph name={tab} size={20}/>}
         <span className="previewtitle">{meta.title}</span>
         {(tab==='3d'||tab==='rig')&&<BlenderCheck/>}
         {tab==='rig'&&openMotion&&<button className="deck-btn open-motion-library" onClick={openMotion}>Free animations</button>}

@@ -7,10 +7,9 @@ import type {ConnectInfo} from './types';
 import './providers.css';
 export {accountLabel} from './providerSetup';
 
-type Props={setup:ProviderSetup;catalogs:Record<string,ConnectInfo>;first:boolean;busy:boolean;locked:boolean;
+type Props={setup:ProviderSetup;catalogs:Record<string,ConnectInfo>;busy:boolean;locked:boolean;
   current:string;currentModel?:string;choose:(id:string,model:string)=>Promise<void>};
-const firstKey='provider-welcome-seen';
-export function Connections({setup:s,catalogs,first,busy,locked,current,currentModel,choose}:Props){
+export function Connections({setup:s,catalogs,busy,locked,current,currentModel,choose}:Props){
   const dialog=useRef<HTMLDialogElement>(null);
   const {details,setDetails,preview}=s;
   const [url,setUrl]=useState('');
@@ -31,9 +30,6 @@ export function Connections({setup:s,catalogs,first,busy,locked,current,currentM
     const timer=window.setTimeout(()=>setCopied(''),2500);
     return ()=>window.clearTimeout(timer);
   },[copied]);
-  useEffect(()=>{
-    if(first&&!localStorage.getItem(firstKey)){localStorage.setItem(firstKey,'yes');s.setOpen(true)}
-  },[first]);
   useEffect(()=>{
     if(s.open){
       if(!dialog.current?.open)dialog.current?.showModal();

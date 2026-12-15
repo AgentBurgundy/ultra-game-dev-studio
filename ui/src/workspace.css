@@ -13,6 +13,8 @@
 }
 .app.studio:has(>.approval-strip){grid-template-rows:var(--header) auto minmax(0,1fr)}
 .app.studio .workspace {grid-template-columns:var(--sidebar) minmax(0,1fr)}
+.app.studio[data-focus=true] .workspace {grid-template-columns:minmax(0,1fr)}
+.app.studio[data-focus=true] .workspace>.side,.studio .game-details[hidden] {display:none}
 .studio .topbar {background:#151424;padding-right:18px;gap:14px;box-shadow:none}
 .studio .studio-brand {width:var(--sidebar);padding-inline:15px;gap:8px;background:#19162a}
 .studio .studio-brand .pixel-type {width:126px}
@@ -24,18 +26,29 @@
 .studio .crumb .ico {color:#77708e;flex:none}
 .studio .crumb strong {font-weight:600;overflow:hidden;text-overflow:ellipsis}
 .studio .topright {gap:8px}
-.studio .topbar :is(.costpill,.quick-find,.provider-toggle,.studio-updates,.mobile-toggle) {height:33px;border-radius:8px}
+.studio .topbar :is(.costpill,.quick-find,.provider-toggle,.studio-updates,.mobile-open) {height:33px;border-radius:8px}
+.studio .topbar .quick-find {background:#100f1e;border-color:#38324d;color:#beb8d5;gap:10px}
+.studio .topbar .quick-find:hover {border-color:#78649e;background:#231f38;color:white}
+.studio .topbar .quick-find kbd {margin-left:auto;background:#29243c;border:1px solid #3d3454;padding:2px 5px}
+.studio .topbar :is(.studio-updates,.mobile-open:not([data-linked=true])) {border:1px solid transparent;background:none;color:#c0bbd4}
+.studio .topbar :is(.studio-updates,.mobile-open:not([data-linked=true])):hover {color:white;background:#ffffff0c}
+.studio .topbar .provider-toggle {background:#201d31;border-color:#3d3653}
+@media(min-width:1261px) {
+  .studio .topbar .quick-find {width:clamp(185px,17.5vw,340px);font-size:13px}
+}
 .studio .topbar .costpill {border-color:transparent;background:#ffffff06;padding-inline:9px}
 .studio .topbar .costpill:hover,.studio .topbar .costpill.open {background:#2c2841}
 .studio .topbar .costpill b {font-weight:500}
-.studio .topbar .studio-updates.available {background:#32284b;color:#d8c5ff;border:1px solid #5b457b}
-.studio .topbar .studio-updates.available:hover {background:#453369}
+.studio .topbar .studio-updates.available {background:#302649;color:#d8c5ff;border-color:#504064}
+.studio .topbar .studio-updates.available:hover {background:#423260}
 .studio .panel.side {
   padding:14px 12px 0;
   background:linear-gradient(180deg,#19162a 0,#141324 65%,#131221 100%);
 }
 .studio .side .nav-section {margin:16px 11px 6px;font-size:10.5px;font-weight:500;letter-spacing:1.35px;color:#aaa2c6}
 .studio .side .nav-section:after {background:linear-gradient(90deg,#39334d,transparent)}
+.studio .side .project-section .btn.newprojbtn {height:30px;padding:0 9px;background:#382858;border:1px solid #624787;color:#ecdeff}
+.studio .side .project-section .btn.newprojbtn:hover {background:#4b3576;border-color:#8061b6}
 .studio .panel.side .nav-link {
   height:clamp(32px,3.93vh,40px);margin:0 0 1px;
   font-weight:500;letter-spacing:.04px;font-size:13.5px;color:#c6c1dc;
@@ -44,6 +57,28 @@
 .studio .side .project-imports .deck-btn {background:#ffffff06;border-color:#3a3550;height:32px}
 .studio .side .project-imports .deck-btn:hover {border-color:#63577f;background:#29243d}
 .studio .rooftop {margin-inline:-12px;height:70px}
+.studio .key-help {
+  display:grid;place-items:center;position:absolute;right:53px;bottom:14px;
+  width:30px;height:30px;border:1px solid #483b68;border-radius:8px;color:#c5b4f3;background:#221c36;
+}
+.studio .key-help:hover {color:white;background:#3c2d5d}
+@media(max-height:690px){.studio .key-help {bottom:9px}}
+.studio[data-sidebar=rail] .key-help {display:none}
+.key-guide {
+  padding:0;margin:auto;width:min(430px,92vw);max-height:88vh;overflow:auto;scrollbar-width:thin;
+  color:#f4f0ff;background:#191729;border:1px solid #504468;border-radius:16px;
+  font:14px/1.4 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;box-shadow:0 24px 80px #04020b99;
+}
+.key-guide::backdrop {background:#060412ab;backdrop-filter:blur(6px)}
+.key-guide header,.key-guide section div {display:flex;align-items:center;gap:5px}
+.key-guide header {padding:16px 20px;gap:10px;background:linear-gradient(110deg,#302547,#201d32);color:#d9c6ff}
+.key-guide h2 {font-size:17px;color:white;letter-spacing:-.3px;margin:0}
+.key-guide .iconbtn {margin-left:auto;color:#d9cbfe;cursor:pointer}
+.key-guide section {border-top:1px solid #38334b;padding:14px 21px 16px}
+.key-guide h3 {font-size:12px;color:#beabef;margin:0 0 7px}
+.key-guide section div {min-height:34px}
+.key-guide section span {flex:1}
+.key-guide kbd {min-width:25px;text-align:center;padding:3px 7px;border:1px solid #4b4366;border-bottom-width:2px;border-radius:6px;background:#2e2942;font-family:inherit;font-size:12px;line-height:1.3}
 .studio .side .launcher small {font-size:11px;margin:5px 2px 9px}
 .studio .launcher[data-ready=false] .play-build {border-color:#484057;background:#282337;color:#cdc6e4}
 .studio .launcher[data-ready=false] .play-build:hover {background:#363047}
@@ -83,8 +118,13 @@
 }
 .studio[data-sidebar=rail] .rooftop {margin-inline:0;height:49px;border-bottom:none}
 .studio[data-sidebar=rail] .motion-control {right:8px;bottom:10px}
-.studio .side nav {flex:1 0 auto}
-.studio .side .rooftop {flex:0 1 70px;min-height:46px}
+.studio .side nav {flex:1 1 auto;min-height:175px;overflow:auto;scrollbar-width:thin;scrollbar-color:#3d3654 transparent}
+.studio .side nav .nav-link:focus-visible {outline-offset:-2px}
+.studio .side:has(.suppliers) nav .nav-link {height:clamp(27px,calc((100vh - 515px)/13),40px)}
+.studio .side .remember-connect {display:flex;gap:7px;align-items:center;font-size:12px;color:#cdc8e2;padding:8px 2px}
+.studio .side .remember-connect input {accent-color:#b69afb}
+.studio .side .rooftop {flex:0 1 70px;min-height:56px}
+.studio[data-sidebar=rail] .side .rooftop {min-height:44px}
 .workspace-alert {display:flex;align-items:center;gap:10px;padding:8px 16px;color:#ffc5b8;background:#392431;border-bottom:1px solid #693a4c}
 .workspace-alert span {line-height:1.5;max-height:15vh;overflow:auto;user-select:text;flex:1;white-space:pre-wrap;overflow-wrap:anywhere}
 .workspace-alert button {color:inherit}

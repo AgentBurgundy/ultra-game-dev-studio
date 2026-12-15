@@ -26,12 +26,16 @@
   content:'';display:inline-block;vertical-align:2px;margin-right:6px;
   width:6px;height:6px;border-radius:100%;background:var(--good);
 }
-.studio .director-actions {gap:6px;flex:0 1 auto}
+.studio .director-actions {gap:6px;flex:0 1 auto;flex-wrap:wrap;justify-content:flex-end}
 .studio .director-actions .deck-btn {min-height:31px;height:auto;padding:7px 10px;white-space:nowrap}
 .studio .director-actions .team-models[aria-pressed=true] {background:#37294f;border-color:#71559c}
 .studio .director-actions .iconbtn,.studio .details-heading .iconbtn {height:30px;width:30px;border-radius:7px}
 .studio .director-actions .search-chat[aria-expanded=true] {background:#453161;color:#eddedf}
-.director-room .director-intro {width:min(810px,88%);padding-block:18px}
+.studio .director-actions .director-focus[aria-pressed=true] {
+  display:flex;align-items:center;width:auto;gap:7px;padding:0 10px;color:#e0d3ff;background:#382954;font-size:12px;
+}
+.studio .director-log:has(>.director-intro) {container:welcome / size}
+.director-room .director-intro {width:min(810px,calc(100% - clamp(28px,8cqw,84px)));padding-block:18px}
 .studio .director-intro .director-cover {
   height:clamp(120px,min(26cqw,27vh),253px);border-radius:15px;
   box-shadow:0 0 0 1px #e3cfff29,0 24px 58px -24px #a752e25c,0 6px 16px #08061660;
@@ -39,8 +43,20 @@
 .studio .director-kicker {font-size:11px;letter-spacing:2px;margin:clamp(17px,3vh,30px) 0 8px}
 .studio .director-intro h1 {font-size:clamp(26px,4.6cqw,43px);font-weight:680;letter-spacing:-.04em;text-shadow:0 2px 0 #382754}
 .studio .director-intro p:not(.project-facts) {max-width:455px;font-size:15px;line-height:1.6;text-wrap:balance;margin:11px auto 21px;color:#c7c2da}
-.studio .director-intro .idea-buttons .deck-btn {background:#27223c;border-color:#48415f;box-shadow:0 2px 0 #0a0917;font-size:12.5px;font-weight:500}
-.studio .director-intro .idea-buttons .deck-btn:hover {transform:translateY(-1px);background:#372951;border-color:#8563b9}
+.studio .director-intro .idea-buttons {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.studio .director-intro .idea-buttons .deck-btn {
+  --tint:255 148 197;justify-content:flex-start;gap:13px;white-space:normal;padding:14px clamp(10px,2.1cqw,22px);
+  height:auto;min-height:75px;border-radius:12px;text-align:left;color:#f4f1ff;
+  background:linear-gradient(117deg,rgb(var(--tint)/.075),transparent 85%),#1d1b30;
+  border:1px solid rgb(var(--tint)/.23);box-shadow:0 3px 6px #07051730;
+  font-size:14px;line-height:1.35;font-weight:600;
+}
+.studio .director-intro .idea-buttons .deck-btn:nth-child(2) {--tint:100 237 205}
+.studio .director-intro .idea-buttons .deck-btn:nth-child(3) {--tint:255 196 120}
+.studio .idea-buttons small {display:block;font-size:12px;font-weight:400;color:#bfb8d2;margin-top:3px}
+.studio .idea-buttons .pixel-glyph {flex:none;filter:drop-shadow(0 2px 4px rgb(var(--tint)/.15))}
+.studio .director-intro .idea-buttons .deck-btn:hover {background:linear-gradient(105deg,rgb(var(--tint)/.15),transparent),#25213a;border-color:rgb(var(--tint)/.6)}
+.studio[data-motion=on] .director-intro .idea-buttons .deck-btn:hover {transform:translateY(-1px)}
 .director-room .director-messages,.director-room .director-compose {width:min(886px,calc(100% - clamp(28px,8cqw,84px)))}
 .director-room .director-messages {font-size:15px;line-height:1.62;padding:23px 0;user-select:text}
 .director-room .director-messages article+article {margin-top:22px}
@@ -59,8 +75,13 @@
   width:32px;height:32px;color:#d7c9f3;border:1px solid transparent;background:transparent;border-radius:8px;
 }
 .studio .director-tools .iconbtn:hover:not(:disabled),.studio .director-tools .quick-open[aria-expanded=true] {background:#3a3055;color:white;border-color:#514369}
+.studio .director-tools .quick-open span {display:none}
+@container (min-width:705px) {
+  .studio .director-tools .quick-open {display:flex;align-items:center;gap:4px;width:auto;padding-inline:7px;font-size:12px}
+  .studio .director-tools .quick-open span {display:inline}
+}
 .studio .director-tools .voice-mic[aria-pressed=true] {background:#542d40;border-color:#90505f;color:#ffc2b7}
-.studio .director-tools select {height:32px;border:1px solid #413b57;background:#27243a;color:#dcd5ef;font-weight:500;max-width:32%;font-size:12px}
+.studio .director-tools select {min-width:0;height:32px;border:1px solid #413b57;background:#27243a;color:#dcd5ef;font-weight:500;max-width:32%;font-size:12px}
 .studio .director-tools select:first-of-type {margin-left:6px;max-width:23%}
 .studio .director-tools select:hover {border-color:#695884}
 .studio .director-tools .send-director {margin-left:auto;height:35px;min-width:82px}
@@ -84,18 +105,19 @@
 .director-room .connect-director button {height:29px;white-space:nowrap}
 .studio .game-details {background:#161425}
 .studio .details-heading {gap:10px}
-.studio .director-tabs:not(.project-tabs) {padding:0 12px}
-.studio .director-tabs button {font-size:12px}
+.studio .director-tabs:not(.project-tabs) {padding:6px 12px;gap:5px}
+.studio .director-tabs button {font-size:12.5px;border:0;border-radius:7px;padding:8px 1px}
+.studio .director-tabs button[aria-pressed=true] {background:#352b50;color:#eadfff}
 .studio .director-tabs button:hover {color:#ede7ff}
 .studio .details-scroll {padding:16px 18px 28px;scrollbar-gutter:stable}
 .studio .details-scroll>*+* {margin-top:13px}
 .studio .details-scroll .brief-tip {font-size:13px;color:#bfb7d6;line-height:1.5;margin:8px 0 0;text-wrap:pretty}
 .studio .details-scroll .brief-section {
-  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  display:flex;align-items:center;gap:8px;
   font-size:14px;font-weight:640;letter-spacing:-.15px;color:#eeeafd;line-height:1.5;
 }
 .studio .details-scroll .brief-section:not(:first-child) {margin-top:20px;padding-top:15px;border-top:1px solid #353048}
-.studio .details-scroll .copy-text {font-size:12px;color:#c5b2ed}
+.studio .details-scroll .copy-text {font-size:12px;color:#c5b2ed;margin-left:auto}
 .studio .details-scroll .interview-link {margin-top:12px;height:34px;background:#2d2445;border-color:#5f4c84}
 .studio .details-scroll .interview-link:hover:not(:disabled) {background:#3d305d;border-color:#8970b2}
 .studio .details-scroll>label,.studio .details-pair label {font-size:12.5px;font-weight:540}
@@ -125,7 +147,7 @@
   .studio .director-actions {gap:4px}
   .studio .director-actions .deck-btn {padding:6px 8px}
   .studio .director-actions .worlds-button .pixel-glyph,.studio .director-foot .line-hint {display:none}
-  .studio .director-intro .idea-buttons .deck-btn {font-size:12px;gap:5px;padding:0 8px}
+  .studio .director-intro .idea-buttons .deck-btn {font-size:13px;gap:8px;padding:10px}
   .studio .director-intro p:not(.project-facts) {font-size:14px;max-width:380px}
   .studio .director-room .director-intro {width:93%}
   .studio .director-bar {padding:8px 12px;gap:6px;flex-wrap:wrap}
@@ -135,7 +157,7 @@
 @container(max-width:515px) {
   .studio .director-tools .iconbtn {width:29px}
   .studio .director-tools .send-director {min-width:0;padding-inline:12px}
-  .studio .director-intro .idea-buttons .deck-btn {padding:0 6px;font-size:11.5px}
+  .studio .director-intro .idea-buttons .deck-btn {padding:6px;font-size:12px}
   .studio .director-room .director-messages {font-size:14px}
   .studio .director-tools select {padding-inline:4px}
   .studio .director-room .director-actions .iconbtn {width:25px}
@@ -155,4 +177,18 @@
   .studio .director-kicker {margin:10px 0 4px}
   .studio .director-intro p:not(.project-facts) {margin:6px auto 12px}
   .studio .director-tools {padding-block:4px 8px}
+}
+@container welcome (max-width:705px) or (max-height:490px) {
+  .studio .director-intro .idea-buttons {gap:8px}
+  .studio .director-intro .idea-buttons .deck-btn {min-height:44px;justify-content:center;text-align:center;padding:8px;gap:8px}
+  .studio .idea-buttons small {display:none}
+  .studio .idea-buttons .pixel-glyph {width:19px;height:19px}
+}
+@container welcome (max-height:465px) {
+  .studio .director-intro .director-cover {height:clamp(60px,calc(100cqh - 220px),min(40cqh,26cqw))}
+  .studio .director-intro {padding-block:10px}
+}
+@container welcome (max-height:294px) {
+  .studio .director-intro .director-cover,.studio .director-intro .director-kicker {display:none}
+  .studio .director-intro h1 {font-size:24px}
 }

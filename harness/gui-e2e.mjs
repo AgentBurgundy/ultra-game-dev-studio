@@ -341,6 +341,24 @@ async function workspaceControls(){
   check('the setup shortcut stages a draft and waits for Send',
     await evalJs('document.querySelector(".director-box textarea").value.includes("prerequisites")') &&
     readAgentLog().filter(e=>e.method==='session/prompt').length===before);
+  const composing='JSON.stringify(Array.from(document.querySelectorAll(".director-box textarea,.director-tools select,.details-scroll input,.details-scroll textarea,.details-scroll select"),el=>el.value))';
+  const draft=await evalJs(composing);
+  await studioKey('F','KeyF',70,10);
+  await waitFor('document.querySelector(".director-focus").getAttribute("aria-pressed")==="true"',{label:'focus on Director'});
+  check('focus view gives the conversation both side panels',await evalJs('document.querySelector(".director-pane").clientWidth===innerWidth && !document.querySelector(".game-details").clientWidth'));
+  check('the exit label stays inside the focus button',await evalJs('document.querySelector(".director-focus span").getBoundingClientRect().bottom<=document.querySelector(".director-focus").getBoundingClientRect().bottom'));
+  await shot('00-focus');
+  await pressEscape();
+  await waitFor('document.querySelector(".director-pane").clientWidth === '+width);
+  check('leaving focus view restores the draft, model selection and brief',draft===await evalJs(composing));
+  await click('.key-help');
+  await waitFor('!!document.querySelector(".key-guide[open]")');
+  await shot('00-keyboard');
+  await pressEscape();
+  await clearField(directorInput);
+  await click('.idea-buttons button[aria-label="Guide me"]');
+  check('Guide me fills a draft without sending',await evalJs('document.querySelector(".director-box textarea").value.includes("one question")') &&
+    readAgentLog().filter(e=>e.method==='session/prompt').length===before);
   await clearField(directorInput);
   await studioKey('k','KeyK',75,2);
   await waitFor('document.activeElement.matches(".find-dialog [role=combobox]")',{label:'Ctrl+K search'});
@@ -1389,6 +1407,55 @@ const run = async () => {
   await cdp.send('Log.enable');
 
   await waitFor('!!document.querySelector(".director-box textarea")',{label:'Director chat on startup'});
+  await waitFor('!!document.querySelector(".studio-tour[open]")',{label:'first launch studio tour'});
+  const beforeTour=readAgentLog().filter(e=>e.method==='session/prompt').length;
+  const tourFits='(()=>{const d=document.querySelector(".studio-tour");return d.scrollHeight<=d.clientHeight+1&&d.scrollWidth<=d.clientWidth+1})()';
+  check('Studio shows its tour before asking for provider setup',!await evalJs('!!document.querySelector(".provider-dialog[open]")'));
+  await shot('00-welcome');
+  await click('.tour-options button',1);
+  check('the sample pitch reflects the selected mechanic',(await textOf('.tour-response')).includes('walls'));
+  await click('.tour-next');
+  await waitFor('!!document.querySelector(".tour-robot[data-role=animator] canvas")',{label:'interactive sample rig'});
+  await click('.tour-robot-play');
+  await shot('00-tour-team');
+  await click('.tour-options [data-specialist=tester]');
+  await waitFor('!!document.querySelector(".tour-robot[data-role=tester] canvas")');
+  await click('.tour-next');
+  await waitFor('document.querySelector(".tour-look-preview canvas")?.dataset.ready==="1"',{label:'real post-processing preview'});
+  await click('.tour-look input');
+  const split=await evalJs('Number(document.querySelector(".tour-look input").value)');
+  await studioKey('ArrowRight','ArrowRight',39);
+  await click('.tour-options button',2);
+  await waitFor('document.querySelector(".tour-look-preview canvas")?.dataset.look==="silver"');
+  check('the comparison slider keeps its position between looks',await evalJs('Number(document.querySelector(".tour-look input").value)')===split+1);
+  await shot('00-tour-art');
+  await click('.tour-next');
+  await click('.tour-engines [data-engine=Unreal]');
+  check('the sample plan combines the pitch, look and engine',
+    await evalJs('["walls","Noir","package the Unreal project"].every(t=>document.querySelector(".tour-plan ol").textContent.includes(t))'));
+  await shot('00-tour-plan');
+  await click('.tour-next');
+  await waitFor('!!document.querySelector(".tour-draft textarea")');
+  check('the editable sample combines the movement choice and color grade',await evalJs('/walls/.test(document.querySelector(".tour-draft textarea").value)&&/noir/i.test(document.querySelector(".tour-draft textarea").value)'));
+  await shot('00-tour-start');
+  try {
+    await cdp.send('Emulation.setDeviceMetricsOverride',{width:960,height:600,deviceScaleFactor:1,mobile:false});
+    await waitFor('window.innerWidth===960');
+    check('getting started fits the minimum window',await evalJs(tourFits));
+    await shot('00-tour-compact');
+    for(const i of [0,1,2,3]){
+      await click('.studio-tour nav [data-step="'+i+'"]');
+      await waitFor('!!document.querySelector(\'.tour-spread[data-step="'+i+'"]\')');
+      if(i===1)await waitFor('!!document.querySelector(".tour-robot canvas")');
+      if(i===2)await waitFor('!!document.querySelector(".tour-look input")');
+      check('tour page '+(i+1)+' fits at 960 × 600',await evalJs(tourFits));
+    }
+    await shot('00-tour-plan-compact');
+    await click('.tour-next');
+    check('returning to the sample preserves its engine and choices',
+      await evalJs('document.querySelector(".tour-draft label").textContent.includes("Unreal")&&document.querySelector(".tour-draft textarea").value.includes("walls")'));
+  }finally{await cdp.send('Emulation.clearDeviceMetricsOverride')}
+  await click('.tour-provider');
   await waitFor('!!document.querySelector(".provider-dialog[open]")',{label:'first-run provider setup'});
   const setupText=await textOf('.provider-dialog');
   check('all provider options on first run',['Codex','Claude Code','MiniMax','Grok','Gemini','DeepSeek','Ollama'].every(name=>setupText.includes(name)));
@@ -1398,6 +1465,14 @@ const run = async () => {
   const catalogResult=await evalJs("window.__TAURI__.core.invoke('provider_catalog',{id:'codex',automatic:false}).then(()=>false,e=>String(e))");
   check('Codex uses the desktop provider catalog',catalogResult==='Automatic provider checks are disabled.',String(catalogResult));
   await click('.provider-dialog header button');
+  await click('.tour-finish');
+  await waitFor('!document.querySelector(".studio-tour[open]")');
+  await click('.tour-open');
+  await waitFor('!!document.querySelector(".studio-tour[open]")');
+  await click('.tour-skip');
+  check('tour completion and replay leave the draft and agent sessions alone',
+    await evalJs('!document.querySelector(".studio-tour[open]")&&!document.querySelector(".director-box textarea").value')&&
+    readAgentLog().filter(e=>e.method==='session/prompt').length===beforeTour);
   check('Director opens with editable game details',await evalJs('!!document.querySelector(".game-details textarea") && document.querySelector(".nav-selected").dataset.page==="director"'));
   await shot('00-director');
   await workspaceControls();
@@ -1427,6 +1502,9 @@ const run = async () => {
   await waitFor('document.querySelector(".blender-check")?.textContent.includes("Blender checks off")', {label:'disabled Blender probe'});
   check('Blender stays offline in the isolated harness', (await textOf('.blender-check')).includes('Blender checks off'));
   await shot('07-preview-model');
+  await click('.view3d [data-view="front"]');
+  check('front camera stops the turntable',await evalJs('!document.querySelector(".view3d .turntable input").checked && !!document.querySelector(".view3d [data-view=front][aria-pressed=true]")'));
+  await click('.view3d [data-view="reset"]');
 
   await click('[data-page="rig"]');
   await waitFor('!!document.querySelector(".view3dstage[data-mode=\'rig\'][data-ready=\'1\']")', {
@@ -1442,6 +1520,9 @@ const run = async () => {
   await clickText('.bonelist .bonebtn', 'head');
   const headOn = await evalJs('!!document.querySelector(".bonebtn.on")');
   check('a bone can be selected', headOn === true, String(headOn));
+  await clickText('.view3d .seg button','0.25x');
+  check('the sample rig supports quarter-speed inspection',await textOf('.view3d .seg .on')==='0.25x');
+  await evalJs('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
   await shot('08-preview-rig');
 
   await click('[data-page="sprite"]');
@@ -1479,6 +1560,12 @@ const run = async () => {
     'document.querySelectorAll(".class-card").length === Number(document.querySelector(".deck .section-head .small-count").textContent)'
   ));
   await shot('00-command-deck');
+  await typeInto('.roster-search input','skin weights');
+  check('a skill query finds the Rigger',await evalJs('document.querySelectorAll(".class-card").length===1 && !!document.querySelector(".class-card[data-role=rigging]")'));
+  await pressEscape();
+  await clickText('.roster-groups button','Animation');
+  check('the Animation filter includes the Rigger and Animator',await evalJs('!!document.querySelector(".class-card[data-role=rigging]") && !!document.querySelector(".class-card[data-role=animation]") && !document.querySelector(".class-card[data-role=orchestrator]")'));
+  await clickText('.roster-groups button','All roles');
   await click('[data-page="chat"]');
   // 1. the window loads and the agent list is populated from the Rust side
   await waitFor('document.querySelectorAll(".agentcard").length >= 3', { label: 'agent cards', timeout: 45000 });
@@ -1668,6 +1755,13 @@ const run = async () => {
   await click('.connagent');
   await waitFor('!document.querySelector(".connpop")', { label: 'popover closed' });
   await shot('02-connected');
+  check('Direct chat keeps the bottom sidebar controls in view',
+    await evalJs('[".motion-control",".key-help",".remember-connect"].every(s=>document.querySelector(s).getBoundingClientRect().bottom<=innerHeight)'));
+  const sentBeforeStarter=readAgentLog().filter(e=>e.method==='session/prompt').length;
+  await click('.direct-starters button');
+  check('Direct chat starts with a reviewable draft',await evalJs('document.querySelector(".composer textarea").value.includes("main scene")') &&
+    readAgentLog().filter(e=>e.method==='session/prompt').length===sentBeforeStarter);
+  await clearField('.composer textarea');
 
   const methods = readAgentLog()
     .filter((e) => e.kind === 'request')
@@ -2163,6 +2257,19 @@ const run = async () => {
 
   // 18. Recover a blocked native HUD in a disposable, files-only project.
   await recoverUnrealHud(choose,engine,mode,openEngineControls);
+
+  const beforeReplay=readAgentLog().filter(e=>e.method==='session/prompt').length;
+  await studioKey('F1','F1',112);
+  await waitFor('!!document.querySelector(".studio-tour[open]")');
+  await click('.studio-tour nav [data-step="3"]');
+  await click('.tour-engines [data-engine=Unity]');
+  await click('.tour-next');
+  await clearAndType('.tour-draft textarea','My own twist on Night Shift');
+  await click('.tour-use');
+  await waitFor('document.querySelector(".director-box textarea")?.value==="My own twist on Night Shift" && !!document.querySelector(".new-game-welcome")',{label:'a separate tour draft'});
+  check('replaying the tour opens the edited brief and engine in a fresh chat without starting work',
+    await evalJs('document.querySelector(".game-details [aria-label=Engine]").value==="Unity"') &&
+    readAgentLog().filter(e=>e.method==='session/prompt').length===beforeReplay);
 
   // 19. the window must be clean
   const problems = consoleErrors.concat(exceptions);

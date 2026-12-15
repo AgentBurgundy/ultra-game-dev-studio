@@ -16,6 +16,7 @@ import {listIdeas} from './gameIdeas';
 import {getDetails} from './design';
 import {useBranding} from './branding';
 import {Connections} from './Connections';
+import {StudioTour,useStudioTour} from './StudioTour';
 import {builtinNames,useProviderSetup} from './providerSetup';
 import {GameMap} from './gamemap';
 import {Playtests} from './playtest';
@@ -40,10 +41,10 @@ import { PreviewPane, PreviewTabs } from './previews';
 import { Deck, useBoard } from './deck';
 import type { AgentStatus, ConnectInfo, Ledger, LogEntry, Project, ProjectTotal, PromptOutcome, Role } from './types';
 
-import {appendDraft} from './directorAction';
-import {readInterview} from './planning';
+import {appendDraft,saveDraft} from './directorAction';
+import {readInterview,saveEngine} from './planning';
 import {QuickFind} from './QuickFind';
-import {useSidebar,WorkspaceAlert,OpenGame} from './studioLayout';
+import {useSidebar,WorkspaceAlert,OpenGame,KeyboardGuide} from './studioLayout';
 import {pages,screens,type Screen} from './searchIndex';
 import './ultra.css';
 import './polish.css';
@@ -78,6 +79,8 @@ export default function App(){
   const currentProject=useRef(pid);currentProject.current=pid;
   const [showNew,setShowNew]=useState(false);
   const [tab,setTab]=useState<Screen>('director');
+  const {focused:focusMode,setFocused}=sidebar;
+  useEffect(()=>setFocused(false),[tab,pid,ideaId,setFocused]);
   const [workshop,setWorkshop]=useState<WorldRequest>();
   const [motionSearch,setMotionSearch]=useState<string>();
   useEffect(()=>{
@@ -87,11 +90,12 @@ export default function App(){
     return ()=>window.removeEventListener('ultra-world',open);
   },[pid]);
   const [loaded,setLoaded]=useState(false);
+  const [error,setError]=useState('');
+  const tour=useStudioTour(loaded,!!projects.length||!!error);
   const [totals,setTotals]=useState<ProjectTotal[]>([]);
   const [ledger,setLedger]=useState<Ledger|null>(null);
   const [channels,setChannels]=useState<Record<string,Channel>>({});
   const [focus,setFocus]=useState('');
-  const [error,setError]=useState('');
   const [version,setVersion]=useState(uiVersion);
   const [switching,setSwitching]=useState(false);
   const logRef=useRef<HTMLDivElement>(null);
@@ -221,7 +225,7 @@ export default function App(){
   useEffect(()=>{logRef.current?.scrollTo({top:logRef.current.scrollHeight})},[log,busy,tab]);
   useEffect(()=>{const el=taRef.current;if(el){el.style.height='auto';el.style.height=Math.min(el.scrollHeight,190)+'px'}},[prompt,tab]);
 
-  const switchProject=async(id:number|null,idea=0)=>{
+  const switchProject=async(id:number|null,idea=0,starter?:{text:string;engine:string})=>{
     if((id===pid&&(id!==null||idea===ideaId))||switching)return;
     if(director.busy||pending||Object.values(channels).some(c=>c.busy)){
       setError('Stop or finish the active chat before switching projects.');return;
@@ -231,6 +235,12 @@ export default function App(){
       await pieceChat.disconnect();
       if(director.session&&!await director.disconnect())throw Error('Could not disconnect the Director.');
       await Promise.all(online.map(a=>invoke('acp_disconnect',{agentId:a.id})));
+      // Store the tour brief only for the newly allocated chat, before its
+      // Director loads. A replay must leave an existing game and draft intact.
+      if(starter&&id===null&&idea<0){
+        saveDraft(idea,starter.text);
+        if(starter.engine!=='Auto')saveEngine(idea,starter.engine);
+      }
       generation.current++;setIndex(null);setTarget('');setAdapter(null);setChecks([]);setDraft(undefined);if(focus==='imported')setFocus(installed[0]?.id??'');setChannels({});setLedger(null);setError('');setIdeaId(idea);setPid(id);return true;
     }catch(e){setError(String(e))}finally{setSwitching(false)}
   };
@@ -255,7 +265,11 @@ export default function App(){
   const openIdea=async(id:number)=>{
     if(await switchProject(null,id))setTab('director');
   };
-  const newGame=()=>openIdea(Math.min(-Date.now(),ideaId-1,(ideas[0]?.id??0)-1));
+  const nextIdea=()=>Math.min(-Date.now(),ideaId-1,(ideas[0]?.id??0)-1);
+  const newGame=()=>openIdea(nextIdea());
+  async function tryPitch(text:string,engine:string){
+    if(await switchProject(null,nextIdea(),{text,engine}))setTab('director');
+  }
   const chooseFolder=()=>{if(director.busy||pending||Object.values(channels).some(c=>c.busy)){setError('Finish or stop the chat first.');return;}setShowNew(true)};
   const created=async(p:Project)=>{
     setShowNew(false);
@@ -421,7 +435,7 @@ export default function App(){
     if(page==='chat'&&!conn&&online.length)setFocus(online[0].id);
     setTarget(file);setTab(page);
   }
-  return <Motion.Provider value={motion}><div className="app studio" data-motion={motion?'on':'off'} data-sidebar={sidebar.collapsed?'rail':'full'}>
+  return <Motion.Provider value={motion}><div className="app studio" data-motion={motion?'on':'off'} data-sidebar={sidebar.collapsed?'rail':'full'} data-focus={focusMode}>
     <header className="topbar">
       <button className="wordline studio-brand" onClick={()=>setTab('director')} aria-label="Ultra Game Dev Studio">
         <Mark/><Wordmark/>{version&&<small className="ver" title={window.__STUDIO_LOCAL_REVISION__||undefined}>{window.__STUDIO_LOCAL_REVISION__?'Local':'v'+version}</small>}
@@ -436,7 +450,7 @@ export default function App(){
           board.allRunning.length>0||Object.values(channels).some(c=>c.busy||c.connecting||c.perms.length>0)}
           draft={director.hasDraftFiles||!!director.thread.draft.trim()||Object.values(channels).some(c=>!!c.prompt.trim()||!!c.files.length)}/>
         {conn&&tab==='chat'&&<ConnectedAgentButton probe={null} agentId={conn.agent} name={names[conn.agent]} version={agents.find(a=>a.id===focus)?.version??null} sessionId={conn.session_id} onDisconnect={disconnect}/>}
-        <Connections setup={setup} catalogs={catalogs} first={loaded&&!projects.length}
+        <Connections setup={setup} catalogs={catalogs}
           locked={!!channels.ollama?.conn||director.session?.agent==='ollama'||board.allRunning.some(j=>j.spec.agent==='ollama')}
           busy={director.busy||switching} current={director.provider} currentModel={director.thread.model}
           choose={async(id,model)=>{await director.choose(id,model);setTab('director')}}/>
@@ -469,13 +483,14 @@ export default function App(){
             {id==='director'&&builds.pending&&<span className="small-count">Review art</span>}
           </button>
         </div>)}</nav>
-        {tab==='chat'&&<div className="suppliers">
-          <button className="deck-btn connect-all" disabled={switching||(!canConnect&&!!active)} onClick={()=>{if(!active)return chooseFolder();connectBuiltins()}}><Icon d={ICONS.plug}/>{!active?'Add project':pending?'Connecting…':canConnect?'Open direct chats':'Direct chats open'}</button>
-          {active&&<label className="remember-connect"><input type="checkbox" checked={remember} onChange={e=>{localStorage.setItem('reconnect-'+pid,e.target.checked?'yes':'no');setRemember(e.target.checked)}}/>Open on project switch</label>}
+        {tab==='chat'&&active&&<div className="suppliers">
+          <button className="deck-btn connect-all" disabled={switching||!canConnect} onClick={connectBuiltins}><Icon d={ICONS.plug}/>{pending?'Connecting…':canConnect?'Open direct chats':'Direct chats open'}</button>
+          <label className="remember-connect"><input type="checkbox" checked={remember} onChange={e=>{localStorage.setItem('reconnect-'+pid,e.target.checked?'yes':'no');setRemember(e.target.checked)}}/>Open on project switch</label>
         </div>}
         <div className="rooftop">
           <div className="roof-lights" aria-hidden="true"><i/><i/><i/><i/><i/></div>
           <Portrait role="ninja" size={39}/>
+          <KeyboardGuide openTour={tour.show}/>
           <button type="button" className="motion-control" title={motion?'Pause animations':'Play animations'}
             aria-label={motion?'Pause animations':'Play animations'} onClick={toggle}>
             <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><path fill="currentColor"
@@ -486,6 +501,7 @@ export default function App(){
       <main className="stage">
         {error&&<WorkspaceAlert message={error} dismiss={()=>setError('')}/>}
         {tab==='director'?(loaded?<DirectorChat index={index} refresh={refresh} builds={builds} key={pid??ideaId} director={director} project={active} art={art}
+          focusMode={focusMode} setFocusMode={setFocused} openTour={tour.show}
           detected={active?index?.profile.engine??board.profile.engine:'Auto'} models={catalogs} connectModels={()=>setup.setOpen(true)} working={board.running.some(j=>j.spec.role==='branding')}
           assign={assign} navigate={navigate} create={chooseFolder} rescan={scan} scanning={scanning} openMotion={setMotionSearch}/>:<div className="previewloading">Opening Director…</div>):
           tab==='lab'?<Suspense fallback={<div className="previewloading">Opening Test lab…</div>}>
@@ -502,18 +518,19 @@ export default function App(){
           <Playtests key={pid} projectId={active.id} game={index} checks={checks} draft={assign} refresh={refresh} storeRun={r=>{if(active.id===currentProject.current)setChecks(old=>[r,...old].slice(0,40))}}/>):
           tab==='deck'?<Deck builds={builds} art={art} key={pid??ideaId} idea={ideaId} incoming={draft} consumed={()=>setDraft(undefined)} git={!!index?.git} refresh={refresh} openImport={importGame} board={board} agents={agents} project={active} open={chooseFolder} models={catalogs}/>:<>
           {tab==='chat'&&<>
-            <StageHead status={focused?focused.name+' · '+focused.state:scanning?'Finding providers…':'Select a provider'} conn={conn} hasProject={!!active} canClear={!!log.length} onClear={()=>patch(focus,{log:[]})} onDisconnect={disconnect}/>
+            <StageHead create={chooseFolder} openProject={importGame} status={focused?focused.name+' · '+focused.state:scanning?'Finding providers…':'Select a provider'} conn={conn} hasProject={!!active} canClear={!!log.length} onClear={()=>patch(focus,{log:[]})} onDisconnect={disconnect}/>
             <div className="chat-tabs">
               {team.map(m=><button key={m.id} title={m.name+' · '+m.status} onClick={()=>show(m.id)} className={m.id===focus?'chosen':''}>{m.name}<small>{m.status==='Offline'?'':' · '+m.status}</small>{channels[m.id]?.conn&&<i className="lamp"/>}</button>)}
               {active&&<TeamReview key={active.id} team={team} project={active.name} engine={board.profile.engine} send={sendTurn}/>}
             </div>
             {conn?<SessionBar conn={conn} current={current.current} policy={policy} onConfig={configure} onPolicy={p=>configure('host',p)}/>:
-            <AgentsPanel agents={agents.filter(a=>!channels[a.id]?.conn)} probes={{}} scanning={scanning} connecting={agents.filter(a=>channels[a.id]?.connecting).map(a=>a.id)} canConnect={!!active&&!switching} onConnect={connect} onSetup={setup.show} onRescan={scan}/>}
+            <AgentsPanel selected={focus} agents={agents.filter(a=>!channels[a.id]?.conn)} probes={{}} scanning={scanning} connecting={agents.filter(a=>channels[a.id]?.connecting).map(a=>a.id)} canConnect={!!active&&!switching} onConnect={connect} onSetup={setup.show} onRescan={scan}/>}
             {current.error&&<div className="deck-error provider-error"><span>{names[focus]} · {current.error}</span><button className="deck-btn" disabled={current.connecting} onClick={()=>void connect(focus)}>Retry</button></div>}
             {perms.map(p=><PermCard key={p.requestId} perm={p} onRespond={respond}/>)}
           </>}
           <PreviewTabs tab={tab} project={!!active} onPick={t=>{setTarget('');setTab(t)}}/>
-          <Transcript log={log} busy={busy} agentId={conn?.agent??''} hasProject={!!active} hasConn={!!conn} logRef={logRef} hidden={tab!=='chat'}/>
+          <Transcript log={log} busy={busy} agentId={conn?.agent??''} hasProject={!!active} hasConn={!!conn} logRef={logRef} hidden={tab!=='chat'}
+            onDraft={conn&&!busy&&!prompt&&!current.files.length?(text)=>{patch(focus,{prompt:text});taRef.current?.focus()}:undefined}/>
           {tab!=='chat'&&<PreviewPane key={pid+'-'+tab+'-'+target} openMotion={()=>setMotionSearch('')} onAsk={draftChange} refresh={refresh} game={index} target={target} tab={tab} onUsePrompt={text=>{patch(focus,{prompt:text});setTab('chat');setTimeout(()=>taRef.current?.focus(),0)}} projectId={pid} projectName={active?.name??null}/>}
           {tab==='chat'&&<Composer key={pid??0} projectId={pid??0} channel={focus} files={current.files} onFiles={files=>patch(focus,{files})} value={prompt} onChange={v=>patch(focus,{prompt:v})} onSend={send} disabled={!conn||busy} connected={!!conn} hasProject={!!active} busy={busy} taRef={taRef}/>}
         </>}
@@ -531,5 +548,9 @@ export default function App(){
       director={director.selected&&(director.selected.catalogReady||director.selected.auth?.startsWith('signed in')||director.selected.auth==='configured')?
         {provider:director.selected,model:director.thread.model||null}:undefined}/>}
     {showNew&&<NewProjectDialog suggestedName={!active?getDetails(ideaId).title:undefined} onClose={()=>{director.cancelCreation();setShowNew(false)}} onCreated={created}/>}
+    {tour.visible&&<StudioTour close={tour.close} newGame={newGame} tryPitch={tryPitch} importGame={importGame}
+      setup={()=>setup.setOpen(true)} available={Object.keys(catalogs).length} scanning={scanning}
+      preview={setup.preview} openTools={()=>navigate('post')}
+      busy={switching||director.busy||pending||Object.values(channels).some(c=>c.busy)}/>}
   </div></Motion.Provider>;
 }

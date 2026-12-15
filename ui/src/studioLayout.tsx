@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
 import {Glyph} from './PixelBrand';
 import {Icon,ICONS} from './kit';
 import {CopyText} from './CopyText';
@@ -12,12 +13,14 @@ function store(key:string,value:string|null){
 }
 
 export function useSidebar(){
+  const [focused,setFocused]=useState(false);
   const [narrow,setNarrow]=useState(()=>matchMedia('(max-width: 1140px)').matches);
   const key=narrow?'studio-sidebar-compact':'studio-sidebar';
   const [overrides,choose]=useState<Record<string,boolean>>({});
   const saved=preference(key);
   const collapsed=overrides[key]??(saved===null?narrow:saved==='rail');
   function toggle(){
+    if(focused){setFocused(false);return}
     store(key,collapsed?'full':'rail');
     choose(prev=>({...prev,[key]:!collapsed}));
   }
@@ -35,13 +38,55 @@ export function useSidebar(){
     }
     window.addEventListener('keydown',keyDown);
     return ()=>window.removeEventListener('keydown',keyDown);
-  },[collapsed,key]);
-  const text=collapsed?'Expand sidebar':'Collapse sidebar';
-  const control=<button type="button" className="sidebar-toggle iconbtn" aria-expanded={!collapsed} aria-controls="studio-navigation"
+  },[collapsed,key,focused]);
+  const text=focused?'Exit focus view':collapsed?'Expand sidebar':'Collapse sidebar';
+  const control=<button type="button" className="sidebar-toggle iconbtn" aria-expanded={!collapsed&&!focused} aria-controls="studio-navigation"
     aria-label={text} title={text+' · '+(/Mac/.test(navigator.platform)?'⌘':'Ctrl')+' + \\'} onClick={toggle}>
     <Icon d="M3 5a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM9 4v16" size={18}/>
   </button>;
-  return {collapsed,control};
+  return {collapsed,control,focused,setFocused};
+}
+
+const keyboardIcon='M2 5h20v14H2zM5 9h.2M8.5 9h.2M12 9h.2M15.5 9h.2M19 9h.2M5 12h.2M8.5 12h.2M12 12h.2M15.5 12h.2M19 12h.2M8 15h8';
+export function KeyboardGuide({openTour}:{openTour:()=>void}){
+  const guide=useRef<HTMLDialogElement>(null);
+  const cmd=/Mac/.test(navigator.platform)?'⌘':'Ctrl';
+  const groups=[
+    ['Studio', [['Find a page, project or file',cmd,'K'],['Toggle sidebar',cmd,'\\'],['Keyboard shortcuts',cmd,'/']]],
+    ['Director', [['Toggle focus view',cmd,'Shift','F'],['Find in conversation',cmd,'F'],['Next match','Enter'],['Previous match','Shift','Enter'],
+      ['Apply an assignment edit',cmd,'Enter']]],
+    ['Writing', [['New line in a message','Shift','Enter'],['Save a game piece brief',cmd,'S']]]
+  ] as const;
+  useEffect(()=>{
+    function shortcut(e:KeyboardEvent){
+      if(e.key!=='/'||!(e.ctrlKey||e.metaKey)||e.repeat||e.isComposing||e.defaultPrevented||e.altKey||e.shiftKey)return;
+      const dialog=guide.current;
+      if(!dialog||!dialog.open&&document.querySelector('dialog[open],.cm-editor:focus-within'))return;
+      e.preventDefault();
+      if(dialog.open)dialog.close();
+      else dialog.showModal();
+    }
+    window.addEventListener('keydown',shortcut);
+    return ()=>window.removeEventListener('keydown',shortcut);
+  },[]);
+  return <>
+    <button type="button" className="key-help" title={'Keyboard shortcuts · '+cmd+' + /'} aria-label="Keyboard shortcuts"
+      aria-haspopup="dialog" aria-keyshortcuts="Control+/ Meta+/" onClick={()=>guide.current?.showModal()}>
+      <Icon d={keyboardIcon} size={18}/>
+    </button>
+    {createPortal(<dialog className="key-guide" ref={guide} aria-labelledby="shortcut-heading"
+      onClick={e=>{if(e.target===e.currentTarget)guide.current?.close()}}>
+      <div>
+        <header><Icon d={keyboardIcon} size={21}/><h2 id="shortcut-heading">Keyboard shortcuts</h2>
+          <button className="iconbtn" aria-label="Close shortcuts" onClick={()=>guide.current?.close()}><Icon d={ICONS.x}/></button>
+        </header>
+        {groups.map(([section,rows])=><section key={section}><h3>{section}</h3>
+          {rows.map(([label,...keys])=><div key={label}><span>{label}</span>{keys.map(k=><kbd key={k}>{k}</kbd>)}</div>)}
+        </section>)}
+        <button className="key-tour" onClick={()=>{guide.current?.close();openTour()}}>Take the Studio tour <kbd>F1</kbd></button>
+      </div>
+    </dialog>,document.body)}
+  </>;
 }
 
 const min=286;

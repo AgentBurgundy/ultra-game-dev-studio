@@ -1,0 +1,143 @@
+/* Direct sessions have their own provider selector, transcript and draft. */
+.studio .stage:has(>.stagehead) {
+  --chat-edge:clamp(16px,2vw,32px);
+  --chat-inset:max(var(--chat-edge),calc((100% - 900px) / 2));
+  background:radial-gradient(ellipse at 50% 10%,#231e393d,transparent 70%),#100f1d;
+}
+.studio .stagehead {background:#18162a;padding:10px var(--chat-edge);min-height:56px;gap:14px}
+.stagehead .stageinfo strong {font-size:16px;letter-spacing:-.3px;white-space:nowrap}
+.stagehead .stagehint {padding-left:12px;margin-left:4px;border-left:1px solid var(--line2);font-size:13px;color:var(--muted)}
+.stagehead .tintchip {padding:4px 9px;margin-left:5px;background:#6de5cb0c;font-size:12px}
+.stagehead .stageactions {gap:9px;flex:none}
+.stagehead .stageactions :is(.deck-btn,.btn) {font-size:12px;height:32px;border-radius:8px}
+.stagehead[data-project=false]+.chat-tabs {display:none}
+.studio .stage>.chat-tabs {padding:8px var(--chat-edge);gap:4px;background:#141324}
+.studio .chat-tabs>button {font-size:13px;min-height:32px;color:#bfb9d4;padding:5px 11px}
+.studio .chat-tabs>button small {font-size:11.5px}
+.studio .chat-tabs>button .lamp {margin-left:8px;width:6px;height:6px;vertical-align:middle}
+.studio .chat-tabs>button.chosen {color:#f0e6ff;background:#352950;box-shadow:inset 0 0 0 1px #524366}
+.studio .chat-tabs>button:hover {color:white;background:#302a48}
+
+/* Use the empty conversation's space for setup. After a disconnect, leave
+   room for the last reply and let the agent list scroll independently. */
+.studio .stage>.block.provider-options {
+  display:flex;flex-direction:column;gap:7px;
+  margin:0;padding:0 var(--chat-edge) 12px;
+  max-height:37%;min-height:0;
+  overflow:auto;overscroll-behavior:contain;scroll-padding-top:52px;
+  scrollbar-width:thin;scrollbar-color:#4f4966 transparent;
+  container:direct-agents / inline-size;
+  border-bottom:1px solid var(--line);background:#141222;
+}
+.studio .stage>.provider-options:has(~.transcript[data-idle=true]) {max-height:none;flex:1 1 0}
+.studio .stage>.provider-options>.blockhead {
+  position:sticky;top:0;z-index:1;background:#141222;
+  flex:none;padding:12px 0 7px;margin:0;
+}
+.provider-options .blocktitle {font-size:15px;font-weight:620;text-transform:none;letter-spacing:-.2px;color:var(--text);gap:12px}
+.provider-options .blocktitle small {font-size:12.5px;font-weight:400;letter-spacing:0;color:var(--muted)}
+.provider-options .blockhead button {height:30px;font-size:12px;border-radius:8px}
+.studio .provider-options .agentcard {
+  flex:none;display:grid;align-items:center;
+  grid-template-columns:minmax(208px,26%) minmax(0,1fr) 112px;
+  gap:clamp(16px,3cqw,44px);padding:12px 15px;border-radius:10px;
+  background:#1c1a2c;border-color:#353149;
+}
+.provider-options .agentcard:before {display:none}
+.provider-options .agentcard:hover {border-color:#4d4963}
+.studio .provider-options .agentcard[data-selected=true] {background:#28213c;border-color:#5e4b81}
+.provider-options .agenttop {margin:0;gap:10px;min-width:0}
+.provider-options .agent-symbol {
+  flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:9px;
+  font-size:16px;font-weight:650;color:var(--tint);
+  border:1px solid color-mix(in srgb,var(--tint) 28%,transparent);
+  background:color-mix(in srgb,var(--tint) 10%,transparent);
+}
+.provider-options .agentname {font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.provider-options .chip {border:none;padding:0;font-size:12px;color:#86deca}
+.provider-options .chip.bad {color:#ffca91}
+.provider-options .meta {grid-template-columns:1fr 1fr 1.5fr;gap:18px}
+.provider-options .meta div {display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+.provider-options .meta dt {font-size:11.5px;color:#aca5c5;text-transform:capitalize}
+.provider-options .meta dd {font:400 13px/1.4 var(--sans);text-align:left;color:#e0dcef;margin:0;user-select:text}
+.provider-options .agentactions {margin:0;flex-direction:column}
+.provider-options .agentactions .btn {flex:auto;height:33px;border-radius:8px;font-size:12.5px;white-space:nowrap}
+.provider-options .agentactions .probelin {margin:0;text-align:center}
+.studio .provider-options [data-setup=true] .btn {background:#342b49;border-color:#594670;color:#e1d1ff}
+.studio .provider-options .btn.primary:disabled,.studio .composer .btn.send:disabled {
+  opacity:1;color:#aaa3c2;background:#2c293f;border-color:#403950;box-shadow:none;
+}
+@container direct-agents (max-width:870px) {
+  .studio .provider-options .agentcard {grid-template-columns:minmax(158px,24%) minmax(0,1fr) 100px;gap:12px;padding:10px 12px}
+  .provider-options .agenttop {display:grid;grid-template-columns:32px minmax(0,1fr);gap:2px 9px}
+  .provider-options .agent-symbol {grid-row:span 2;width:32px;height:32px}
+  .provider-options .meta {grid-template-columns:1fr 1fr 1.2fr;gap:10px}
+}
+
+.studio .stage>.sessionbar {
+  align-items:flex-end;gap:10px 14px;padding:10px var(--chat-edge) 12px;
+  background:#161426;overflow:auto;max-height:28%;scrollbar-width:thin;
+}
+.studio .sessionbar .flabel {font-size:12px;font-weight:500;letter-spacing:0;color:#c9c3da;text-transform:capitalize}
+.studio .sessionbar select,.studio .sessionbar .seg {background:#100f20;border-color:#413b56;border-radius:8px;height:34px}
+.studio .sessionbar select {max-width:220px;font-size:13px;padding:6px 9px}
+.studio .sessionbar .seg button {font-size:12px;height:28px;border-radius:6px}
+.studio .sessionbar .seg button.on {background:#40335d;color:#eadcff}
+.studio .sessionbar .seg button.on:first-child {background:#503825;color:#ffd19b}
+.studio .sessionbar .seg button:focus-visible {outline-offset:-2px}
+.studio .connpop {background:#1d1b30;border-color:#48405e;width:274px;padding:16px}
+.studio .connpophead {margin-bottom:12px}
+.studio .connpopname {font-size:15px}
+.studio .connpop .meta {gap:6px}
+.studio .connpop dt {font-size:12.5px;text-transform:capitalize}
+.studio .connpop dd {font-size:12px;user-select:text}
+.studio .connpop .btn {height:32px;font-size:12px;margin-top:15px}
+
+.studio .stage>.transcript {
+  padding:20px var(--chat-inset);gap:18px;font-size:15px;line-height:1.58;user-select:text;
+  scrollbar-width:thin;scrollbar-color:#49405c transparent;overscroll-behavior:contain;
+}
+.studio .stage>.transcript>* {flex:none}
+.studio .stage>.transcript[data-idle=true] {flex:0 0 auto;padding:13px var(--chat-edge) 4px}
+.transcript .hero {max-width:100%;padding:22px 0}
+.transcript .hero h2 {font-size:24px;letter-spacing:-.7px;margin:8px 0 5px}
+.transcript .hero p {font-size:14px}
+.transcript .hero.direct-steps {padding:0}
+.direct-steps ol,.direct-steps li,.direct-starters {display:flex;align-items:center;justify-content:center;gap:8px}
+.direct-steps ol {list-style:none;padding:0;margin:0;font-size:12.5px;color:#aba4c2}
+.direct-steps li+li:before {content:'';width:clamp(18px,3vw,42px);height:1px;background:#443d5a}
+.direct-steps li span {border:1px solid #443d5a;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;font-size:11.5px}
+.direct-steps .done {color:var(--good)}
+.direct-steps [aria-current] {font-weight:600;color:#eee5fb}
+.direct-steps [aria-current] span {color:#241637;background:#c7abff}
+.direct-starters {flex-wrap:wrap}
+.direct-starters .deck-btn {background:#252039;font-size:12.5px;border-color:#49405e;height:34px}
+.direct-starters .deck-btn:hover {background:#352956;border-color:#766197}
+.transcript .msg.you .bubble {border:1px solid #493568;background:#30224b;color:#f3eefc;font-weight:400;max-width:83%}
+.transcript .msg.agent .bubble {padding:13px 16px;max-width:calc(100% - 20px);background:#1b192c;border-color:#35314a}
+.transcript .msg.agent .avatar {margin-top:21px}
+.transcript .bubble.typing {font-size:13px}
+.transcript .event {font:400 12px/1.5 var(--mono);padding:4px 0;color:#bbb6cd}
+.transcript .event .etag {width:62px;font:500 12px/1.5 var(--sans);letter-spacing:0;text-transform:capitalize}
+.transcript .event:is(.config,.error) {padding:8px 10px}
+.transcript .event.sys .etext {color:#d2cce8;font:400 13px/1.5 var(--sans)}
+.transcript .event.usage+.event.usage {margin-top:-14px}
+
+.studio .stage>.composer {padding:13px var(--chat-inset);background:transparent;border-top:none}
+.studio .composerbox {background:#1e1c31;border-radius:15px;padding:10px 11px;gap:7px;border-color:#4b4460}
+.studio .composerbox.off {opacity:1;background:#191729;border-color:#39344c}
+.studio .composerbox:focus-within {border-color:#a085de;box-shadow:0 0 0 3px #9564e315}
+.studio .composerbox textarea {font-size:14px;max-height:min(20vh,190px);outline:none;padding:7px 4px}
+.studio .composerbox textarea::placeholder {color:#aca5c1;opacity:1}
+.studio .composerhint {display:flex;align-items:center;gap:10px;margin:8px 2px 0;font-size:11.5px}
+.studio .composerhint .chat-toggle {border-radius:6px}
+@media (max-height:720px) {
+  .studio .stagehead {min-height:46px;padding-block:7px}
+  .studio .stage>.sessionbar {padding-block:7px}
+  .studio .stage>.provider-options>.blockhead {padding-block:6px}
+  .studio .stage>.provider-options .agentcard {padding-block:8px}
+  .studio .stage>.transcript {padding-block:12px;gap:14px}
+  .transcript .hero {padding:8px 0}
+  .transcript .hero h2 {margin-top:0;font-size:21px}
+  .studio .stage>.composer {padding-block:8px}
+}

@@ -76,7 +76,7 @@ export function QuickFind({projects,project,index,disabled,navigate,switchTo}:Pr
   return <>
     <button className="quick-find" disabled={disabled} aria-label="Search Studio and project files" aria-keyshortcuts="Control+k Meta+k"
       title={'Find projects, pages and files · '+shortcut} onClick={show}>
-      <Icon d={searchIcon}/><span>Find</span><kbd>{shortcut}</kbd>
+      <Icon d={searchIcon}/><span>Search Studio</span><kbd>{shortcut}</kbd>
     </button>
     <dialog ref={dialog} className="find-dialog" aria-label="Quick find" onClose={e=>{if(!e.currentTarget.open)setOpen(false)}}
       onClick={e=>{if(e.target===dialog.current)dialog.current?.close()}}>

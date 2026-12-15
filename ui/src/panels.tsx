@@ -244,6 +244,7 @@ export function ProjectsPanel({
 
 export function AgentsPanel({
   agents,
+  selected,
   probes,
   scanning,
   connecting,
@@ -253,6 +254,7 @@ export function AgentsPanel({
   onRescan,
 }: {
   agents: AgentStatus[];
+  selected: string;
   probes: Record<string, ProbeState>;
   scanning: boolean;
   connecting: string[];
@@ -261,39 +263,45 @@ export function AgentsPanel({
   onSetup: (id:string) => void;
   onRescan: () => void;
 }) {
+  const selectedCard=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    selectedCard.current?.scrollIntoView({block:'nearest'});
+  },[selected]);
   return (
-    <section className="block provider-options">
+    <section className="block provider-options" aria-label="Direct chat agents">
       <div className="blockhead">
         <span className="blocktitle">
-          <Icon d={ICONS.cpu} size={13} />
-          Agents
+          Available agents
+          <small>{agents.filter(a=>a.installed).length} of {agents.length} installed</small>
         </span>
         <button
-          className="iconbtn"
+          className="btn subtle"
           onClick={onRescan}
           disabled={scanning}
           title="Rescan and check again"
         >
-          <Icon d={ICONS.refresh} size={14} />
+          <Icon d={ICONS.refresh} size={14} />{scanning?'Checking…':'Rescan'}
         </button>
       </div>
 
       {agents.map((a) => {
         const probe = probes[a.id];
         const checked = !!probe?.checked;
-        const state = !a.installed ? 'bad' : checked ? (probe!.ok ? 'good' : 'warn') : 'idle';
         const setup=!a.installed||a.auth==='signed out'||(a.id==='ollama'&&a.auth!=='configured');
         return (
           <article
             className="agentcard"
             key={a.id}
+            ref={selected===a.id?selectedCard:null}
+            data-selected={selected===a.id}
+            data-setup={setup}
             style={{ '--tint': tintFor(a.id) } as any}
           >
             <div className="agenttop">
-              <span className={'statusdot ' + state} />
-              <span className="agentname">{a.name}</span>
+              <span className="agent-symbol" aria-hidden="true">{a.name.charAt(0)}</span>
+              <span className="agentname" title={a.name}>{a.name}</span>
               <span className={'chip ' + (a.installed ? 'ok' : 'bad')}>
-                {a.installed ? 'installed' : 'missing'}
+                {a.installed ? 'Installed' : 'Missing'}
               </span>
             </div>
 
@@ -301,32 +309,27 @@ export function AgentsPanel({
               <div>
                 <dt>version</dt>
                 <dd title={a.version ?? undefined}>
-                  {a.version ? short(a.version, 30) : '—'}
+                  {a.version || '—'}
                 </dd>
               </div>
               <div>
-                <dt>auth</dt>
-                <dd>{accountLabel(a)}</dd>
+                <dt>Account</dt>
+                <dd className={a.installed&&!checked?'probelin':''} title={accountLabel(a)}>{accountLabel(a)}</dd>
               </div>
               <div>
-                <dt>acp</dt>
-                <dd title={a.acp}>{short(a.acp, 24)}</dd>
+                <dt>ACP</dt>
+                <dd title={a.acp}>{a.acp}</dd>
               </div>
             </dl>
 
-            {a.installed && (
-              <div
-                className={'probelin ' + (checked ? (probe!.ok ? 'ok' : 'bad') : 'idle')}
-                title={checked ? probe!.detail : 'Connect to check the live session'}
-              >
-                {checked ? (probe!.ok ? 'drivable' : 'not drivable') : scanning ? 'checking…' : accountLabel(a)}
-              </div>
-            )}
-
             <div className="agentactions">
+              {a.installed&&checked&&<span className={'probelin '+(probe.ok?'ok':'bad')} title={probe.detail}>
+                {probe.ok?'Verified':'Check failed'}
+              </span>}
               <button
                 className="btn primary"
                 disabled={connecting.includes(a.id) || !setup&&!canConnect}
+                aria-label={(connecting.includes(a.id)?'Connecting to ':setup?'Set up ':'Connect to ')+a.name}
                 onClick={() => setup?onSetup(a.id):onConnect(a.id)}
                 title={setup?'Open AI providers':canConnect ? 'Start a direct chat' : 'Select a project first'}
               >
@@ -373,13 +376,19 @@ export function ConnectedAgentButton({
   const checked = !!probe?.checked;
 
   return (
-    <div className="connagentwrap" ref={wrap}>
+    <div className="connagentwrap" ref={wrap} onKeyDown={e=>{
+      if(open&&e.key==='Escape'){
+        e.preventDefault();e.stopPropagation();setOpen(false);
+        wrap.current?.querySelector('button')?.focus();
+      }
+    }}>
       <button
         className={'connagent' + (open ? ' open' : '')}
         style={{ '--tint': tintFor(agentId) } as any}
         onClick={() => setOpen((v) => !v)}
         title={name + ' — connected'}
         aria-label={name + ' connection details'}
+        aria-expanded={open}
       >
         <Icon d={ICONS.cpu} size={15} />
         <span className="connagentdot" />
@@ -395,7 +404,7 @@ export function ConnectedAgentButton({
           <dl className="meta">
             <div>
               <dt>version</dt>
-              <dd>{version ? short(version, 30) : '—'}</dd>
+              <dd title={version??undefined}>{version ? short(version, 30) : '—'}</dd>
             </div>
             <div>
               <dt>session</dt>
@@ -434,6 +443,8 @@ export function SessionBar({
     <div className="sessionbar">
       <Field label="model">
         <select
+          aria-label="Model"
+          title={current.model}
           value={current.model ?? ''}
           onChange={(e) => e.target.value && onConfig('model', e.target.value)}
         >
@@ -452,8 +463,9 @@ export function SessionBar({
         const options=choiceValues(s.options);
         if(!options.length)return null;
         const mode=s.id==='mode'&&['deepseek','ollama'].includes(conn.agent);
-        return <Field key={s.id} label={mode?'OpenCode agent':(s.id==='permissionMode'||s.id==='mode')?'Agent permissions':s.id==='contextWindow'?'Context':'Effort'}>
-          <select value={current[s.id]??s.currentValue} onChange={e=>onConfig(s.id,e.target.value)}>
+        const label=mode?'OpenCode agent':(s.id==='permissionMode'||s.id==='mode')?'Agent permissions':s.id==='contextWindow'?'Context':'Effort';
+        return <Field key={s.id} label={label}>
+          <select aria-label={label} title={current[s.id]??s.currentValue} value={current[s.id]??s.currentValue} onChange={e=>onConfig(s.id,e.target.value)}>
             {!options.includes(current[s.id]??s.currentValue)&&<option>{current[s.id]??s.currentValue}</option>}
             {options.filter(v=>!mode||['build','plan'].includes(v)).map(v=><option key={v} value={v}>{v}</option>)}
           </select>
