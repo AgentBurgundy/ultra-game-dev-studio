@@ -179,7 +179,10 @@ async fn inspect_processes(project:&Path,query:&str)->Activity{
         .args(["-NoLogo","-NoProfile","-NonInteractive","-Command",&script])
         .env("ULTRA_CHECK_PROJECT",super::engine_path(project))
         .stdin(Stdio::null()).stderr(Stdio::null());
-    let Ok(Ok(out))=tokio::time::timeout(Duration::from_secs(5),cmd.output()).await else{return Activity::Unknown};
+    // Cold PowerShell startup can exceed five seconds on shared Windows runners.
+    // Give only the test binary extra time to exercise the real classifier.
+    let limit=Duration::from_secs(if cfg!(test){30}else{5});
+    let Ok(Ok(out))=tokio::time::timeout(limit,cmd.output()).await else{return Activity::Unknown};
     if !out.status.success(){return Activity::Unknown}
     match out.stdout.trim_ascii(){
         b"free"=>Activity::Free,b"editor"=>Activity::Editor,b"task"=>Activity::Task,_=>Activity::Unknown

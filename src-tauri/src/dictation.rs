@@ -220,12 +220,13 @@ mod tests {
         let (mut child, _tree) = crate::process_tree::spawn(&mut command).unwrap();
         let (_signal, mut stop) = watch::channel(false);
         let mut notified = false;
-        let result = listen(&mut child, &mut stop, Duration::from_secs(8), || {
+        // Allow the normal dictation budget for cold PowerShell startup on CI.
+        let result = listen(&mut child, &mut stop, Duration::from_secs(30), || {
             notified = true;
             Ok(())
         }).await;
-        assert!(notified);
         assert_eq!(result.unwrap(), "Café");
+        assert!(notified);
         assert!(child.id().is_none());
     }
 

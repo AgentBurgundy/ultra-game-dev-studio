@@ -49,6 +49,31 @@ test('release, updater and packaging agree on the stable public download name',(
   assert.match(workflow,/needs: checks/);
 });
 
+test('pull requests use read-only checks and only upstream main can start a release',()=>{
+  const ci=readFileSync(join(root,'.github/workflows/ci.yml'),'utf8');
+  assert.match(ci,/^  pull_request:/m);
+  assert.match(ci,/^permissions:\s+contents: read/m);
+  assert.doesNotMatch(ci,/^\s*pull_request_target:|\bsecrets[.\[:]|:\s*write\b/m);
+  for(const step of ci.split(/^\s*- (?:uses|name):/m)){
+    if(step.trimStart().startsWith('actions/checkout@'))assert.match(step,/persist-credentials: false/);
+  }
+  const release=readFileSync(join(root,'.github/workflows/release.yml'),'utf8');
+  assert.doesNotMatch(release,/^\s*pull_request(?:_target)?:/m);
+  assert.match(release,/if: github\.repository == 'AgentBurgundy\/ultra-game-dev-studio' && github\.ref == 'refs\/heads\/main'/);
+  assert.match(release,/publish:\s+needs: checks/);
+});
+
+test('external actions in desktop checks and publishing use full commit SHAs',()=>{
+  for(const file of ['ci.yml','release.yml']){
+    const workflow=readFileSync(join(root,'.github/workflows',file),'utf8');
+    const actions=workflow.matchAll(/^\s*(?:- )?uses:\s*([^\s#]+)/gm);
+    for(const [,action] of actions){
+      if(action.startsWith('./'))continue;
+      assert.match(action,/@[a-f0-9]{40}$/,file+' must pin '+action);
+    }
+  }
+});
+
 test('every desktop package has a stable download, updater target and release asset',()=>{
   const files=['README.md','scripts/package-unix.sh','src-tauri/src/updates.rs','.github/workflows/release.yml'];
   for(const name of ['Ultra-Studio-Linux-x64.deb','Ultra-Studio-Linux-x64.tar.gz','Ultra-Studio-macOS-universal.dmg']){
