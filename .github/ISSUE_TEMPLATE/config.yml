@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/AgentBurgundy/ultra-game-dev-studio/security/advisories/new
+    about: Send sensitive details directly to the maintainer.
+  - name: Setup and troubleshooting
+    url: https://github.com/AgentBurgundy/ultra-game-dev-studio/blob/main/docs/guide.md
+    about: Check providers, engine setup and paused builds.

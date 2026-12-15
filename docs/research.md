@@ -598,10 +598,10 @@ and EV no longer buys instant trust since 2024.
 | Rust toolchain | Was absent → installed via rustup: **cargo/rustc 1.100.1**, host `x86_64-pc-windows-msvc` |
 | Node / npm | v22.22.0 / 10.9.4 (`C:\nvm4w\nodejs`) |
 | git | present |
-| **Claude Code** | **2.1.330** at `C:\Users\Profe\.local\bin\claude.exe`; credentials files present, but a live probe returns `OAuth session expired and could not be refreshed` → **installed, not drivable until re-login** |
-| **Codex** | Shipped as an **MSIX desktop app** `OpenAI.Codex_26.1209.2770.0_x64__2p2nqsd0c76g0` with no CLI on PATH; CLI added via `npm i -g @openai/codex` → **codex-cli 0.177.4**. `~/.codex` fully provisioned: `auth.json`, `config.toml`, `sessions/`. Config: `model = "gpt-6.2-astra"`, `model_reasoning_effort = "ultra"`, `service_tier = "priority"` |
-| **MiniMax Code** | Shipped as a **desktop Electron app only** (`%LOCALAPPDATA%\Programs\MiniMax Code\MiniMax Code.exe`); CLI added via `npm i -g @minimax-ai/code` → **mcode 0.8.8**. `~/.minimax\bin` contains only `mcode-tools.cmd` (the connector CLI), not the agent CLI. `~/.minimax` has `config.yaml`, `agents/`, `sessions/`, `plugins/` |
-| Gemini config | `~/.gemini` exists; no `gemini` binary on PATH |
+| **Claude Code** | Installed in a per-user directory. An installed CLI can still require a fresh sign-in. |
+| **Codex** | The packaged desktop app provided no CLI on PATH. Installing the CLI separately made it discoverable. |
+| **MiniMax Code** | The desktop app and connector tools were present. The agent CLI needed a separate install. |
+| Gemini config | The settings directory existed even though the binary was missing from PATH. |
 | OpenCode | absent |
 | **Roblox Studio MCP** | **`%LOCALAPPDATA%\Roblox\mcp.bat` present** |
 | Unity | `C:\Program Files\Unity` and `Unity Hub` present |

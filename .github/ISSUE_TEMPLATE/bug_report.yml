@@ -1,0 +1,40 @@
+name: Bug report
+description: Show where Studio got stuck or behaved differently than expected.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This report is public.** [Report security issues privately](https://github.com/AgentBurgundy/ultra-game-dev-studio/blob/main/SECURITY.md).
+        Use sample data. Remove credentials, phone pairing links and QR codes, personal paths, private chats and project files from text and screenshots.
+  - type: input
+    id: environment
+    attributes:
+      label: Studio version and operating system
+      description: Include the release number or commit if available.
+      placeholder: Windows 11, local build from main
+    validations:
+      required: true
+  - type: input
+    id: integration
+    attributes:
+      label: Game engine and AI provider
+      description: Include versions if the problem involves an engine or provider.
+      placeholder: Unity 6, Codex
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce this?
+      description: Start with the smallest project or sample that shows the problem.
+      placeholder: |
+        1. Open a new Director chat.
+        2. Type a draft.
+        3. Open the tour with F1 and close it.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What did you expect and what happened instead?
+      description: Include a short, redacted error message if helpful. Leave out full logs.
+    validations:
+      required: true

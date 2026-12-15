@@ -1,28 +1,41 @@
-# Rust
-/target
-**/target
-src-tauri/target
-src-tauri/gen
+# Rust and Tauri
+target/
+/src-tauri/gen/
 
 # Node
-node_modules
-ui/dist
-ui/preview-dist
-ui/.vite
+node_modules/
+/ui/dist/
+/ui/preview-dist/
+/ui/.vite/
 
 # Harness runs
-harness/artifacts
+/harness/artifacts/
 
 # Release output
-dist
+/dist/
 
 # OS
 Thumbs.db
 .DS_Store
 
-# Local secrets / machine state
-debug.log
-.env
-.env.*
+# Local Studio state, transcripts and user-provided build inputs
+.ugds/
+StudioInputs/
+ugds.sqlite3
+ugds.sqlite3-*
+*.log
 *.local.json
 ugds.local.toml
+
+# Developer credentials and signing material
+.env
+.env.*
+!.env.example
+.npmrc
+.claude/settings.local.json
+.codex/auth.json
+.codex/credentials*
+*.key
+*.pem
+*.p12
+*.pfx
