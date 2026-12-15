@@ -346,7 +346,8 @@ mod tests{
         assert_eq!(result[1].editor,custom.join(EDITOR_BINARY));
         assert_eq!(result[1].version,"5.10");
         assert!(result[1].uat.is_none());
-        assert_eq!(result[2].uat,Some(uat));
+        // CI temp roots may be symlinked on macOS or use a short Windows username.
+        assert_eq!(result[2].uat.as_ref().unwrap().canonicalize().unwrap(),uat.canonicalize().unwrap());
         paths.explicit=None;
         paths.launcher=None;
         let fallback=installations(&paths);
