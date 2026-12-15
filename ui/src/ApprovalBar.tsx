@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {call} from './game';
 import {Icon,ICONS} from './kit';
 import {PermCard,permissionSummary} from './panels';
+import {WorkerApprovalButton,useWorkerApprovals} from './WorkerApprovals';
 import {roleOf,type Job} from './specialists';
 import type {Project} from './types';
 import './approval-bar.css';
@@ -17,6 +18,7 @@ type Props={
 
 export function ApprovalBar({pid,projects,jobs,names,channels,answerChat,refresh,reviewArt}:Props){
   const [background,setBackground]=useState<WaitingJob[]>([]);
+  const policy=useWorkerApprovals();
   const [error,setError]=useState('');
   const [open,setOpen]=useState(false);
   const dialog=useRef<HTMLDialogElement>(null);
@@ -61,9 +63,16 @@ export function ApprovalBar({pid,projects,jobs,names,channels,answerChat,refresh
   ];
   const first=requests[0];
   useEffect(()=>{if(!first)setOpen(false)},[!!first]);
-  if(!first)return reviewArt?<div className="approval-strip art-ready" role="status">
+  if(!first&&reviewArt)return <div className="approval-strip art-ready" role="status">
     <Icon d={ICONS.check}/><strong>Concept art ready</strong><span>Production is waiting for your review.</span>
     <button onClick={reviewArt}>Review art</button>
+    {policy?.enabled&&<WorkerApprovalButton/>}
+  </div>;
+  if(!first)return policy?.enabled||policy?.error?<div className="approval-strip worker-auto-status" role="status">
+    <Icon d={ICONS.shield} size={16}/>
+    <strong>{policy.enabled?'Auto-approve all is on':'Check worker permissions'}</strong>
+    <span title={policy.error||policy.name}>{policy.error||policy.name+' · Worker tools only'}</span>
+    <WorkerApprovalButton compact/>
   </div>:null;
   const count=requests.length;
   return <div className="approval-strip">
@@ -72,11 +81,13 @@ export function ApprovalBar({pid,projects,jobs,names,channels,answerChat,refresh
     <span className="permission-owner">{first.title} · {first.context}</span>
     <span className="permission-summary">{permissionSummary(first.perm.params)}</span>
     <button onClick={()=>{setError('');setOpen(true);dialog.current?.showModal()}}>{count===1?'Review request':'Review all ('+count+')'} <Icon d="M9 5l7 7-7 7" size={15}/></button>
+    {(!!active.length||policy?.enabled)&&<WorkerApprovalButton/>}
     <dialog className="approval-center" ref={dialog} onClose={()=>setOpen(false)} aria-label="Pending approvals">
       <header><strong>Pending approvals · {count}</strong>
+        {!!active.length&&<WorkerApprovalButton/>}
         <button className="iconbtn" onClick={()=>dialog.current?.close()} aria-label="Close approvals"><Icon d={ICONS.x}/></button>
       </header>
-      {error&&<p role="alert">{error}</p>}
+      {(error||policy?.error)&&<p role="alert">{error||policy?.error}</p>}
       {open&&requests.map(item=><section key={item.key}>
         <h3>{item.title}</h3><small>{item.context}</small>
         <PermCard perm={item.perm} onRespond={async(_,option)=>{

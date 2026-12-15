@@ -189,10 +189,10 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const queued=useRef(false);
   useEffect(()=>{
     if(project&&queuedRequest&&!draft&&!interview&&d.selected&&!d.busy&&!queued.current){
-      const order=d.takeHandoff(queuedRequest);
-      if(!order)return;
+      const pending=d.takeHandoff(queuedRequest);
+      if(!pending)return;
       queued.current=true;
-      void d.send(details,actual,{queued:queuedRequest,order:order===true?undefined:order});
+      void d.send(details,actual,{queued:pending});
     }
   },[project,lines,d.selected,d.busy]);
   const suggest=lines[lines.length-1]?.suggestions;

@@ -75,6 +75,9 @@ export function iterationGuide(kind:Iteration,qa=false){
 export function fixRequest(id:number){
   return 'Fix the confirmed failures in playtest #'+id+'. Reproduce each issue first, preserve unrelated behavior and rerun the failed checks.';
 }
+export function polishRequest(id:number){
+  return 'Polish the game using playtest #'+id+'. Reproduce the most important friction in the signature interaction. Compare one targeted change with the original using the same inputs and camera. Preserve retry and keep the better version. Playtest again and report the difference.';
+}
 export function playtestEvidence(input:string,project:number,rows:Job[]){
   const id=input.match(/^Fix the confirmed failures in playtest #(\d+)\b/i)?.[1];
   if(!id)return '';

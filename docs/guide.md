@@ -172,6 +172,8 @@ Choose a repository or enter `owner/name`. **Clone & scan** creates a new folder
 
 ### Revise a build
 
+Open **What to playtest** on a build card to see the interaction the team is aiming for. When the plan includes timing and feedback cues, compare the intended response with what happens on a miss. These are goals. Check the final report and fresh captures for results.
+
 Send follow-ups while the Director is planning. Studio saves each change on the build card and applies it to the relevant assignments before they start. If several steps match, Studio pauses for you to choose one. A draft stays a draft until you use **Build when ready**, run it or ask the Director to start.
 
 For work already assigned, describe the problem and ask for a revision. Check the proposed change and choose **Apply** for the named specialists. You can dismiss the proposal without interrupting work.
@@ -197,6 +199,12 @@ If Unreal cannot link the editor module, save and close any editor you opened fo
 If the plan put the game inside another project folder, use the draft button on the build card to prepare a replacement plan. Check the engine and review the draft before sending it. Drafting leaves the files and the existing job history intact.
 
 Unreal integration requires a root-level `.uproject` and a packaged game with cooked content. Studio checks local Unreal installations even in an empty project and supplies the discovered editor and packaging paths to the planner. QA receives the package path so it can check whether the player actually starts.
+
+### Improve a tested game
+
+After a passing playtest, **Draft polish pass** prepares a request to compare one change with the original. For a failure, use **Draft fixes**. Edit the draft and send it when ready. The team gets the selected report’s inputs, observations, native check problems and verified capture paths when available. A retest requires new evidence. Player observations stay private unless you explicitly include them.
+
+For an ordinary improvement request, Studio uses the latest available playtest from the same project and engine. When revising a finished build it preserves the identity of that build’s playtest. [How Studio connects the work](agent-quality.md)
 
 ## Build a world
 
@@ -265,6 +273,12 @@ While a task runs, Studio checks for recently modified game files in its assigne
 Studio stores project records, Director messages, unsent drafts and unfinished planning answers locally. Cancel the planning questions to discard that planning draft. Agent turns send relevant context to the selected providers and can incur usage charges. Automatic selection can use different providers for different roles. Pin the team to a provider to keep work with that provider. Capabilities vary by provider. Generated reference sheets need image generation access.
 
 **Team models → Claude permissions** controls how Claude handles Director assignments in this project. **Auto review** asks Claude to evaluate edits and commands when the session supports it. Choose **Manual** to review requests yourself. Studio still displays escalated requests. Planning, QA, and direct chat keep their own permissions.
+
+### Auto-approve worker permissions
+
+In **Director → Team models → Worker permissions**, choose **Auto-approve all** and confirm the project. You can also enable it from a pending worker request. Studio immediately answers pending requests and approves future worker tool requests for this game, including Test lab and background workers. It starts off. Use **Turn off** in the status bar or quit Studio to stop new automatic approvals. Switching games leaves the original game’s workers running under its own setting.
+
+Only enable this with trusted code and providers. Commands and file changes can affect data outside the game folder. Studio prefers a one-time allow option. If a provider offers only a permanent grant, the provider may remember the choice after you turn Studio’s setting off. Requests without a usable allow option still need attention. Direct chat, provider restrictions, operating system prompts, concept reviews and budget limits remain separate.
 
 Studio places no time limit on agent work, even when an agent stays silent. Use **Stop** to end a task. Studio saves new progress notes every ten seconds. After a restart, use **Continue build** to pick up interrupted work. For a Rigger with saved files, choose **Verify rigs and continue**. The specialist starts a new session with the previous notes and files to check. Studio keeps completed assignments.
 

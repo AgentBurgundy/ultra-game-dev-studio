@@ -566,6 +566,16 @@ fn background_approvals(hub:tauri::State<'_,jobs::Hub>,project_id:i64)->Vec<jobs
 }
 
 #[tauri::command]
+fn worker_auto_approve(hub:tauri::State<'_,jobs::Hub>,project_id:i64)->bool{
+    hub.worker_auto_approve(project_id)
+}
+
+#[tauri::command]
+async fn set_worker_auto_approve(store:tauri::State<'_,Store>,hub:tauri::State<'_,jobs::Hub>,project_id:i64,enabled:bool)->Result<bool,String>{
+    hub.set_worker_auto_approve(&store,project_id,enabled)
+}
+
+#[tauri::command]
 async fn cancel_job(hub:tauri::State<'_,jobs::Hub>,project_id:i64,id:i64)->Result<(),String>{
     hub.get(id,project_id)?.stop();
     Ok(())
@@ -830,6 +840,8 @@ pub fn run() {
             trials::import_trial,
             list_jobs,
             background_approvals,
+            worker_auto_approve,
+            set_worker_auto_approve,
             cancel_job,
             answer_job,
             detect_agents,

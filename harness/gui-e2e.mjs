@@ -937,7 +937,14 @@ async function reviseLiveBuild() {
   // An Animator returns while an independent Sound designer stays at a
   // permission prompt. Gameplay can start as soon as motion.ts is available.
   // Use the fake provider only. Every retry must go through the native host.
-  const plan = { tasks: [
+  const plan = { slice:{
+    moment:'Hear a soft landing after a long jump.',
+    beats:[
+      {trigger:'At heel strike',response:'Plant the foot and play one chime.',check:'One cue at contact.'},
+      {trigger:'On a miss',response:'Keep the foot free.',check:'No chime in the air.'}
+    ],
+    playtest:'Jump across the gap, miss, then retry.'
+  }, tasks: [
     { role: 'animation', scope: 'motion.ts', goal: 'Tune the runtime walk cycle.' },
     { role: 'audio', scope: 'audio.ts', goal: 'Add the arrival cue.' },
     { role: 'code', scope: 'steps.ts', goal: 'Drive footsteps from the walk cycle.', dependsOn: [1] },
@@ -991,6 +998,13 @@ async function reviseLiveBuild() {
   check('feedback during planning reaches the matching specialist before their first attempt',
     prompts().some(p=>p.startsWith('Role - Sound designer ') && p.includes('Use a soft chime.')) &&
     prompts().some(p=>p.startsWith('Role - Animator ') && p.includes('Verify at quarter speed')));
+  check('animation, sound and gameplay share the same cue and contrasting miss',
+    prompts().slice(1).every(p=>p.includes('No chime in the air.') && p.includes('One cue at contact.')));
+  await click('.build-card .play-direction summary');
+  check('the user can inspect the planned interaction and replay route',
+    await evalJs('document.querySelector(".play-direction[open]")?.innerText.includes("Jump across the gap, miss, then retry.")'));
+  await shot('05c-play-direction');
+  await click('.build-card .play-direction summary');
   // New agents will now wait for permission, including the next Animator.
   writeFileSync(agentConfig, original);
   const audioId = await evalJs(task(1));
@@ -1038,6 +1052,44 @@ async function reviseLiveBuild() {
     readFileSync(join(projectDir, 'motion.ts'), 'utf8') === script && prompts().length === 6);
   await click('[data-page="director"]');
   await waitFor('!!document.querySelector(".make-brand")');
+}
+
+async function workerApprovals(){
+  const from=readAgentLog().length;
+  const approvals=entries=>entries.slice(from).filter(e=>e.kind==='host-response'&&e.body?.result?.outcome?.optionId);
+  async function anotherWorker(){
+    await waitFor('!!document.querySelector(".result .deck-actions .deck-btn")',{label:'worker retry available'});
+    await clickText('.result .deck-actions .deck-btn','Run again…');
+    await waitFor('document.querySelector(".brief-form .launch")?.disabled === false');
+    await click('.brief-form .launch');
+  }
+  await anotherWorker();
+  await waitFor('!!document.querySelector(".result .permcard") && !!document.querySelector(".result .worker-approval-toggle")',{label:'worker awaiting approval'});
+  await click('.result .worker-approval-toggle');
+  await waitFor('!!document.querySelector("dialog.worker-approval-confirm[open] .worker-approval-cancel")',{label:'enable confirmation'});
+  await shot('05d-approve-confirm');
+  await click('.worker-approval-confirm .worker-approval-cancel');
+  check('cancelling auto-approve leaves the current decision in the queue',
+    await evalJs('!!document.querySelector(".result .permcard")') && !approvals(readAgentLog()).length);
+  await click('.result .worker-approval-toggle');
+  await click('.worker-approval-confirm .worker-approval-enable');
+  await waitForLog(l=>approvals(l).length===1,'pending worker permission cleared');
+  await waitFor('!document.querySelector(".result .permcard") && !!document.querySelector(".result .deck-actions")');
+  await anotherWorker();
+  await waitForLog(l=>approvals(l).length===2,'subsequent worker permission cleared');
+  await waitFor('!!document.querySelector(".result .deck-actions")');
+  check('pending and future workers each get a one-time approval',approvals(readAgentLog()).every(e=>e.body.result.outcome.optionId==='allow_once'));
+  await click('.deck-x');
+  await waitFor('!!document.querySelector(".approval-strip .worker-approval-toggle[aria-pressed=true]")');
+  await shot('05e-approve-active');
+  await click('.approval-strip .worker-approval-toggle');
+  await waitFor('!document.querySelector(".approval-strip .worker-approval-toggle[aria-pressed=true]")');
+  await click('.run-row');
+  await anotherWorker();
+  await waitFor('!!document.querySelector(".result .permcard")',{label:'manual decision after disabling'});
+  check('turning auto-approve off restores manual review',approvals(readAgentLog()).length===2);
+  await click('.result .stop');
+  await waitFor('document.querySelector(".job-meta")?.textContent.includes("Stopped")');
 }
 
 // A faceted crystal with distinct geometry and color for each candidate.
@@ -1967,6 +2019,7 @@ const run = async () => {
   await waitFor('!!document.querySelector(".result .permcard")',{label:'specialist approval'});
   await click('.result .stop');
   await waitFor('document.querySelector(".job-meta")?.textContent.includes("Stopped")',{label:'cancelled specialist'});
+  await workerApprovals();
   await click('.deck-x');
   await click('[data-page="chat"]');
 

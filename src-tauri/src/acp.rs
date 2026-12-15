@@ -15,7 +15,10 @@ mod provider_history;
 pub use provider_history::provider_history_entry;
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
-type PermPending = Arc<Mutex<HashMap<u64, oneshot::Sender<String>>>>;
+// The worker event sink can answer immediately while holding its job lock.
+// Only touch this table for insert/remove/clear. Never hold it across I/O,
+// an await or a call to the event sink.
+type PermPending = Arc<std::sync::Mutex<HashMap<u64, oneshot::Sender<String>>>>;
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -698,7 +701,7 @@ impl AcpManager {
                                     // reader keeps draining stdout and can still
                                     // notice the agent dying while a card is open.
                                     let (tx, rx) = oneshot::channel::<String>();
-                                    perm_pending.lock().await.insert(id, tx);
+                                    perm_pending.lock().unwrap().insert(id, tx);
                                     sink_reader.emit(
                                         "acp://permission",
                                         json!({ "requestId": id, "params": msg.get("params") }),
@@ -1050,10 +1053,14 @@ impl AcpManager {
     }
 
     pub async fn respond_permission(&self, request_id: u64, option_id: String) -> Result<(), String> {
+        self.respond_permission_now(request_id, option_id)
+    }
+
+    pub(crate) fn respond_permission_now(&self, request_id: u64, option_id: String) -> Result<(), String> {
         let tx = self
             .perm_pending
             .lock()
-            .await
+            .unwrap()
             .remove(&request_id)
             .ok_or("no such pending permission request")?;
         tx.send(option_id).map_err(|_| "permission waiter gone".to_string())
@@ -1199,7 +1206,7 @@ impl AcpManager {
     }
     pub async fn disconnect(&self) -> Result<(), String> {
         let mut guard = self.conn.lock().await;
-        self.perm_pending.lock().await.clear();
+        self.perm_pending.lock().unwrap().clear();
         if let Some(mut conn) = guard.take() {
             if conn.in_turn.load(Ordering::SeqCst) {
                 let stop = json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":conn.session_id}});

@@ -3,7 +3,7 @@
 use crate::{acp::{AcpManager, ConnectOptions, EventSink, PromptOutcome}, pricing::Pricing, store::{Project,Store}};
 use serde::{Deserialize,Serialize};
 use serde_json::Value;
-use std::{collections::HashMap, path::{Path,PathBuf},sync::{Arc,Mutex}, time::{SystemTime,UNIX_EPOCH}};
+use std::{collections::{HashMap,HashSet}, path::{Path,PathBuf},sync::{Arc,Mutex}, time::{SystemTime,UNIX_EPOCH}};
 use tokio::sync::watch;
 
 // Only scheduled Unreal writers set this. Older jobs have no value and
@@ -40,6 +40,9 @@ pub struct Job {
     #[serde(default)] pub evidence:Vec<String>,
     #[serde(default,skip_serializing_if="Vec::is_empty")] pub native_checks:Vec<crate::verify::NativeCheck>,
     pub reply:String,
+    // UTF-8 byte offset in reply, so a handoff can use the last public
+    // message without persisting a second transcript or provider IDs.
+    #[serde(default,skip_serializing_if="Option::is_none")] pub reply_start:Option<usize>,
     pub approvals:Vec<Value>,
     pub outcome:Option<PromptOutcome>,
     pub warnings:Vec<String>,
@@ -101,8 +104,27 @@ impl CheckRequests {
     }
 }
 
+// This is a desktop-session choice, never project data or a job setting that
+// can be requested by a provider or replayed from history.
+type WorkerApprovals=Arc<Mutex<HashSet<i64>>>;
+
+fn worker_allow_option(request:&Value)->Option<&str>{
+    let options=request.pointer("/params/options")?.as_array()?;
+    // IDs and display names are provider-defined. Only the ACP kind grants
+    // permission. Never select a broader grant because of the array order.
+    for kind in ["allow_once","allow_always"]{
+        if let Some(option)=options.iter().find(|o|o["kind"]==kind){
+            let id=option["optionId"].as_str()?;
+            if id.trim().is_empty()||options.iter().filter(|o|o["optionId"]==id).count()!=1{return None}
+            return Some(id)
+        }
+    }
+    None
+}
+
 pub struct Live {
     checks: Mutex<CheckRequests>,
+    worker_approvals:WorkerApprovals,
     job: Mutex<Job>,
     root:PathBuf,
     trial:Option<crate::trials::Work>,
@@ -113,14 +135,23 @@ pub struct Live {
 impl Live {
     pub fn snapshot(&self)->Job { self.job.lock().unwrap().clone() }
     pub fn stop(&self){self.cancel.send_replace(true);}
+    // Call only while holding job. The decision, one-shot send and removal
+    // from the visible queue are serialized with manual answers and opt-out.
+    fn auto_answer(&self,project_id:i64,request:&Value)->bool{
+        let Some(id)=request["requestId"].as_u64() else{return false};
+        let Some(option)=worker_allow_option(request) else{return false};
+        let policy=self.worker_approvals.lock().unwrap();
+        let stopped=self.cancel.borrow();
+        !*stopped&&policy.contains(&project_id)&&self.manager.respond_permission_now(id,option.to_owned()).is_ok()
+    }
     pub async fn answer(&self,request_id:u64,option_id:String)->Result<(),String>{
-        let valid=self.job.lock().unwrap().approvals.iter().any(|a|a["requestId"]==request_id &&
-            a.pointer("/params/options").and_then(Value::as_array).is_some_and(|opts|opts.iter().any(|o|o["optionId"]==option_id)));
-        if !valid {return Err("This decision expired.".into());}
-        self.manager.respond_permission(request_id,option_id).await?;
         let mut j=self.job.lock().unwrap();
+        let valid=j.approvals.iter().any(|a|a["requestId"]==request_id &&
+            a.pointer("/params/options").and_then(Value::as_array).is_some_and(|opts|opts.iter().any(|o|o["optionId"]==option_id)));
+        if !valid||*self.cancel.borrow()||j.ended.is_some(){return Err("This decision expired.".into());}
+        self.manager.respond_permission_now(request_id,option_id)?;
         j.approvals.retain(|a|a["requestId"]!=request_id);
-        if j.ended.is_none(){j.progress.mark(now(),"Decision sent");}
+        j.progress.mark(now(),"Decision sent");
         Ok(())
     }
     async fn watch_files(&self,root:PathBuf,scope:String,start:SystemTime){
@@ -420,6 +451,11 @@ impl EventSink for Feed {
             self.stream.lock().unwrap().interrupted=true;
         }
         if event=="acp://permission" {
+            // Mandatory host denials are resolved before ACP emits this event.
+            if run.auto_answer(j.spec.project_id,&p){
+                j.progress.mark(at,"Auto-approved worker request");
+                return;
+            }
             j.progress.mark(at,"Approval requested");
             j.approvals.push(p);return;
         }
@@ -428,6 +464,7 @@ impl EventSink for Feed {
                 let id=p["update"]["messageId"].as_str();
                 if self.stream.lock().unwrap().starts_message(id) {
                     if !j.reply.is_empty()&&!j.reply.ends_with('\n')&&!text.starts_with('\n') {j.reply.push_str("\n\n");}
+                    j.reply_start=Some(j.reply.len());
                     j.progress.note.clear();
                 }
                 let planning=j.spec.role=="orchestrator";
@@ -435,8 +472,11 @@ impl EventSink for Feed {
                 j.reply.push_str(text);
                 if j.reply.len()>65536 {
                     let pos=j.reply.ceil_char_boundary(j.reply.len()-60000);
+                    const TRIMMED:&str="[Earlier output trimmed]\n";
+                    // Preserve the warning when the latest message itself was cut.
+                    j.reply_start=j.reply_start.map(|start|if start<pos{0}else{TRIMMED.len()+start-pos});
                     j.reply.drain(..pos);
-                    j.reply.insert_str(0,"[Earlier output trimmed]\n");
+                    j.reply.insert_str(0,TRIMMED);
                 }
             },
             "tool_call"|"tool_call_update"=>{
@@ -450,26 +490,53 @@ impl EventSink for Feed {
 }
 
 #[derive(Default)]
-pub struct Hub(Mutex<HashMap<i64,Arc<Live>>>);
+pub struct Hub {
+    active:Mutex<HashMap<i64,Arc<Live>>>,
+    worker_approvals:WorkerApprovals,
+}
 impl Hub {
+    pub fn worker_auto_approve(&self,project_id:i64)->bool{
+        self.worker_approvals.lock().is_ok_and(|policy|policy.contains(&project_id))
+    }
+    pub fn set_worker_auto_approve(&self,store:&Store,project_id:i64,enabled:bool)->Result<bool,String>{
+        // Serialize toggles with each other, project removal and worker startup.
+        // Release the policy lock before acquiring a job lock (Feed uses the
+        // opposite order). Incoming requests then either see the new policy
+        // immediately or are in the pending queue we drain below.
+        let active=self.active.lock().map_err(|e|e.to_string())?;
+        store.project(project_id)?;
+        {
+            let mut policy=self.worker_approvals.lock().map_err(|e|e.to_string())?;
+            if !enabled{policy.remove(&project_id);return Ok(false)}
+            policy.insert(project_id);
+        }
+        for live in active.values(){
+            let mut j=live.job.lock().unwrap();
+            if j.spec.project_id!=project_id||j.ended.is_some(){continue}
+            let count=j.approvals.len();
+            j.approvals.retain(|request| !live.auto_answer(project_id,request));
+            if j.approvals.len()<count{j.progress.mark(now(),"Auto-approved worker request");}
+        }
+        Ok(true)
+    }
     // A scratch Unity editor never touches the user's checkout. Hold the same
     // lock as start_with_trial only for the short final file installation.
     pub(crate) fn with_idle_project<T>(&self,root:&Path,action:impl FnOnce()->Result<T,String>)->Result<T,String>{
-        let active=self.0.lock().map_err(|e|e.to_string())?;
+        let active=self.active.lock().map_err(|e|e.to_string())?;
         if active.values().any(|j|root.starts_with(&j.root)||j.root.starts_with(root)){
             return Err("Wait for the other project tasks to finish, then continue Unity setup.".into());
         }
         action()
     }
     pub fn stop_all(&self){
-        if let Ok(jobs)=self.0.lock(){for live in jobs.values(){live.stop();}}
+        if let Ok(jobs)=self.active.lock(){for live in jobs.values(){live.stop();}}
     }
     pub fn using_provider(&self,id:&str)->bool{
-        self.0.lock().map_or(true,|active|active.values().any(|live|live.job.lock().unwrap().spec.agent==id))
+        self.active.lock().map_or(true,|active|active.values().any(|live|live.job.lock().unwrap().spec.agent==id))
     }
-    pub fn busy(&self)->bool{self.0.lock().map_or(true,|active|!active.is_empty())}
+    pub fn busy(&self)->bool{self.active.lock().map_or(true,|active|!active.is_empty())}
     pub fn remove_projects(&self,store:&Store,ids:&[i64])->Result<(),String>{
-        let active=self.0.lock().map_err(|e|e.to_string())?;
+        let active=self.active.lock().map_err(|e|e.to_string())?;
         if active.values().any(|live|ids.contains(&live.job.lock().unwrap().spec.project_id)){
             return Err("Stop the active project tasks first.".into());
         }
@@ -484,7 +551,9 @@ impl Hub {
                 return Err("The project list changed. Refresh and try again.".into())
             }
         }
-        tx.commit().map_err(|e|e.to_string())
+        tx.commit().map_err(|e|e.to_string())?;
+        self.worker_approvals.lock().unwrap().retain(|id|!ids.contains(id));
+        Ok(())
     }
     pub fn start(&self,store:&Store,spec:Spec)->Result<Arc<Live>,String>{
         self.start_with_trial(store,spec,None)
@@ -510,7 +579,7 @@ impl Hub {
             return Err("An Unreal batch assignment requires an Unreal code task.".into())
         }
         let files=paths(&spec.scope)?;
-        let mut active=self.0.lock().unwrap();
+        let mut active=self.active.lock().unwrap();
         store.project(spec.project_id)?;
         if active.len()>=8 {return Err("Eight specialists are already working. Stop one or wait for a result.".into());}
         for live in active.values(){
@@ -526,25 +595,26 @@ impl Hub {
             }
         }
         let mut j=Job{id:0,started:now(),ended:None,status:"starting".into(),activity:"Connecting".into(),progress:Default::default(),
-            spec,evidence:vec![],native_checks:vec![],reply:String::new(),approvals:vec![],outcome:None,warnings:vec![],models:vec![],session_model:None,auto_review:false,model_hints:Default::default(),tree:None,applied:false,applied_patch:None};
+            spec,evidence:vec![],native_checks:vec![],reply:String::new(),reply_start:None,approvals:vec![],outcome:None,warnings:vec![],models:vec![],session_model:None,auto_review:false,model_hints:Default::default(),tree:None,applied:false,applied_patch:None};
         j.id=store.new_job(&j)?;
         let id=j.id;
-        let live=Arc::new(Live{job:Mutex::new(j),root,trial,paths:files,manager:AcpManager::default(),cancel:watch::channel(false).0,checks:Mutex::default()});
+        let live=Arc::new(Live{job:Mutex::new(j),root,trial,paths:files,worker_approvals:self.worker_approvals.clone(),
+            manager:AcpManager::default(),cancel:watch::channel(false).0,checks:Mutex::default()});
         active.insert(id,live.clone());
         Ok(live)
     }
     pub fn get(&self,id:i64,project_id:i64)->Result<Arc<Live>,String>{
-        self.0.lock().unwrap().get(&id).filter(|l|l.job.lock().unwrap().spec.project_id==project_id).cloned().ok_or("Task is no longer active.".into())
+        self.active.lock().unwrap().get(&id).filter(|l|l.job.lock().unwrap().spec.project_id==project_id).cloned().ok_or("Task is no longer active.".into())
     }
     pub fn finish(&self,store:&Store,live:&Live)->Result<(),String>{
-        let mut map=self.0.lock().unwrap();
+        let mut map=self.active.lock().unwrap();
         let j=live.snapshot();
         store.save_job(&j)?;
         map.remove(&j.id);
         Ok(())
     }
     pub fn list(&self,store:&Store,project_id:i64)->Result<Vec<Job>,String>{
-        let map=self.0.lock().unwrap();
+        let map=self.active.lock().unwrap();
         let mut list=store.history(project_id)?;
         for live in map.values(){
             let j=live.snapshot();
@@ -559,7 +629,7 @@ impl Hub {
     // Only live sessions can accept a response. Do not scan history or send
     // full project prompts and transcripts to check the other projects.
     pub fn pending_elsewhere(&self,project_id:i64)->Vec<PendingJob>{
-        let mut pending:Vec<_>=self.0.lock().unwrap().values().filter_map(|live|{
+        let mut pending:Vec<_>=self.active.lock().unwrap().values().filter_map(|live|{
             let j=live.job.lock().unwrap();
             if j.spec.project_id==project_id||j.ended.is_some()||j.approvals.is_empty(){return None}
             Some(PendingJob{id:j.id,project:j.spec.project_id,role:j.spec.role.clone(),
@@ -730,6 +800,42 @@ mod tests {
         }
     }
     #[test]
+    fn worker_approvals_use_exact_unambiguous_kinds_and_prefer_once(){
+        use serde_json::json;
+        let pick=|options:Value|worker_allow_option(&json!({"params":{"options":options}})).map(str::to_owned);
+        let once=json!({"kind":"allow_once","optionId":"p2"});
+        let always=json!({"kind":"allow_always","optionId":"p1"});
+        let reject=json!({"kind":"reject_once","optionId":"allow_once","name":"Allow"});
+        assert_eq!(pick(json!([always,reject,once])).as_deref(),Some("p2"));
+        assert_eq!(pick(json!([reject,always])).as_deref(),Some("p1"));
+        assert!(pick(json!([reject,{"kind":"allow","optionId":"yes"}])).is_none());
+        assert!(pick(json!([once,{"kind":"reject_once","optionId":"p2"}])).is_none());
+        assert!(pick(json!([always,{"kind":"allow_once"}])).is_none());
+    }
+    #[test]
+    fn worker_auto_approve_is_in_memory_and_failed_delivery_stays_manual(){
+        let store=Store::open(Path::new(":memory:")).unwrap();
+        let project=store.create_project("Test",env!("CARGO_MANIFEST_DIR")).unwrap().id;
+        let hub=Hub::default();
+        assert!(!hub.worker_auto_approve(project));
+        assert!(hub.set_worker_auto_approve(&store,project+1,true).is_err());
+        assert!(hub.set_worker_auto_approve(&store,project,true).unwrap());
+        assert!(!Hub::default().worker_auto_approve(project));
+        let run=hub.start(&store,Spec{project_id:project,..assignment()}).unwrap();
+        let feed=Feed::new(&run);
+        // No matching ACP waiter. An undelivered response must not be hidden.
+        feed.emit("acp://permission",serde_json::json!({"requestId":81,"params":{"options":[{"kind":"allow_once","optionId":"yes"}]}}));
+        feed.emit("acp://permission",serde_json::json!({"requestId":82,"params":{"options":[{"kind":"reject_once","optionId":"no"}]}}));
+        assert!(hub.set_worker_auto_approve(&store,project,true).unwrap());
+        assert_eq!(run.snapshot().approvals.len(),2);
+        assert!(hub.remove_projects(&store,&[project]).is_err());
+        assert!(hub.worker_auto_approve(project));
+        run.stop();
+        hub.finish(&store,&run).unwrap();
+        hub.remove_projects(&store,&[project]).unwrap();
+        assert!(!hub.worker_auto_approve(project));
+    }
+    #[test]
     fn auto_review_is_limited_to_scoped_claude_writers(){
         let mut spec=assignment();
         assert_eq!(permission_mode(&spec,true),"auto");
@@ -827,7 +933,28 @@ mod tests {
         feed.emit("acp://update",serde_json::json!({"kind":"tool_call_update","update":{"status":"completed"}}));
         text("final","CKED: missing module.");
         assert_eq!(run.snapshot().reply,"Inspecting files.\n\nBLOCKED: missing module.");
+        let job=run.snapshot();
+        assert_eq!(&job.reply[job.reply_start.unwrap()..],"BLOCKED: missing module.");
         assert!(!serde_json::to_string(&run.snapshot()).unwrap().contains("messageId"));
+    }
+    #[test]
+    fn handoff_offset_survives_utf8_trimming_and_reload(){
+        let store=Store::open(Path::new(":memory:")).unwrap();
+        let project=store.create_project("Test",env!("CARGO_MANIFEST_DIR")).unwrap();
+        let hub=Hub::default();
+        let run=hub.start(&store,Spec{project_id:project.id,..assignment()}).unwrap();
+        let feed=Feed::new(&run);
+        let text=|id:&str,chunk:&str|feed.emit("acp://update",serde_json::json!({"kind":"agent_message_chunk",
+            "update":{"messageId":id,"content":{"text":chunk}}}));
+        text("progress",&"調".repeat(21000));
+        let report="🐾 Movement.step(dt) ".repeat(200);
+        text("final",&report);
+        let job=run.snapshot();
+        assert!(job.reply.starts_with("[Earlier output trimmed]"));
+        let job:Job=serde_json::from_value(serde_json::to_value(job).unwrap()).unwrap();
+        assert_eq!(&job.reply[job.reply_start.unwrap()..],report);
+        text("final",&"続".repeat(23000));
+        assert_eq!(run.snapshot().reply_start,Some(0));
     }
     #[test]
     fn specialist_reports_fall_back_to_public_activity_between_unidentified_messages(){
@@ -846,6 +973,8 @@ mod tests {
         feed.emit("acp://update",serde_json::json!({"kind":"usage_update"}));
         text("ED: missing file.");
         assert_eq!(run.snapshot().reply,"Checking.\n\nChecking again.\n\nBLOCKED: missing file.");
+        let job=run.snapshot();
+        assert_eq!(&job.reply[job.reply_start.unwrap()..],"BLOCKED: missing file.");
         assert_eq!(run.snapshot().progress.note,"BLOCKED: missing file.");
         assert!(!serde_json::to_string(&run.snapshot()).unwrap().contains("private"));
     }

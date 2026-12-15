@@ -20,7 +20,7 @@ import {activity,activityReply,duration,noteText} from '../ui/src/activity';
 import {DirectorAssets,ProjectFiles} from '../ui/src/DirectorAssets';
 import {Cinematics} from '../ui/src/SceneRoom';
 import {QuickFind} from '../ui/src/QuickFind';
-import {useDirector} from '../ui/src/useDirector';
+import {carryConcept,useDirector} from '../ui/src/useDirector';
 import {useBuilds} from '../ui/src/useBuilds';
 import {directorAction} from '../ui/src/directorAction';
 import {nextSteps} from '../ui/src/iteration';
@@ -323,6 +323,12 @@ async function revisionScenario(complete){
     rows.push(returned({...plan.spec,...item},43+i));
   }
   const saved={...run.links};
+  if(complete){
+    const prior=rows.find(j=>j.id===saved[items.at(-1).slot]);
+    prior.reply='FAIL: foot drift\nInputs: turn at the third tile\nMotion: toe slides at frame 19';
+    // A newer unrelated test must not replace the exact one being revised.
+    rows.unshift({...prior,id:64,reply:'FAIL: unrelated test'});
+  }
   const revise='Keep planted feet through recovery. Check at quarter speed.';
   await assert.rejects(team.revise(older,items[1].slot,revise),/latest game build/i);
   assert.match(await team.control({roles:['rigging','shaders'],revise}),/No matching assignment/i);
@@ -359,6 +365,14 @@ async function revisionScenario(complete){
   assert.match(sent[1].prompt,/Fresh handoff from rigging/);
   assert.match(sent.at(-2).prompt,/Fresh handoff from animation/);
   assert.match(sent.at(-1).prompt,/Read only except for new game screenshot files/);
+  if(complete){
+    assert.equal(next.baselineId,saved[items.at(-1).slot]);
+    for(const spec of sent){
+      assert.match(spec.prompt,/turn at the third tile/);
+      assert.match(spec.prompt,/toe slides at frame 19/);
+      assert.doesNotMatch(spec.prompt,/unrelated test/);
+    }
+  }
   for(const i of [0,3])assert.equal(next.links[items[i].slot],saved[items[i].slot]);
 }
 
@@ -796,7 +810,7 @@ async function readinessScenario(recovery){
 
 // Exercise the public Director entry point, including the live turn token.
 // The provider decides on the action. The harness never routes by wording.
-function scriptedDirector(action){
+function scriptedDirector(action,projectId=project.id){
   let listener;
   const api=window.__TAURI__;
   const invoke=api.core.invoke;
@@ -806,9 +820,58 @@ function scriptedDirector(action){
     if(cmd!=='acp_prompt')return invoke(cmd,args);
     const context=JSON.parse(args.text.match(/Tool context (.+)\n/)[1]);
     const text=typeof action==='string'?action:'<<<STUDIO>>>'+JSON.stringify({...context,...action});
-    listener({payload:{agentId:'director',projectId:14,kind:'agent_message_chunk',update:{content:{text}}}});
+    listener({payload:{agentId:'director',projectId,kind:'agent_message_chunk',update:{content:{text}}}});
     return {stop_reason:'end_turn'};
   };
+}
+async function directionScenario(){
+  const direction='Keep the arc and the landing bell.';
+  const agents=[{id:'p',name:'Demo',installed:true,auth:'signed in'}];
+  const calls=[];
+  const team={board:{rows:[]},currentPlanId:()=>0,request:async(...args)=>calls.push(args)};
+  let director;
+  function Chat({game=null}){
+    director=useDirector(game,agents,()=>{},team,null,-7);
+    return null;
+  }
+  for(const outcome of ['cancel','failed','created','pivot','existing']){
+    storage.clear();calls.length=0;
+    const existing=outcome==='existing';
+    const tool=existing?'build':'plan';
+    const request=outcome==='pivot'?'Actually, I want a climbing game where bells mark ledges. Plan it.':'Yes, use the second one.';
+    if(outcome==='pivot')storage.set('director--7',JSON.stringify({lines:[{who:'you',text:'A kart racing game.'}]}));
+    storage.set(existing?'director-draft-14':'director-draft--7',request);
+    globalThis.window={__TAURI__:{core:{invoke:async cmd=>assert.fail(cmd)}}};
+    scriptedDirector({tool,direction},existing?project.id:0);
+    render(<Chat game={existing?project:null}/>);
+    await director.send({},'Unity');
+    if(!existing){
+      assert.ok(JSON.parse(storage.get('director--7')).lines.at(-1).queued);
+      assert.ok(![...storage.values()].some(s=>s.includes(direction)));
+      assert.equal(calls.length,0);
+      if(outcome==='cancel')director.cancelCreation();
+      carryConcept(-7,project.id,outcome==='failed'?'Could not transfer art':undefined);
+      render(<Chat game={{...project,id:15}}/>);
+      assert.ok(!director.takeHandoff(request));
+      render(<Chat game={project}/>);
+      assert.ok(!director.takeHandoff('Another request'));
+      const queued=director.takeHandoff(request);
+      assert.ok(!director.takeHandoff(request));
+      if(outcome==='cancel'||outcome==='failed'){
+        assert.ok(!queued);
+        assert.equal(director.thread.draft,request);
+        continue;
+      }
+      assert.ok(queued);
+      await director.send({},'Unity',{queued});
+    }
+    assert.equal(calls.length,1);
+    assert.deepEqual(calls[0].slice(0,2),[tool,request]);
+    if(outcome==='pivot')assert.deepEqual(calls[0][2],[]);
+    assert.equal(calls[0][5],'Unity');
+    assert.equal(calls[0][11],direction);
+    assert.ok(!JSON.stringify(calls[0].slice(0,11)).includes(direction));
+  }
 }
 async function stopScenario(style){
   storage.clear();
@@ -1010,6 +1073,7 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   return [...rows].reverse().map(j=>j.spec);
 }
 (async()=>{
+  await directionScenario();
   await designScenario();
   await draftAmendmentScenario();
   for(const mode of ['upgrade','restart','auto','stale','damaged','partial','repeat'])await rigScenario(mode);

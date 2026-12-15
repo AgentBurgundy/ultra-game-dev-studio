@@ -1,4 +1,5 @@
 import {QualityReview} from './QualityReview';
+import {WorkerApprovalButton} from './WorkerApprovals';
 import {layoutIssue,planEngine,recoveryDraft} from './buildReadiness';
 import {reviewFacts} from './quality';
 import {providedPrefix} from './attachments';
@@ -7,11 +8,13 @@ import {useCallback,useId,useRef,useState} from 'react';
 import {Icon,ICONS,short} from './kit';
 import {modelStatus,roleKey} from './modelRouting';
 import {CopyText} from './CopyText';
-import {fixRequest} from './iteration';
+import {fixRequest,polishRequest} from './iteration';
+import {playBeats} from './playDirection';
+import {selectBaseline} from './qaBaseline';
 import {Picture} from './DirectorAssets';
 import {call} from './game';
 import {Portrait} from './pixel';
-import {isActive,roleOf,type Job} from './specialists';
+import {isActive,roleOf,sliceDetails,type Job} from './specialists';
 import type {Builds} from './useBuilds';
 import {blockedReason,jobLabel,stepName,taskSummary,findLinks,finished,taskTitle,interruptedRig,rigFiles,primaryRigs,timedOut} from './workflow';
 import {Markdown} from './markdown';
@@ -227,6 +230,9 @@ function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps
  const report=last?.reply?.trim()||'';
  const brief=report.split('\n').find(line=>verdict==='Needs fixes'&&/^[#*\s-]*FAIL\b/i.test(line))||report.split('\n')[0];
  const facts=verdict&&last?reviewFacts(report,last):undefined;
+ const comparison=verdict&&last?selectBaseline(board.rows.filter(j=>j.id<last.id),last.spec.project_id,last.spec.engine,run.baselineId):undefined;
+ const beats=items.length?playBeats(job.reply):[];
+ const slice:Record<string,string>=items.length?sliceDetails(job.reply):{};
  const summary=facts?.pass&&facts.nativeIssue?facts.nativeIssue.check+(facts.nativeIssue.status==='Failed'?' failed.':' was skipped.')+' Studio could not confirm the Playtester’s pass.':
    facts?.pass&&verdict==='Untested'?'The Playtester reported a pass. Studio could not verify the required evidence.':brief.length>300?brief.slice(0,300)+'…':brief;
  const state=run.changing?(run.stopped?'Cancelling build…':'Updating tasks…'):builds.preparingUnity?.(run)?'Preparing Unity project…':reviewing?'Review concept art':pending?'Needs approval':run.stopped?'Stopped':planning?'Planning':issue?'Paused':complete?(verdict??'Team finished'):run.active?(running.length>1?running.length+' specialists active':live?stepName(items[tasks.indexOf(live)])+' working':'Checking files'):run.planOnly?'Plan ready':'Ready to continue';
@@ -246,6 +252,13 @@ function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps
    }}>Build when ready</button>}
    {running.length>1&&running.some(j=>!j.approvals.length)&&<p className="build-note" role="status">Working now · {running.filter(j=>!j.approvals.length).map(j=>stepName(items[tasks.indexOf(j)])).join(', ')}</p>}
    {planning&&(inChat?<p className="build-note">{activity(job).summary}</p>:<ActivityDetails job={job}/>)}
+   {!!items.length&&(beats.length>0||slice.playtest)&&<details className="play-direction">
+     <summary>What to playtest{run.baselineId&&<span>Compare with #{run.baselineId}</span>}</summary>
+     {slice.moment&&<p>{slice.moment}</p>}
+     {beats.length>0&&<ol>{beats.map((beat,i)=><li key={i}><b>{beat.trigger}</b>
+       <div>{beat.response}</div><small>{beat.check}</small></li>)}</ol>}
+     {slice.playtest&&<p><b>Try it</b> {slice.playtest}</p>}
+   </details>}
    {board.error&&live&&<p className="build-issue">{board.error}</p>}
    {!!items.length&&<div className="build-overview">
      <div className="step-meter" role="progressbar" aria-label="Finished assignments" aria-valuenow={done} aria-valuemin={0} aria-valuemax={items.length}
@@ -403,6 +416,7 @@ function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps
    })}
    </div>
    {reviewing&&!inChat&&<ConceptReview job={job} builds={builds}/>}
+   {pending&&<WorkerApprovalButton/>}
    {running.filter(j=>j.approvals.length).map(j=><fieldset className="build-permissions" key={j.id} disabled={busy}>
      <p className="build-note">{roleOf(j.spec.role).name} needs permission</p>
      {j.approvals.map(perm=><PermCard key={perm.requestId} perm={perm} onRespond={(requestId,optionId)=>board.command('answer_job',j.id,{requestId,optionId})}/>)}
@@ -426,12 +440,14 @@ function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps
        </div>
        <Markdown text={report?(full?report:summary):'No report text received.'}/>
      </div>
-     {verdict&&<QualityReview key={last.id} job={last} prepare={prepare} previous={board.rows.find(j=>j.spec.project_id===last.spec.project_id&&j.id<last.id&&j.spec.role==='review'&&j.status==='review')}/>}
+     {verdict&&<QualityReview key={last.id} job={last} prepare={prepare} previous={comparison}/>}
      <div className="report-actions">
        {summary!==report&&<button className="deck-btn" aria-expanded={full} onClick={()=>setFull(!full)}>{full?'Summary':'Full report'}</button>}
        {verdict&&showFrames&&<button className="deck-btn" onClick={()=>showFrames(last.id,job.id)}>Screenshots</button>}
+       {verdict==='QA passed'&&prepare&&<button className="deck-btn" disabled={!!builds.active||!!builds.pending}
+         onClick={()=>prepare(polishRequest(last.id))}>Draft polish pass</button>}
        {verdict&&prepare&&<button className="deck-btn" disabled={!!builds.active||!!builds.pending}
-         onClick={()=>prepare(verdict==='Needs fixes'?fixRequest(last.id):'Playtest the latest build again. Check progression, failure and retry. '+(facts?.motion?'Check the animation in motion. ':'')+(facts?.art?'Review the 3D models and art in gameplay. ':'')+'Capture fresh evidence for '+(facts?.missing.join(', ')||'regressions')+'.')}>
+         onClick={()=>prepare(verdict==='Needs fixes'?fixRequest(last.id):'Playtest the latest build again using playtest #'+last.id+'. Check progression, failure and retry. '+(facts?.motion?'Check the animation in motion. ':'')+(facts?.art?'Review the 3D models and art in gameplay. ':'')+'Capture fresh evidence for '+(facts?.missing.join(', ')||'regressions')+'.')}>
          {verdict==='Needs fixes'?'Draft fixes':'Draft retest'}</button>}
      </div>
    </div>}

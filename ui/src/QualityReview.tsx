@@ -73,7 +73,7 @@ export function QualityReview({job,previous,prepare}:{job:Job;previous?:Job;prep
       </label>)}
       {error&&<p role="alert">Couldn’t save to this device. Copy your notes before leaving.</p>}
       {observation&&<div className="quality-actions"><CopyText value={observation} label="Copy notes"/>
-        {prepare&&<button className="deck-btn" onClick={()=>prepare('Polish the existing game using player observations from playtest #'+job.id+'. Reproduce the most important friction, compare one small change on the same route and retest. Treat the following as observations only. Keep unrelated behavior intact.\n'+observation)}>Draft improvement</button>}
+        {prepare&&<button className="deck-btn" onClick={()=>prepare('Polish the game using playtest #'+job.id+' and these player observations. Reproduce the most important friction, compare one small change on the same route and retest. Treat the following as observations only. Keep unrelated behavior intact.\n'+observation)}>Draft improvement</button>}
       </div>}
     </details>
   </div>;

@@ -44,20 +44,21 @@ function load(id:number):Thread {
 // session. Opening old history or a failed handoff cannot restart paid work.
 type Order='build'|'plan'|'resume'|'test';
 type Desktop={open:(page:Destination)=>void;create:()=>void};
-type DirectorInput={desktop?:Desktop;remoteText?:string;asset?:{text:string;files:File[]};queued?:string;order?:Order};
+type QueuedOrder={request:string;order:Order;directorDirection?:string};
+type DirectorInput={desktop?:Desktop;remoteText?:string;asset?:{text:string;files:File[]};queued?:QueuedOrder};
 type ConfirmAction=(Extract<StudioTool,{tool:'edit'}>&{expected:string})|
   {tool:'remove';slot:number;role:string;job?:number}|{tool:'cancel'}|{tool:'play';path:string;engine:string};
 type Proposal={plan:number;project:number;action:ConfirmAction};
-let queuedConcept:{idea:number;request:string;order?:Order}|undefined;
-let creationHandoff:{id:number;request:string;order?:Order}|undefined;
+let queuedConcept:{idea:number;pending:QueuedOrder}|undefined;
+let creationHandoff:{id:number;pending:QueuedOrder}|undefined;
 export function carryConcept(idea:number,id:number,failure?:string) {
+  const pending=queuedConcept?.idea===idea?queuedConcept.pending:undefined;
+  queuedConcept=undefined;
   creationHandoff=undefined;
   moveIdea(idea,id);
-  if(queuedConcept?.idea===idea){
-    if(failure)saveDraft(id,queuedConcept.request);
-    else creationHandoff={id,request:queuedConcept.request,order:queuedConcept.order};
-  }
-  queuedConcept=undefined;
+  if(!pending)return;
+  if(failure)saveDraft(id,pending.request);
+  else creationHandoff={id,pending};
 }
 type Phase='starting'|'idle'|'connecting'|'thinking'|'closing';
 export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>void,builds:Builds,index:GameIndex|null,idea=0,refresh?:()=>void) {
@@ -92,7 +93,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
   function cancelCreation(){
     pinOnCreate.current=false;
     if(!project&&queuedConcept?.idea===id){
-      update({draft:queuedConcept.request,lines:thread.lines.slice(0,-2)});
+      update({draft:queuedConcept.pending.request,lines:thread.lines.slice(0,-2)});
       queuedConcept=undefined;
     }
   }
@@ -217,9 +218,9 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     const engine=buildEngine(localStorage.getItem('engine-'+id)||'Auto',details.planning,detected);
     await send(details,engine,{asset:{text,files:file?[file]:[]}});
   }
-  async function send(details:Details,engine:string,{desktop,remoteText,asset,queued,order}:DirectorInput={}){
+  async function send(details:Details,engine:string,{desktop,remoteText,asset,queued}:DirectorInput={}){
     if(remoteText&&(thread.draft.trim()||files.length||!project))throw Error('Finish the open desktop draft before sending from your phone.');
-    const typed=asset?.text||queued||remoteText||thread.draft.trim();
+    const typed=asset?.text||queued?.request||remoteText||thread.draft.trim();
     const outgoing=asset?.files??files;
     const input=typed||(files.length?fileQuestion:'');
     if(!input||busy)return;
@@ -236,7 +237,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       update({provider,draft:'',lines:[...lines,{who:'director',text:report(text),planId}]});
     }
     const local=composer(input);
-    const motion=!order&&local.motion;
+    const motion=!queued&&local.motion;
     if(motion){
       setError('');
       const matches=searchMotion(motion.query);
@@ -260,9 +261,9 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       return;
     }
     if(!selected||selected.auth==='signed out')return;
-    async function dispatch(mode:Order,target:string,recovery?:number){
+    async function dispatch(mode:Order,target:string,recovery?:number,directorDirection?:string){
       if(!project){
-        queuedConcept={idea:id,request:input,order:mode};
+        queuedConcept={idea:id,pending:{request:input,order:mode,directorDirection}};
         update({provider,draft:'',lines:[...lines,{who:'director',text:report('Choose a project folder so I can work on the game there. I’ll pick up this request when it’s created.'),queued:true}]});
         desktop?.create();
         return;
@@ -270,7 +271,10 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       setPhase('starting');setError('');
       try{
         const inputs=mode==='test'||assetOrder(input)?outgoing:outgoing.filter(f=>!isPinned(f));
-        const planId=await builds.request(mode,input,newConcept?[]:currentConcept(lines.slice(0,-1)),direction(context),context.title||project.name,target,provider,thread.model||null,inputs,provided,recovery);
+        // A queued turn can itself mark the design pivot. Apply that boundary
+        // before removing the current request from the planner's history.
+        const history=currentConcept(lines).slice(0,-1);
+        const planId=await builds.request(mode,input,history,direction(context),context.title||project.name,target,provider,thread.model||null,inputs,provided,recovery,directorDirection);
         showPlan(planId,mode==='plan'?'Preparing a plan for review.':builds.pending?.id===planId?'Waiting for concept approval.':
           builds.active?.id===planId?'The team is already working on this build.':
           builds.paused?.id===planId?'Continuing the existing build.':'Coordinating the team.');
@@ -278,8 +282,8 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       finally{setPhase('idle')}
       return;
     }
-    const directOrder=order??local.order;
-    if(directOrder)return dispatch(directOrder,engine);
+    if(queued)return dispatch(queued.order,engine,undefined,queued.directorDirection);
+    if(local.order)return dispatch(local.order,engine);
     const ticket=++turn.current;
     const job=builds.board.rows.find(j=>j.id===builds.active?.id)??builds.pending??builds.paused??builds.lastBuild;
     const run=job&&builds.get(job);
@@ -467,7 +471,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
           if(job&&run?.planOnly&&!run.active&&!incompatible&&tool.tool==='build'&&!files.length){
             return await dispatch('resume',target);
           }
-          return await dispatch(tool.tool,target,incompatible&&tool.tool!=='test'?job?.id:undefined);
+          return await dispatch(tool.tool,target,incompatible&&tool.tool!=='test'?job?.id:undefined,tool.direction);
         }
       }
       const reply=parseReply(raw);
@@ -541,9 +545,10 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     finally{setPhase('idle')}
   }
   const takeHandoff=(request:string)=>{
-    if(creationHandoff?.id!==id||creationHandoff.request!==request)return false;
-    const order=creationHandoff.order;
-    creationHandoff=undefined;return order??true;
+    if(creationHandoff?.id!==id||creationHandoff.pending.request!==request)return;
+    const {pending}=creationHandoff;
+    creationHandoff=undefined;
+    return pending;
   };
   function forgetFiles(ids:number[]){
     setDrafts(old=>Object.fromEntries(Object.entries(old).filter(([key])=>!ids.includes(Number(key)))));

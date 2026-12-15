@@ -13,6 +13,14 @@
 .build-card .build-head {padding:15px var(--build-gutter);background:linear-gradient(112deg,#2c2446,#211f33)}
 .build-card .build-head .model-caption {margin:4px 0 0;color:#b9b2d1}
 .build-card .build-head small[role=status] {font-weight:650;font-size:11px;letter-spacing:.08em}
+.build-card .play-direction {padding:9px var(--build-gutter);border-block:1px solid var(--build-border);overflow-wrap:anywhere;font-size:13px;line-height:1.5}
+.play-direction summary {cursor:pointer;color:var(--build-accent);font-weight:600}
+.play-direction summary span {display:inline-block;margin-left:12px;color:var(--build-done);font-size:12px}
+.play-direction p {margin:9px 0 3px}
+.play-direction ol {padding-left:20px;margin:10px 0}
+.play-direction li {margin-top:8px;padding-left:4px}
+.play-direction li::marker {color:var(--build-accent)}
+.play-direction small {display:block;color:var(--build-done);font-size:12px}
 .build-card .build-head small.attention {color:var(--build-warm)}
 .build-card .build-head small.pulse {color:var(--build-done)}
 .build-card .build-head small.attention:before {background:var(--build-warm);box-shadow:none}

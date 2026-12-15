@@ -15,7 +15,8 @@ import {managedEngine} from './enginePolicy.ts';
 import {unrealSourceWork,unrealHandoff} from './unrealDelivery.ts';
 import {stagingReceipt} from './unrealPreparation.ts';
 import {commandText} from './commands.ts';
-import {bytes,designContext,fileList,handoffs,planningBoundary,shorten} from './briefContext.ts';
+import {bytes,designContext,fileList,handoffs,planningBoundary,shorten,rankDeliverables} from './briefContext.ts';
+import {productionSections,type ProductionContext} from './playDirection.ts';
 import type {GameIndex} from './game';
 import {advisory, compileBrief, isActive, parsePlan, roleOf, ROLES, type Job, type Spec} from './specialists.ts';
 import {modelRoles,productionRoles,withStaff,type Assignment,type Staff} from './staffing.ts';
@@ -169,7 +170,7 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
   // Retain the virtual slot until dependency numbers have been remapped,
   // even when a planner explicitly assigns an unnecessary concept artist.
   if(art&&(options.approvedReferences||plan.spec.inputs?.some(path=>path.startsWith(providedPrefix))))omit.add(0);
-  const prompt=plan.spec.prompt||'';
+  const prompt=(plan.spec.prompt||'').split(planningBoundary)[0];
   const input=prompt.split('Current developer request\n')[1]?.split('\n')[0]||'';
   const style=artDirection(input,prompt.split('Game direction').pop()!.split('Earlier discussion')[0],plan.spec.engine);
   const is3d=style.format==='3d'||result.some(t=>modelRoles.includes(t.role));
@@ -496,7 +497,7 @@ export function testContext(root:string,index:GameIndex,writers:Job[],engine=ind
   const missing=writers.filter(j=>j.spec.scope&&!ownsPackage(j.spec.scope)&&!advisory(j.spec.role)&&['code','textures',...productionRoles].includes(j.spec.role)&&
     !targetFiles(index,j.spec.scope).length);
   if(missing.length)throw Error('QA is waiting. No project files found in '+missing.map(j=>j.spec.scope).join(', ')+'.');
-  const files=writers.map(j=>targetFiles(index,j.spec.scope).slice(0,7));
+  const files=writers.map(j=>rankDeliverables(targetFiles(index,j.spec.scope),j).slice(0,7));
   return ['Game folder (your working directory): '+root,'Game entry points found on disk: '+JSON.stringify(entries.slice(0,5)),
     verifiedPackage?'Packaged game verified on disk by Studio. Test this build and report whether it actually launched. '+JSON.stringify(verifiedPackage):'',
     'Files present in the task folders: '+fileList(files,2600),
@@ -524,7 +525,7 @@ export function dependencies(items:Assignment[],step:Assignment,children:(Job|un
   }
   return [...positions].map(n=>children[n-1]!);
 }
-export function stepSpec(plan:Job,step:Step&{integration?:boolean;prepareAssets?:boolean},previous:Job[],root:string,index:GameIndex,notes:string,references:string[],iteration?:Iteration,resumeBrief?:string,clipRun=false,revisionChecks='',verifiedPackage?:string):Spec{
+export function stepSpec(plan:Job,step:Step&{integration?:boolean;prepareAssets?:boolean},previous:Job[],root:string,index:GameIndex,notes:string,references:string[],iteration?:Iteration,resumeBrief?:string,clipRun=false,revisionChecks='',verifiedPackage?:string,production:ProductionContext={}):Spec{
   const {project_id,agent,model}=plan.spec;
   const engine=plan.spec.engine==='Auto'?index.profile.engine:plan.spec.engine;
   const {role,goal}=step;
@@ -543,7 +544,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean;prepareAssets?
   const runtimeClips=nativeInputs||previous.some(j=>runtimeMotion(j.spec));
   const context=review?testContext(root,index,previous,engine,verifiedPackage):'Project root: '+root;
   const groups=previous.filter(j=>!advisory(j.spec.role)&&j.spec.role!=='concept').map(j=>{
-    const paths=targetFiles(index,j.spec.scope);
+    const paths=rankDeliverables(targetFiles(index,j.spec.scope),j);
     if(unrealSourceWork(engine,j.spec.role,j.spec.scope))
       return [...new Set([...unrealHandoff(j.spec.scope,index.entries),...paths.filter(p=>!/\.(glb|fbx)$/i.test(p))])].slice(0,12);
     // Put the deliverable ahead of generators, notes and incidental files.
@@ -597,6 +598,12 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean;prepareAssets?
     'Verify your own delivery now. Report the output, the check you actually ran, its observed result and any remaining gap. Keep the handoff within your assigned scope.';
   const remaining=()=>Math.max(0,38400-bytes(prompt)-bytes(close));
   if(design&&remaining()>256)prompt+='\n\n'+shorten(design,Math.min(remaining(),12000));
+  // Do not crowd out dependency files, actual handoffs or host diagnostics.
+  if(!step.prepareAssets){
+    const reserve=Math.min(10500,previous.length*520)+(groups.length?2400:0);
+    for(const section of productionSections(plan,index,engine,wiring?'integration':role,production))
+      if(bytes(section)+2<=remaining()-reserve)prompt+='\n\n'+section;
+  }
   if(!review&&groups.some(g=>g.length)&&remaining()>256){
     prompt+='\n\nDependency files on disk (verify usage): '+fileList(groups,Math.min(5000,remaining()-90));
   }

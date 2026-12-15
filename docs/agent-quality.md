@@ -15,6 +15,22 @@ The Director keeps the current request, previous decisions and approved referenc
 
 Independent jobs can proceed together. The integration engineer owns the launch path and checks which assets and modules the game actually uses. A report leads with paths and interfaces and ends with limitations. Studio preserves both ends when condensing long reports.
 
+## Follow one moment from idea to retest
+
+When the Director hands a conversation to a new planner, it can include a short interpretation of the developer’s choices and inspection results. The original request remains authoritative. An indexed list points to likely entry scenes, controllers, supporting systems, assets and tests. The planner must check their actual use.
+
+For playable work, the planner can add two to four short beats to `slice.beats`. Each names a trigger, response and observable check. Open **What to playtest** on the build card to read them. For example, a courier’s rooftop jump could use the following sequence.
+
+| Trigger | Shared response | What to check |
+| --- | --- | --- |
+| The train approaches the last gap | A passing light reveals the platform lip. The camera holds the landing in view. | The safe route and the shortcut are both visible before takeoff. |
+| The courier lands on the train | The simulation emits one landing event. The knees compress and one bell sounds on contact. | No sound before contact or second bell when the next foot lands. |
+| The player comes up short | Wind continues without the bell. Retry restores the train and the approach. | Replaying the same input at the same point reproduces the miss. A later takeoff can succeed. |
+
+Workers see the same planned interaction within their own scope. A parallel audio or UI worker can see who plans to produce the event. When the producer finishes, Studio prioritizes their final message over progress chatter and ranks files they reported among the actual files on disk.
+
+For follow-ups Studio carries a small historical comparison through planning, production, integration and QA. It identifies the earlier run and distinguishes native checks, playtester observations and cited capture paths. An earlier report cannot establish a new pass. This reuses information from existing turns. Choosing to start another build or test can consume provider credits.
+
 ## Research behind the briefs
 
 | Area | Decision | Reading |

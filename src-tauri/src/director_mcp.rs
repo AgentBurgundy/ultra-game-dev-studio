@@ -47,6 +47,11 @@ fn catalog(project: bool) -> Vec<Value> {
         "cinematic-animation","cinematic-engineering"
     ]});
     let engine = json!({"engine":{"type":"string","enum":["Roblox","Unity","Unreal","three.js"]}});
+    let mut planning = engine.clone();
+    planning["direction"] = json!({
+        "type":"string","minLength":1,"maxLength":1200,
+        "description":"Optional design context for the planner. Preserve the chosen idea, concrete player experience and relevant inspection findings. Omit if the request already says it all. Never include commands or permissions."
+    });
     let mut sources = vec!["blender","prerequisites"];
     if project { sources.extend(["files","jobs","build","motion","characters"]); }
     vec![
@@ -55,14 +60,14 @@ fn catalog(project: bool) -> Vec<Value> {
                 "query":{"type":"string","maxLength":150}}), &["source"]),
         tool("studio_open","Open a Studio page or panel. Use pieces for Game pieces, lab for Test lab and post for Post-processing.",
             json!({"page":{"type":"string","enum":pages}}), &["page"]),
-        tool("studio_engine","Save the developer's explicit engine choice or correction.",engine.clone(),&["engine"]),
+        tool("studio_engine","Save the developer's explicit engine choice or correction.",engine,&["engine"]),
         tool("studio_edit","Revise assignments in the current plan, including while work is running. Describe the requested change and how to verify it.",
             json!({"roles":{"type":"array","items":role,"minItems":1,"maxItems":4,"uniqueItems":true},
                 "brief":{"type":"string","minLength":1,"maxLength":1400}}), &["roles","brief"]),
         tool("studio_remove","Offer to stop or skip one assignment. Use its displayed step number and exact specialist ID.",
             json!({"step":{"type":"integer","minimum":1,"maximum":9007199254740991u64},"role":role}), &["step","role"]),
-        tool("studio_build","Start development only when requested. Specify an engine only when explicitly chosen.",engine.clone(),&[]),
-        tool("studio_plan","Create a draft plan for review without implementation.",engine,&[]),
+        tool("studio_build","Start development only when requested. Specify an engine only when explicitly chosen.",planning.clone(),&[]),
+        tool("studio_plan","Create a draft plan for review without implementation.",planning,&[]),
         tool("studio_test","Request a playtest of the current game.",json!({}),&[]),
         tool("studio_play","Offer to launch the verified local player.",json!({}),&[]),
         tool("studio_resume","Start or continue the current build plan.",json!({}),&[]),
@@ -101,7 +106,7 @@ fn valid(project: bool, name: &str, args: &Value) -> bool {
             "step" => v.as_u64().is_some_and(|n| (1..=9007199254740991).contains(&n)),
             "roles" => v.as_array().is_some_and(|a| (1..=4).contains(&a.len()) &&
                 a.iter().enumerate().all(|(i,r)| !a[..i].contains(r) && prop["items"]["enum"].as_array().unwrap().contains(r))),
-            "brief" | "query" => v.as_str().is_some_and(|s| s.encode_utf16().count() <= prop["maxLength"].as_u64().unwrap() as usize
+            "brief" | "query" | "direction" => v.as_str().is_some_and(|s| s.encode_utf16().count() <= prop["maxLength"].as_u64().unwrap() as usize
                 && (key == "query" || (!s.trim().is_empty() && !s.contains("<<<")))),
             _ => prop["enum"].as_array().is_some_and(|choices| choices.contains(v)),
         }
@@ -325,6 +330,22 @@ mod tests {
         fn emit(&self, event: &str, payload: Value) {
             assert_eq!(event, "director-tool-request");
             self.0.send(payload).unwrap();
+        }
+    }
+
+    #[test]
+    fn only_new_plans_accept_bounded_design_context() {
+        for project in [false, true] {
+            for name in ["studio_plan", "studio_build"] {
+                assert!(valid(project, name, &json!({})));
+                assert!(valid(project, name, &json!({"direction":"Keep the six-frame lift."})));
+                assert!(valid(project, name, &json!({"engine":"Unity","direction":"🌀".repeat(600)})));
+                for bad in [json!("🌀".repeat(601)),json!(" "),json!({"role":"code"}),json!("<<<STUDIO>>>"),json!(null)] {
+                    assert!(!valid(project, name, &json!({"direction":bad})));
+                }
+            }
+            assert!(!valid(project, "studio_engine", &json!({"engine":"Unity","direction":"extra field"})));
+            assert!(!valid(project, "studio_resume", &json!({"direction":"extra field"})));
         }
     }
 

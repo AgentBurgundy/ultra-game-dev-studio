@@ -16,6 +16,7 @@ import {useEffect, useRef, useState, type CSSProperties} from 'react';
 import {Icon, ICONS, usd} from './kit';
 import {Markdown} from './markdown';
 import {PermCard} from './panels';
+import {WorkerApprovalButton} from './WorkerApprovals';
 import {Portrait} from './pixel';
 import {cinematicIds} from './cinematicRoles';
 import {ROLES, ENGINES, advisory, suggest, compileBrief, roleOf, isActive, type Profile, type Job, type Spec} from './specialists';
@@ -278,6 +279,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
        {!planning&&<><div className="job-meta">{pill(selected)} <span>{selected.approvals.length?'Waiting for your decision':isActive(selected)?'Working on the assignment':selected.status==='review'?'Agent report below':selected.activity}</span></div>
        <h3>{taskTitle(selected)}</h3></>}
        {selected.warnings.map(w=><p className="advisory" key={w}>{jobWarning(w)}</p>)}
+       {!planning&&!!selected.approvals.length&&<WorkerApprovalButton/>}
        {!planning&&selected.approvals.map(p=><PermCard key={p.requestId} perm={p} onRespond={(requestId,optionId)=>void command('answer_job',selected.id,{requestId,optionId})}/>)}
        {!planning&&isActive(selected)&&<button className="stop" onClick={()=>void command('cancel_job',selected.id)}>Stop task</button>}
        {selected.tree&&<ChangeReview key={'patch'+selected.id} job={selected} refresh={()=>{void board.refresh();refresh()}}/>}

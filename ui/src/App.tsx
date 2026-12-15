@@ -5,6 +5,7 @@ import {agentInput,noProseEnabled,previewRequest} from './noProse';
 import {Mark,Wordmark,Glyph} from './PixelBrand';
 import {Motion,Portrait,useStudioMotion} from './pixel';
 import {ApprovalBar} from './ApprovalBar';
+import {WorkerApprovals} from './WorkerApprovals';
 import {StudioUpdates} from './StudioUpdates';
 import {DirectorChat} from './DirectorChat';
 import {version as uiVersion} from '../package.json';
@@ -435,7 +436,8 @@ export default function App(){
     if(page==='chat'&&!conn&&online.length)setFocus(online[0].id);
     setTarget(file);setTab(page);
   }
-  return <Motion.Provider value={motion}><div className="app studio" data-motion={motion?'on':'off'} data-sidebar={sidebar.collapsed?'rail':'full'} data-focus={focusMode}>
+  return <Motion.Provider value={motion}><WorkerApprovals project={active} switching={switching} refresh={board.refresh}>
+  <div className="app studio" data-motion={motion?'on':'off'} data-sidebar={sidebar.collapsed?'rail':'full'} data-focus={focusMode}>
     <header className="topbar">
       <button className="wordline studio-brand" onClick={()=>setTab('director')} aria-label="Ultra Game Dev Studio">
         <Mark/><Wordmark/>{version&&<small className="ver" title={window.__STUDIO_LOCAL_REVISION__||undefined}>{window.__STUDIO_LOCAL_REVISION__?'Local':'v'+version}</small>}
@@ -552,5 +554,5 @@ export default function App(){
       setup={()=>setup.setOpen(true)} available={Object.keys(catalogs).length} scanning={scanning}
       preview={setup.preview} openTools={()=>navigate('post')}
       busy={switching||director.busy||pending||Object.values(channels).some(c=>c.busy)}/>}
-  </div></Motion.Provider>;
+  </div></WorkerApprovals></Motion.Provider>;
 }

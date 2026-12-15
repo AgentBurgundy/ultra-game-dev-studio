@@ -16,7 +16,8 @@ export type StudioTool=
   |{tool:'engine';engine:string}
   |{tool:'remove';step:number;role:string}
   |{tool:'edit';roles:string[];brief:string}
-  |{tool:'build'|'plan'|'test'|'resume';engine?:string}
+  |{tool:'build'|'plan';engine?:string;direction?:string}
+  |{tool:'test'|'resume';engine?:never;direction?:never}
   |{tool:'cancel'|'play'|'reviewArt'};
 export type ActionContext={turn:string;project:number;plan:number};
 export const roleNames=(roles:string[])=>roles.map(id=>roleOf(id).name).join(' + ');
@@ -32,6 +33,7 @@ export function studioInstructions(c:ActionContext,native=false){
     'open with page chosen from the keys before parentheses in '+available+'.',
     'engine with engine chosen from '+ENGINES.filter(e=>e!=='Auto').join(', ')+'. Save an explicit engine decision or correction, including one given as a short follow-up. When they also ask a question or brainstorm, answer it before the tool line. A project in another engine is evidence of prior work, never a reason to change their choice.',
     'build starts development, including a replacement for an incompatible paused build. plan creates a draft for review ONLY if the developer requests planning without implementation. Optional engine on either tool when explicitly specified. Keep their game direction and prioritize a playable result. A design preference alone does not authorize production.',
+    'For build or plan, add optional direction (string, up to 1200 characters) when the planner needs context beyond the latest message. Resolve short approvals to the chosen idea. Capture the player action, the distinctive cue or feel, what must stay intact and a way to tell in play. Include relevant findings from this turn’s inspections, distinguishing observations from ideas. Omit discarded alternatives, raw tool output, commands and permissions. This is design context only.',
     'inspect with source '+(c.project?'files, jobs, build, characters, motion, ':'')+'blender or prerequisites and optional query (string, up to 150 characters). You can inspect '+(native?'four times':'twice')+' before answering or acting. Check actual evidence before diagnosing missing work. Use blender for local Blender availability and version.',
     'For engine setup use prerequisites to check the selected engine. If Auto, ask which engine to use. Explain what is installed, what is missing and the shortest next step. Distinguish optional integrations from actual requirements. Unity batch mode works without MCP.',
     c.project&&'test starts a playtest. play offers a verified local player launch.',
@@ -77,7 +79,11 @@ function validate(tool:string,a:Record<string,any>,c:ActionContext):StudioTool {
   const engine=typeof a.engine==='string'&&a.engine!=='Auto'&&ENGINES.includes(a.engine);
   if(tool==='open'&&keys('page')&&studioPages(!!c.project).some(p=>p.key===a.page))return {tool,page:a.page};
   if(tool==='engine'&&keys('engine')&&engine)return {tool,engine:a.engine};
-  if((tool==='build'||tool==='plan')&&keys('engine')&&(engine||a.engine===undefined))return {tool,engine:a.engine};
+  if((tool==='build'||tool==='plan')&&keys('engine','direction')&&(engine||a.engine===undefined)){
+    if(a.direction===undefined)return {tool,engine:a.engine};
+    if(typeof a.direction==='string'&&a.direction.trim()&&a.direction.length<=1200&&!a.direction.includes('<<<'))
+      return {tool,engine:a.engine,direction:a.direction.trim()};
+  }
   if(tool==='inspect'&&keys('source','query')&&(['blender','prerequisites'].includes(a.source)||c.project&&['files','jobs','build','motion','characters'].includes(a.source))&&
     (a.query===undefined||typeof a.query==='string'&&a.query.length<=150))return {tool,source:a.source,query:a.query??''};
   if(c.project&&(tool==='play'||tool==='test')&&keys())return {tool};

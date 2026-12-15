@@ -145,6 +145,7 @@ function desktopProviders():never{
 
 const adapters=new Map<number,{path:string;acp:boolean}>();
 const engineModes=new Map<number,Policy>();
+const autoApproval=new Set<number>();
 const modeFor=(id:number)=>engineModes.get(id)??'auto';
 const handlers: Record<string, (args: any) => any> = {
   check_studio_update: async () => null,
@@ -184,6 +185,12 @@ const handlers: Record<string, (args: any) => any> = {
   launch_latest:()=>true,
   open_game_folder:()=>true,
   list_jobs:({projectId})=>structuredClone(jobs.filter(j=>j.spec.project_id===projectId)),
+  worker_auto_approve:({projectId})=>autoApproval.has(projectId),
+  set_worker_auto_approve:({projectId,enabled})=>{
+    if(!projects.some(p=>p.id===projectId))throw Error('This project is no longer available.');
+    if(enabled)autoApproval.add(projectId);else autoApproval.delete(projectId);
+    return autoApproval.has(projectId);
+  },
   background_approvals:({projectId})=>jobs.filter(j=>j.spec.project_id!==projectId&&!j.ended&&j.approvals.length)
     .map(j=>({id:j.id,project:j.spec.project_id,role:j.spec.role,agent:j.spec.agent,approvals:j.approvals})),
   start_job:({spec}:{spec:Spec})=>{
@@ -206,7 +213,7 @@ const handlers: Record<string, (args: any) => any> = {
   saved_ollama:()=>null,
   configure_ollama:desktopProviders,
   provider_guide:desktopProviders,
-  remove_projects:({ids})=>{for(const id of ids){const i=projects.findIndex(p=>p.id===id);if(i!==-1)projects.splice(i,1)}},
+  remove_projects:({ids})=>{for(const id of ids){autoApproval.delete(id);const i=projects.findIndex(p=>p.id===id);if(i!==-1)projects.splice(i,1)}},
   probe_agent: async ({ id }: any) => ({ id, ok: true, detail: 'initialize ok (mock)' }),
   list_projects: async () => projects,
   create_project: async ({ name, path }: any) => ({ id: Date.now(), name, path }),

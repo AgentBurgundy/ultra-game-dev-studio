@@ -1,5 +1,10 @@
 // node --experimental-strip-types --test harness/director.test.mjs
 import './director-tools.mjs';
+import './director-handoff.test.mjs';
+import './game-landmarks.test.mjs';
+import './specialist-handoffs.test.mjs';
+import './qa-baseline.test.mjs';
+import './play-direction.test.mjs';
 import './director-recovery.mjs';
 import './quick-find-cases.mjs';
 import './markdown-cases.mjs';
