@@ -67,7 +67,11 @@ pub fn need(role:&str,goal:&str,scope:&str)->Need {
     if render && !contains_any(&goal,&["no render","no graphics","without render","headless","no viewport"]){
         return Need::Render
     }
-    if content || matches!(role,"world"|"technical-art"|"interface"|"animation"|"rigging"|"cinematic-animation"|"cinematic-engineering")||
+    // Source and batch-tool specialists can work before the project has
+    // an imported level. Explicit live work still gets an editor lease.
+    let source_only=path.split(',').map(str::trim).all(|p|p.starts_with("source/")||p.starts_with("tools/unreal/"));
+    if content || (!source_only&&matches!(role,"interface"|"technical-art"|"animation"|"rigging"))||
+        matches!(role,"world"|"cinematic-animation"|"cinematic-engineering")||
         contains_any(&goal,&["blueprint",".uasset",".umap","control rig","mcp","editor tools","pcg graph",
             "sequencer","unreal editor","place actors","author level","import mesh","import asset"]){
         return Need::Edit

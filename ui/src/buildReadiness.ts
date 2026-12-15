@@ -3,6 +3,7 @@ import type {Assignment} from './staffing.ts';
 import type {Job} from './specialists.ts';
 import {requestedEngine,unityEngine} from './planning.ts';
 import {blockedReason,stepName,unityPlanIssue} from './workflow.ts';
+import {unrealSourceWork} from './unrealDelivery.ts';
 
 export type UnrealInstall={version:string;editor:string;uat?:string};
 
@@ -75,13 +76,17 @@ export function blockedBuild(items:Assignment[],children:(Job|undefined)[]){
     return job&&reason?[{job,item:items[i],reason}]:[];
   });
   if(!blocked.length)return '';
-  const describe=(b:typeof blocked[number])=>stepName(b.item)+' #'+b.job.id+' reported “'+b.reason.slice(0,280)+'”';
-  const integration=blocked.find(b=>b.item.integration);
-  const first=blocked[0];
+  const describe=(b:typeof blocked[number])=>{
+    const reason=b.reason.replace(/`/g,'');
+    const limit=blocked.length>1?150:280;
+    const summary=reason.length>limit?reason.slice(0,limit).replace(/\s+\S*$/,'')+'…':reason;
+    return stepName(b.item)+' #'+b.job.id+' reported “'+summary+'”';
+  };
+  const source=items.some(t=>t.integration)&&blocked.some(b=>unrealSourceWork(b.job.spec.engine,b.item.role,b.item.scope));
   return [
     blocked.length===1?'One assignment is blocked.':blocked.length+' assignments are blocked.',
-    describe(first),
-    integration&&integration!==first?describe(integration):'',
-    'Resolve the blocked assignments before playtesting.',
+    ...blocked.map(describe),
+    source?'Continue build retries the blocked work against the saved files. Integration checks imported assets and playback before QA.':
+      'Review each assignment in Edit & retry. Playtesting waits for the required work.',
   ].filter(Boolean).join(' ');
 }

@@ -28,6 +28,16 @@
 .step-revision{white-space:pre-wrap}
 .step-feedback textarea{display:block;width:100%;resize:vertical;min-height:64px;margin:7px 0;padding:9px 10px;border-radius:7px;background:#110f1c;border:1px solid #594774;font:400 13px/1.45 var(--sans);color:#f5efff}
 .step-feedback small{display:block;color:#c6bdd9;font-size:12px}
+.step-feedback .retry-context{overflow-wrap:anywhere;font-size:13px;line-height:1.45;border-bottom:1px solid #49385f;padding-bottom:10px;margin-bottom:10px}
+.retry-context b{color:#ffc685}
+.retry-context p{margin:4px 0 8px;white-space:pre-wrap}
+.step-feedback .hud-options,.step-feedback .module-edit{display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
+.step-feedback .hud-options small{flex:1 1 185px}
+.studio .step-feedback button.use-native-hud{width:auto;min-height:30px;padding:5px 10px;font-size:12px}
+.step-feedback .module-edit{cursor:pointer;font-size:12px}
+.step-feedback .module-edit input{width:16px;height:16px;accent-color:#aa8cee;margin:0}
+.step-feedback .module-edit span{min-width:0;flex:1}
+.step-feedback .module-edit code{display:block;color:#c6bdd9;font-weight:400}
 .step-feedback p[role=alert]{color:#ffbc9f;font-size:12px}
 .step-feedback footer{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:10px}
 .studio .step-feedback footer button{width:auto;min-height:32px;height:auto;padding:6px 12px;font-size:12px}

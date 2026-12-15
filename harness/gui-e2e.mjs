@@ -1019,6 +1019,81 @@ async function compareAssets(choose) {
   }
 }
 
+async function recoverUnrealHud(choose,engine,mode,openEngineControls) {
+  // Only a mock module in this run's isolated folder. No .uproject or editor.
+  const root=join(artifacts,'HUD recovery');
+  const modulePath='Source/Sky/Sky.Build.cs';
+  const originalRules='// Fixture module rules\n';
+  const scope='Source/Sky/UI,Source/Sky/Tests/HUD';
+  mkdirSync(join(root,'Source/Sky/UI'),{recursive:true});
+  writeFileSync(join(root,modulePath),originalRules);
+  writeFileSync(join(root,'Source/Sky/UI/SkyHUD.h'),'// Existing HUD\n');
+  await newGame();
+  await openProjectFolder();
+  await typeInto('.modal [data-field="folder"]',root);
+  await clickText('.modalactions .btn','Create project');
+  await waitFor('!document.querySelector(".modal") && document.querySelector(".projcard.active .projname")?.textContent==="HUD recovery"');
+  await choose(engine,'Unreal');
+  await openEngineControls();
+  await choose(mode,'headless');
+
+  const original=readFileSync(agentConfig,'utf8');
+  const from=readAgentLog().length;
+  const assignments=()=>readAgentLog().slice(from).filter(e=>e.method==='session/prompt')
+    .map(e=>e.params.prompt[0].text).filter(text=>text.startsWith('Role - '));
+  const step='.build-step[data-slot="0"]';
+  const grant='.step-feedback .module-edit input';
+  const edit=async previous=>{
+    await waitFor('document.querySelector(".build-head [role=status]")?.textContent==="Paused" && '+
+      '!!document.querySelector('+q(step+' em[data-state="Blocked"]')+') && '+
+      '!!document.querySelector('+q(step+' .edit-step:enabled')+') && '+
+      'document.querySelector('+q(step+' .step-info')+')?.textContent.match(/Task #([0-9]+)/)?.[1] !== '+q(previous),
+      {label:'blocked Unreal interface task'});
+    await click(step+' .edit-step');
+    await waitFor('!!document.querySelector('+q(grant)+')',{label:'optional module edit for existing Sky module'});
+    const id=(await textOf('.step-feedback .retry-context b')).match(/#(\d+)/)[1];
+    check('task #'+id+' asks before expanding the UI scope',await textOf('.step-feedback .module-edit code')===modulePath &&
+      await evalJs('!document.querySelector('+q(grant)+').checked'));
+    return id;
+  };
+  try {
+    // The fake UI designer stays blocked after every retry so QA never runs.
+    writeFileSync(agentConfig,JSON.stringify({...JSON.parse(original),turnReplies:[{tool:'build',engine:'Unreal'}],
+      teamReplies:{Director:JSON.stringify({tasks:[{role:'interface',scope,goal:'Update the native HUD and tests. Files only, no editor.'}]}),
+        'UI designer':'BLOCKED: The UI module dependency is outside the assigned folders.'}}));
+    await typeInto(directorInput,'Implement the Unreal HUD update. Code only, no editor.');
+    await pressEnter();
+    const first=await edit('');
+    await click(grant);
+    await waitFor('document.querySelector('+q(grant)+').checked');
+    await click('.step-feedback .use-native-hud');
+    await waitFor('document.querySelector(".step-feedback textarea").value.startsWith("Keep the native HUD")');
+    check('choosing the native HUD clears module access without dispatching a retry',
+      await evalJs('!document.querySelector('+q(grant)+').checked') && assignments().length===2);
+    await evalJs('document.querySelector(".step-feedback").scrollIntoView({block:"center",behavior:"instant"})');
+    await shot('18-native-hud-recovery');
+    await click('.step-feedback .apply-revision');
+    const second=await edit(first);
+    const native=assignments().at(-1);
+    const allowed=paths=>'Only edit these project-relative files or subtrees - '+paths+'.';
+    check('the native HUD retry keeps the original UI and test folders',
+      native.includes('Retry of task #'+first+'.') && native.includes('Keep the native HUD') && native.includes(allowed(scope)));
+    await click(grant);
+    await clearAndType('.step-feedback textarea','Check the required built-in widget dependencies.');
+    await click('.step-feedback .apply-revision');
+    await edit(second);
+    const prompts=assignments(),widget=prompts.at(-1);
+    check('only the explicitly approved retry receives the matching module file and QA stays queued',
+      prompts.length===4 && prompts.slice(1).every(p=>p.startsWith('Role - UI designer ')) &&
+      widget.includes('Retry of task #'+second+'.') && widget.includes(allowed(scope+','+modulePath)) &&
+      widget.includes('Check the required built-in widget dependencies.') &&
+      readFileSync(join(root,modulePath),'utf8')===originalRules);
+    await click('.step-feedback .discard-revision');
+  } finally {
+    writeFileSync(agentConfig,original);
+  }
+}
+
 const appOutput = [];
 let child = null;
 let childExit = null;
@@ -1798,7 +1873,10 @@ const run = async () => {
   // 17. Compare generated meshes in isolation, then import one and rig it.
   await compareAssets(choose);
 
-  // 18. the window must be clean
+  // 18. Recover a blocked native HUD in a disposable, files-only project.
+  await recoverUnrealHud(choose,engine,mode,openEngineControls);
+
+  // 19. the window must be clean
   const problems = consoleErrors.concat(exceptions);
   check('no console errors or uncaught exceptions', problems.length === 0, problems.join(' | ').slice(0, 400));
 };

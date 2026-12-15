@@ -2,6 +2,7 @@ import type {Job} from './specialists';
 import type {Step} from './workflow';
 import {cinematicIds} from './cinematicRoles.ts';
 import {commandText} from './commands.ts';
+import {unrealSourceWork} from './unrealDelivery.ts';
 
 // A staffing request can only select known production tasks. No model reply,
 // past conversation or project file can supply a command, path or permission.
@@ -89,12 +90,13 @@ export function withStaff(base:Assignment[],plan:Job,staff:Staff|undefined,is3d:
       if(character&&!reuseActors)for(const role of motionRoles)wanted.add(role);
     }
   }
-  if(is3d&&playable&&!reuseActors)for(const t of base)if(motionRoles.includes(t.role))wanted.add(t.role);
+  if(is3d&&playable&&!reuseActors)for(const t of base)
+    if(motionRoles.includes(t.role)&&!unrealSourceWork(plan.spec.engine,t.role,t.scope))wanted.add(t.role);
   if(!is3d)for(const role of [...modelRoles,...motionRoles,'materials','post-process'])wanted.delete(role);
   if(!reuseActors){
     if(wanted.has('technical-art'))wanted.add('animation');
     if(wanted.has('animation'))wanted.add('rigging');
-    if(wanted.has('rigging'))wanted.add('character-3d');
+    if(wanted.has('rigging')&&!base.some(t=>t.role==='rigging'&&unrealSourceWork(plan.spec.engine,t.role,t.scope)))wanted.add('character-3d');
   }
   if(!wanted.size)return base;
   const models=base.filter(t=>t.role==='model-3d');

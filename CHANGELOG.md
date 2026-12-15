@@ -8,6 +8,8 @@ All notable changes to Ultra Game Dev Studio. The format follows
 
 ### Fixed
 
+- Unreal builds now list every blocked assignment. **Continue build** rechecks native rigging and animation source files and import tools. Integration handles shared imports and playback checks before QA.
+- Unreal UI designers can keep a native HUD. **Edit & retry** can also authorize the matching module file for a single attempt when a widget needs a dependency.
 - A bare pass from QA, an outdated Unity player or missing capture evidence can no longer verify an update. Studio reports the missing checks in the Director.
 - Production checks inspect actual GLB vertices, skin weights and keyframes across the delivery. They flag broken exports, static tracks, unreadable Unity clips and blank sprite sheets.
 - The Director recognizes conversational animation requests and schedules an Animator on the existing rig. Studio checks the delivered files and Unity player before sending the update to QA.

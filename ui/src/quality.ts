@@ -1,4 +1,5 @@
 import type {Job} from './specialists';
+import {motionPrinciples} from './motionDirection.ts';
 
 export const motionCheck='Motion check required. Include Motion: input to first visible reaction, contact, interruption and recovery with timings or frame numbers. Capture at least three distinct frames from the SAME action in chronological order (load, contact, recovery). Check at normal and quarter speed. Periodic unrelated screenshots alone cannot establish motion.';
 export const artCheck='Art check required. Include Art: identify the actual runtime asset, compare silhouette and facing at normal camera size to its reference, and check joints, shading and readability against the busiest background. Report visible substitutions.';
@@ -41,14 +42,21 @@ export const integrationCheck='Before handoff run a short internal playtest. Com
 
 // Keep the specialist's acceptance test close to its actual task. Only send
 // the checks that apply to its engine, assignment and intended player action.
-export function craftCheck(role:string,engine:string,goal:string,design:string){
+export function craftCheck(role:string,engine:string,goal:string,design:string,sourceWork=false){
+  // A source or import task precedes the serialized Unreal editor pass.
+  // Runtime acceptance checks remain on integration and independent QA.
+  if(sourceWork){
+    if(role==='rigging')return 'Check the available source hierarchy, bone references, bind transforms and socket offsets against the mapping. Test skin weights, joint limits and attachment alignment in stress poses with available source tools. Report the largest measured errors, remaining deformation risks and checks requiring the imported skeleton.';
+    if(role==='animation')return motionPrinciples+'\nCheck source track names, skeleton compatibility, sample ranges, state changes and event ordering where available. Compare contact, drift and blend continuity before and after. Give integration one concrete transition to verify.';
+    if(role==='technical-art')return 'Validate available input files, dependencies, native binding signatures, import options and target paths as applicable. Check for conflicting names or destructive replacement and document a safe rerun.';
+  }
   const context=goal+' '+design;
   const moving=['rigging','animation','technical-art'].includes(role);
   const visual=moving||['model-3d','character-3d','environment-3d'].includes(role);
   const platform=visual&&(
     engine.startsWith('Unity')?'Confirm the project’s scale, import axes and avatar mode. Match the prefab hierarchy and existing GUIDs. Verify bindings against the imported asset. A preview in the authoring tool cannot prove Unity playback.':
     engine==='three.js'?'Test with the installed loader. Check world bounds and node names after loading. For animation use the actual skinned root and sample the mixer at start, contact and recovery. Check clip names and dispose temporary resources.':
-    engine==='Unreal'?'Check centimeter scale and Z up, Interchange orientation, pivots and skeleton bindings in the actual Unreal level. Verify asset paths and playback in PIE and the packaged game.':
+    engine==='Unreal'?'Check centimeter scale and Z up, Interchange orientation, pivots and skeleton bindings against the available assets. Check the actual level and playback where available. Unless explicitly assigned here, hand off any checks needing an imported level or packaged game to integration.':
     engine==='Roblox'?'Check part scale in studs and attachment orientation. Verify compatibility with the actual Motor6D or Bone hierarchy. Keep local exports distinct from published asset IDs.':'');
   const experiments:string[]=[];
   if(['code','animation','technical-art','review','world'].includes(role)){

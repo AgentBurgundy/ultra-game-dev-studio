@@ -356,6 +356,177 @@ async function revisionScenario(complete){
   for(const i of [0,3])assert.equal(next.links[items[i].slot],saved[items[i].slot]);
 }
 
+async function unrealHudRetryScenario(){
+  storage.clear();
+  const demo={...project,name:'Sky',path:'/games/sky'};
+  const scope='Source/Sky/UI,Source/Sky/Tests/HUD';
+  const rules='Source/Sky/Sky.Build.cs',foreign='Source/Other/Other.Build.cs',hud='Source/Sky/UI/SkyHUD.cpp';
+  const tasks=[
+    {role:'interface',goal:'Implement the HUD and its tests.',scope},
+    {role:'code',goal:'Integrate the HUD and package the game.',scope:'Source/Sky,Builds',dependsOn:[1]},
+  ];
+  const plan={...job,started:5,models:[],spec:{...job.spec,project_id:demo.id,engine:'Unreal',model:null,prompt:'Build the HUD.'},
+    reply:JSON.stringify({tasks})};
+  const reason='UMG is missing from '+rules+', which is outside my assigned scope.';
+  const result=(id,spec,reply)=>({id,spec,reply,status:'review',started:10,ended:20,models:[],warnings:[],approvals:[]});
+  const rows=[result(43,{...plan.spec,...tasks[0]},'BLOCKED: '+reason),plan],sent=[];
+  storage.set('run-plan-14-42-5',JSON.stringify({linked:true,links:{0:43},staff:{automatic:false,roles:[]},ui:true,post:false}));
+  const local={profile:{engine:'Unreal',markers:['Sky.uproject'],checks:[]},entries:[
+    {kind:'Project',path:'Sky.uproject',bytes:125},
+    ...[rules,foreign].map(path=>({kind:'Script',path,bytes:96,modified:1})),
+  ]};
+  const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
+    sent.push(spec);
+    assert.ok(sent.length<=5,'a missing HUD must not trigger an automatic retry');
+    let report='Verified.';
+    if(spec.role==='interface'){
+      if(sent.length===1)report='BLOCKED: '+reason;
+      else if(sent.length===2)local.entries.find(f=>f.path===rules).modified=15;
+      else local.entries.push({path:hud,kind:'Script',bytes:432,modified:15});
+    }
+    const child=result(43+sent.length,spec,report);
+    rows.unshift(child);return child;
+  }};
+  globalThis.window={__TAURI__:{core:{invoke:async cmd=>{
+    if(cmd==='inspect_game')return local;
+    if(cmd==='latest_build')return {kind:'Windows',path:'Builds/Windows/Sky.exe'};
+    throw Error(cmd);
+  }}}};
+  let team;
+  function Team(){
+    team=useBuilds(demo,board,local,[{id:'p',name:'Demo',installed:true,auth:'signed in'}],{current:{}});
+    return null;
+  }
+  render(<Team/>);
+  const slot=team.steps(plan,team.get(plan)).find(t=>t.role==='interface').slot;
+  const feedback='Retry the HUD and verify the result.';
+  async function retry(approval){
+    await team.revise(plan,slot,feedback,approval);
+    const run=team.get(plan);
+    for(let i=0;run.active&&i<100;i++)await new Promise(resolve=>setTimeout(resolve,5));
+    assert.equal(run.active,false);
+    return run;
+  }
+  function checkScope(spec,expected){
+    assert.equal(spec.scope,expected);
+    assert.ok(spec.prompt.includes('Only edit these project-relative files or subtrees - '+expected+'.'));
+  }
+  assert.equal(team.paused?.id,plan.id);
+  assert.ok(team.get(plan).issue.includes(reason));
+  assert.equal(sent.length,0);
+  const blocked=await retry();
+  assert.deepEqual(sent.map(s=>s.role),['interface'],blocked.issue);
+  checkScope(sent[0],scope);
+  assert.match(sent[0].prompt,/Retry of task #43/);
+  assert.match(sent[0].prompt,/Stay within the listed scope/);
+  assert.ok(sent[0].prompt.includes(JSON.stringify({diagnostic:reason,files:[]})));
+  assert.match(sent[0].prompt,/AHUD::DrawHUD.*UCanvas/);
+
+  // The old approval is stale. Even another existing module is outside this assignment.
+  const current=blocked.links[slot];
+  assert.equal(current,44);
+  for(const approval of [{job:43,path:rules},{job:current,path:foreign}]){
+    await assert.rejects(team.revise(plan,slot,feedback,approval),/blocked UI task or module file changed/i);
+    assert.equal(team.get(plan).links[slot],current);
+    assert.equal(team.get(plan).active,false);
+    assert.equal(sent.length,1);
+  }
+  const missing=await retry({job:current,path:rules});
+  checkScope(sent[1],scope+','+rules);
+  assert.match(sent[1].prompt,/Retry of task #44/);
+  assert.ok(sent[1].prompt.includes('For this attempt only, the developer also allowed '+rules));
+  assert.deepEqual(sent.map(s=>s.role),['interface','interface'],'a module edit alone cannot unblock Integration');
+  assert.equal(missing.complete,false);
+  assert.ok(missing.missing?.[missing.links[slot]]?.includes(scope+'.'),missing.issue);
+
+  team.begin(plan); // Continue must also discard the previous one-shot grant.
+  const finished=team.get(plan);
+  for(let i=0;finished.active&&i<100;i++)await new Promise(resolve=>setTimeout(resolve,5));
+  checkScope(sent[2],scope);
+  assert.match(sent[2].prompt,/Retry of task #45/);
+  assert.deepEqual(sent.map(s=>s.role),['interface','interface','interface','code','review'],finished.issue);
+  assert.ok(sent[3].prompt.includes(hud),'Integration receives the real HUD implementation');
+  assert.match(sent[3].prompt,/rerun the HUD automation suite/);
+  assert.equal(finished.complete,true,finished.issue);
+}
+
+async function unrealSourceRetryScenario(){
+  storage.clear();
+  const demo={...project,name:'Sky',path:'/games/sky'};
+  const tasks=[
+    {role:'rigging',goal:'Implement skeletal import, joint mapping and rig tests.',scope:'Tools/Unreal/Import,Source/Sky/Rigging,Source/Sky/Tests/Rigging'},
+    {role:'interface',goal:'Implement the native HUD and its tests.',scope:'Source/Sky/UI,Source/Sky/Tests/HUD'},
+    {role:'animation',goal:'Build the locomotion solver and import motion sequences.',scope:'Tools/Unreal/Motion,Source/Sky/Motion',dependsOn:[1]},
+    // Integration must discover the rig importer through the animation dependency.
+    {role:'code',goal:'Integrate the game and package it for desktop.',scope:'Source/Sky,Content,Builds',dependsOn:[2,3]},
+    {role:'review',goal:'Test the packaged game.',scope:'',dependsOn:[4]},
+  ];
+  const plan={...job,started:5,models:[],spec:{...job.spec,project_id:demo.id,engine:'Unreal',model:null,prompt:'Continue building Sky.'},
+    reply:JSON.stringify({tasks})};
+  const result=(id,spec,reply)=>({id,spec,reply,status:'review',started:10,ended:20,models:[],warnings:[],approvals:[]});
+  const rows=[result(44,{...plan.spec,...tasks[1]},'BLOCKED: The HUD needs a fresh module build.'),
+    result(43,{...plan.spec,...tasks[0]},'Remaining risk: attachment drift during recovery.\n**BLOCKED: Unreal playback verification.** Temporary level. Serial import remains pending integration.'),plan];
+  storage.set('run-plan-14-42-5',JSON.stringify({linked:true,links:{0:43,1:44},staff:{automatic:false,roles:[]},ui:false,post:false}));
+  const local={profile:{engine:'Unreal',markers:['Sky.uproject'],checks:[]},entries:[
+    {path:'Sky.uproject',kind:'Project',bytes:680},{path:'Source/Sky/Sky.Build.cs',kind:'Script',bytes:924},
+  ]};
+  const files={
+    rigging:['Tools/Unreal/Import/import_skeleton.py','Source/Sky/Rigging/SkyRigSolver.cpp','Source/Sky/Tests/Rigging/SkyRigTests.cpp'],
+    interface:['Source/Sky/UI/SkyHUD.cpp','Source/Sky/Tests/HUD/SkyHUDTests.cpp'],
+    animation:['Tools/Unreal/Motion/import_motion.py','Source/Sky/Motion/SkyMotionSolver.cpp'],
+  };
+  const sent=[];
+  const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
+    sent.push(spec);
+    assert.ok(sent.length<=6,'only Integration should repeat after a missing package');
+    for(const path of files[spec.role]??[])local.entries.push({path,kind:'Script',bytes:2048,modified:15});
+    const child=result(44+sent.length,spec,'Checks passed.');
+    rows.unshift(child);return child;
+  }};
+  let packaged=null,team;
+  globalThis.window={__TAURI__:{core:{invoke:async cmd=>{
+    if(cmd==='inspect_game')return local;
+    if(cmd==='unreal_installations')return [];
+    if(cmd==='latest_build')return packaged;
+    throw Error(cmd);
+  }}}};
+  function Team(){
+    team=useBuilds(demo,board,local,[{id:'p',name:'Demo',installed:true,auth:'signed in'}],{current:{}});
+    return null;
+  }
+  async function resume(){
+    team.begin(plan);
+    const run=team.get(plan);
+    for(let i=0;run.active&&i<100;i++)await new Promise(resolve=>setTimeout(resolve,5));
+    assert.equal(run.active,false);
+    return run;
+  }
+  render(<Team/>);
+  assert.equal(team.paused?.id,plan.id);
+  assert.match(team.get(plan).issue,/2 assignments are blocked/);
+  assert.deepEqual(team.steps(plan,team.get(plan)).find(t=>t.integration).dependsOn,[2,3]);
+  assert.equal(sent.length,0);
+  const waiting=await resume();
+  assert.deepEqual(sent.map(s=>s.role),['rigging','interface','animation','code'],waiting.issue);
+  assert.match(sent[0].prompt,/Retry of task #43/);
+  assert.match(sent[1].prompt,/Retry of task #44/);
+  for(const spec of [sent[0],sent[2]])assert.doesNotMatch(spec.prompt,/Deliver a self-contained \.glb|Export the supplied skinned character/);
+  const integration=sent[3].prompt;
+  for(const path of [...files.rigging,...files.animation].filter(path=>!path.includes('/Tests/')))assert.ok(integration.includes(path),path);
+  assert.match(integration,/Verify imported assets and Unreal playback/);
+  assert.match(integration,/attachment drift/);
+  assert.match(integration,/\bPIE\b/);
+  assert.doesNotMatch(integration,/Use the final animated GLBs/);
+  assert.equal(waiting.complete,false);
+  assert.match(waiting.issue,/packaged Unreal game/);
+  packaged={kind:'Windows',path:'Builds/Windows/Sky.exe'};
+  const finished=await resume();
+  assert.deepEqual(sent.map(s=>s.role),['rigging','interface','animation','code','code','review'],finished.issue);
+  assert.equal(finished.complete,true,finished.issue);
+  assert.ok(sent.at(-1).prompt.includes(packaged.path));
+  assert.match(sent.at(-1).prompt,/attachment drift/);
+}
+
 async function draftAmendmentScenario(){
   storage.clear();
   const local={...index,entries:[],profile:{engine:'Unreal',markers:[],checks:[]}};
@@ -716,6 +887,8 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   await draftAmendmentScenario();
   for(const mode of ['upgrade','restart','auto','stale','damaged','partial','repeat'])await rigScenario(mode);
   for(const complete of [false,true])await revisionScenario(complete);
+  await unrealHudRetryScenario();
+  await unrealSourceRetryScenario();
   for(const recovery of ['build','resume',undefined])await readinessScenario(recovery);
   const tasks=[{role:'review',scope:'',goal:'Check the level.'}];
   const library=motionPacks[0];

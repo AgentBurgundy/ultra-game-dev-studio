@@ -166,6 +166,10 @@ You can edit queued work and retry running or finished assignments, even after t
 
 Expand **Show assignments** and look for **Blocked** or **Missing output**. Each blocked assignment shows its reason. Studio waits for prerequisite work before starting the Playtester. For a compatible plan, fix the missing input or edit the responsible task before continuing.
 
+For a blocked Unreal UI task with native source folders, open **Edit & retry**. **Use native HUD** fills in a request to keep the C++ HUD and send any outstanding build and test checks to integration. Review the text before submitting. If the design requires widgets, you can instead allow edits to the matching module’s existing `.Build.cs` file for that attempt. Check the exact path first. **Continue build** keeps the original file scope. Neither choice marks the task complete or treats tests on an older binary as verification of new source.
+
+For Unreal rigging and motion work assigned to `Source` and `Tools/Unreal`, **Continue build** asks the specialists to recheck the saved implementation and import tools. Studio keeps the original assets in place. Integration receives the import scripts, source paths and unresolved checks. It owns the serial import, level setup, playback checks and packaging. Missing source files, failed assignments and missing packages still stop progress. The project index records file metadata for Unreal Python tools without running the scripts.
+
 If the plan put the game inside another project folder, use the draft button on the build card to prepare a replacement plan. Check the engine and review the draft before sending it. Drafting leaves the files and the existing job history intact.
 
 Unreal integration requires a root-level `.uproject` and a packaged game with cooked content. Studio checks local Unreal installations even in an empty project and supplies the discovered editor and packaging paths to the planner. QA receives the package path so it can check whether the player actually starts.

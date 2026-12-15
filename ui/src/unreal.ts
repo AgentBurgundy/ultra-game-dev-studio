@@ -1,5 +1,5 @@
 const native:Record<string,string>={
-  orchestrator:'Target a root .uproject and a playable native level. Use the existing engine version. For a new project prefer installed UE 5.9. Assign disjoint C++ or editor-script scopes. Serialize level and binary asset writes. Finish with native packaging, launch and gameplay QA.',
+  orchestrator:'Target a root .uproject and a playable native level. Use the existing engine version. For a new project prefer an installed version that meets the request. Assign disjoint C++ or editor-script scopes. Serialize level and binary asset writes. For a native HUD give the interface task the actual Source/<module>/UI paths, replacing <module> with the runtime module name. Leave GameMode HUDClass registration and shared module edits to integration. Choose UMG or CommonUI when requested or already used, and assign any necessary Content and source paths together. Finish with native packaging, launch and gameplay QA.',
   world:'Use World Partition only where justified. Author a deterministic PCG graph or placed actors with collision, navigation bounds, readable landmarks, streaming checks and a PlayerStart. Save only the new or assigned level.',
   code:'Match the project modules and GameMode. Reuse Enhanced Input, gameplay components and replication conventions. Verify default maps, possession, restart and packaging. Keep runtime code independent of editor Python.',
   'environment-3d':'Prepare modular meshes with cm scale, aligned pivots, collision and material slots. Validate Interchange imports in the actual level. Use instancing for repeated props.',
@@ -10,16 +10,29 @@ const native:Record<string,string>={
   materials:'Use parameterized material instances. Inspect the actual render path, shader cost, UV scale, mip response and normal orientation.',
   shaders:'Use materials, Niagara and pooled effects appropriate to the target. Bound overdraw and effect lifetime. Inspect gameplay captures and GPU cost.',
   'post-process':'Use the active Unreal camera, volumes and scalability settings. Check exposure stability, readability, TSR or pixel sampling, and frame time at target resolution.',
-  interface:'Bind UMG or CommonUI to real game state. Check DPI scaling, focus navigation, input mode and controller fallback.',
+  interface:'Follow the existing UI architecture. A native C++ HUD using AHUD::DrawHUD and UCanvas is valid in a source scope. Bind it to real game state and hand off the class, state API and input bindings for integration. Preserve existing or explicitly requested UMG or CommonUI widgets. Never add a widget dependency solely for validation. If the assignment needs files outside scope, name those paths and the missing deliverable. Check scaling, focus navigation, input mode and controller fallback.',
   audio:'Use existing MetaSounds or Sound Cues with attenuation, concurrency and mix checks.',
   performance:'Capture representative CPU and GPU timings. Prefer available PerfToolset, stat commands or an authorized Insights trace. Tie bottlenecks to assets and compare the same route before and after.',
   review:'Use Studio results first. Report Project automation, offscreen captures, PIE and packaged gameplay separately. The unreal-start.png frame shows startup without the HUD. Inspect it for scene composition only. Record the actual map, build path, real inputs, frame timing and retry only when verified. NullRHI cannot establish visual quality. A screenshot alone cannot prove gameplay.',
   'cinematic-director':'Use Sequencer, Level Sequences and CineCamera actors. Verify bindings, camera cuts, skip, cleanup and return to gameplay.'
 };
-export function unrealAdvice(role:string){
+const sourceTask:Record<string,string>={
+  rigging:'Reuse the assigned skeletal sources. Implement the scoped rig mapping, socket definitions or import setup. Hand off the actual source paths, expected skeleton and bone names, units and transforms.',
+  animation:'Reuse the assigned takes and skeleton. Implement the scoped animation bindings, import settings or native runtime logic. Hand off source paths, clip names, timing, root-motion policy and transition rules.',
+  'technical-art':'Use the supplied character and animation sources. Implement the assigned native bindings or import tools. Hand off input paths, target asset paths, execution order and an exact call example for integration.',
+};
+export function unrealAdvice(role:string,integration=false,sourceWork=false){
   const live='Prefer files and batch work. For live edits use only the verified Unreal MCP session Studio attaches. Never launch or close an editor yourself. When Tool Search is present discover via list_toolsets, describe_toolsets and describe_tools before call_tool. Use scoped changes with undo. Never purchase, publish, pull Fab assets, upload content or change source control without a separate request.';
   const build='Package with the matching RunUAT BuildCookRun using -build -cook -stage -pak -archive and an archive directory under Builds. Verify cooked maps, executable and Project automation report. No browser substitute.';
-  return ['Unreal Engine 5.',native[role]??'Respect Unreal content paths and existing assets. Work only in the assigned discipline.',
-    ['orchestrator','code'].includes(role)&&build,
+  const validate='Live Coding is optional. When unavailable, use a normal UnrealBuildTool compile of the matching target if permitted. If an active Live Coding session or editor lock prevents the build, leave the session intact. Check source, includes and API signatures, record the diagnostic and mark compilation and runtime checks unverified.';
+  return ['Unreal Engine 5.',sourceWork?sourceTask[role]:native[role]??'Respect Unreal content paths and existing assets. Work only in the assigned discipline.',
+    role==='orchestrator'&&'For native rigging, animation and technical art, separate source preparation from serial import. Give final integration the import tools, Content paths and level access needed to save and verify assets before independent QA. Preserve any specialist checks the developer explicitly requires.',
+    sourceWork&&'Distinguish existing files from intended Unreal asset paths. Unless explicitly assigned here, list serial import, saved Skeleton and Skeletal Mesh checks, level binding, PIE and packaged playback as pending integration. Leave shared editor writes to the assigned owner.',
+    ['interface','code'].includes(role)&&validate,
+    role==='interface'&&'If the assigned implementation is complete and integration owns the build, hand off the exact deferred checks. Reserve BLOCKED for a missing required deliverable, a real implementation failure or a check required by this assignment.',
+    integration&&'Own serial import and verification of the supplied assets. Run the assigned import steps, save and reopen the resulting assets, check saved Skeleton and Skeletal Mesh bindings where applicable, and verify the actual level references and playback. Report PIE and packaged results separately. Hand the tested package and any outstanding checks to independent QA.',
+    integration&&'For a native HUD verify the active GameMode HUDClass or the project’s equivalent registration. Compile the current sources and verify live state changes in the packaged player. If the required import or build is missing or cannot be refreshed, report BLOCKED with the exact failure.',
+    (role==='orchestrator'||integration)&&build,
+    role==='code'&&!integration&&'Verify your own module and assigned checks. Leave project-wide packaging and final playback to integration unless this task explicitly owns the build. Use the matching RunUAT BuildCookRun for an assigned package.',
     !['concept','branding','import','textures','review','narrative','storyboard'].includes(role)&&live].filter(Boolean).join(' ');
 }

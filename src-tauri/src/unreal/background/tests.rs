@@ -10,6 +10,17 @@ fn temp_root()->PathBuf {
 #[test]
 fn file_work_is_the_default_and_rendering_is_explicit() {
     assert_eq!(need("code","Fix a C++ constructor","Source/Game"),Need::Files);
+    let hud=r"Source\Sky\UI, Source/Sky/Tests/HUD,Source/Sky/Sky.Build.cs";
+    assert_eq!(need("interface","Build the native HUD and run its tests",hud),Need::Files);
+    assert_eq!(need("interface","Inspect the HUD with MCP",hud),Need::Edit);
+    assert_eq!(need("interface","Capture a gameplay screenshot",hud),Need::Render);
+    assert_eq!(need("interface","Bind menu states","Source/Sky/UI,Content/UI"),Need::Edit);
+    for role in ["rigging","animation","technical-art"]{
+        let scope="Tools/Unreal/Import,Source/Sky/Runtime,Source/Sky/Tests";
+        assert_eq!(need(role,"Prepare serial import for integration",scope),Need::Files);
+        assert_eq!(need(role,"Use MCP to inspect the skeleton",scope),Need::Edit);
+        assert_eq!(need(role,"Check poses","Content/Rigs"),Need::Edit);
+    }
     assert_eq!(need("performance","Check an allocation","Source/Game"),Need::Files);
     assert_eq!(need("code","Implement a blueprint","Content"),Need::Edit);
     assert_eq!(need("code","Fix the opening map",r"Content\Maps\Entry.umap"),Need::Edit);

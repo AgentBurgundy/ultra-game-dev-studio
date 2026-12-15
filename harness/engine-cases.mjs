@@ -3,12 +3,101 @@ import assert from 'node:assert/strict';
 import {managedEngine,allowsCheck,editorBlockReason,visualQA,nativeBuild} from '../ui/src/enginePolicy.ts';
 import {intent} from '../ui/src/design.ts';
 import {schedule,stepSpec,unityPlanIssue} from '../ui/src/workflow.ts';
-import {suggest} from '../ui/src/specialists.ts';
+import {compileBrief,suggest} from '../ui/src/specialists.ts';
 import {installMock} from '../ui/src/mock.ts';
 import {fixRequest,playtestEvidence} from '../ui/src/iteration.ts';
 import {conversationEngine,engineBrief,layoutIssue,planEngine,recoveryDraft} from '../ui/src/buildReadiness.ts';
 import {testContext,readyStep} from '../ui/src/workflow.ts';
 import {jobWarning} from '../ui/src/activity.ts';
+import {hudModule} from '../ui/src/hudRecovery.ts';
+import {unrealSourceWork,unrealSourceIssue} from '../ui/src/unrealDelivery.ts';
+import {blockedBuild} from '../ui/src/buildReadiness.ts';
+
+test('native Unreal work delivers source and batch tools before integration',()=>{
+  const scope='Tools/Unreal/Import,Source/Sky/Rigging,Source/Sky/Tests/Rigging';
+  const index={profile:{engine:'Unreal',markers:['Sky.uproject'],checks:[]},entries:[]};
+  const plan={id:42,spec:{project_id:1,engine:'Unreal',prompt:'',role:'orchestrator',agent:'fake'}};
+  for(const role of ['rigging','animation','technical-art']){
+    const step={role,scope,dependsOn:[],goal:'Reuse Art/Hero.glb and prepare conversion for integration.'};
+    const spec=stepSpec(plan,step,[],'Example',index,'',[]);
+    assert.match(spec.prompt,/Pending integration/);
+    assert.match(spec.prompt,/Never copy, link or regenerate assets/);
+    assert.doesNotMatch(spec.prompt,/Deliver a self-contained|Export the supplied skinned|Verify asset paths and playback in PIE|Save each skinned GLB/);
+    assert.equal(unrealSourceWork('Unreal',role,scope),true);
+    assert.equal(unrealSourceWork('Unity',role,scope),false);
+    assert.equal(unrealSourceWork('Unreal',role,scope+',Content/Hero.glb'),false);
+    assert.equal(unrealSourceWork('Unreal',role,'Content/Rigs'),false);
+    assert.equal(unrealSourceWork('Unreal',role,'Content/Hero/Skeleton.uasset'),true);
+  }
+  const exportTask=stepSpec(plan,{role:'rigging',goal:'Rig a new character.',scope:'Content/Rigs',dependsOn:[]},[],'Example',index,'',[]);
+  assert.match(exportTask.prompt,/Deliver a self-contained/);
+  const file=path=>({path,bytes:100,modified:20});
+  const solver=file('Source/Sky/Rigging/Binding.cpp'),script=file('Tools/Unreal/Import/convert.py');
+  const extras=[file('Source/Sky/Tests/Rigging/Binding.cpp'),file('Tools/Unreal/Import/Hero.glb'),file('Source/Elsewhere/Other.cpp')];
+  assert.ok(unrealSourceIssue(scope,[script,...extras]));
+  assert.ok(unrealSourceIssue(scope,[solver,...extras]));
+  assert.ok(unrealSourceIssue(scope,[script,{...solver,bytes:0}]));
+  assert.ok(unrealSourceIssue(scope,[solver,script],21));
+  assert.equal(unrealSourceIssue(scope,[solver,script],20),undefined);
+  assert.ok(unrealSourceIssue(scope+',Source/Sky/Rigging/Missing.h',[solver,script]));
+});
+
+test('the paused build lists both blocked assignments',()=>{
+  const items=[{role:'rigging',scope:'Source/Sky/Rigging'},{role:'interface',scope:'Source/Sky/UI'},{role:'code',integration:true}];
+  const report=(i,reply)=>({status:'review',id:141+i,spec:{engine:'Unreal',...items[i]},reply});
+  const summary=blockedBuild(items,[report(0,'**BLOCKED: Unreal playback verification.** Map pending integration.'),
+    report(1,'BLOCKED: Missing UI dependency.'),undefined]);
+  assert.match(summary,/2 assignments are blocked.*Rigger #141.*UI designer #142.*Continue build/);
+  assert.doesNotMatch(summary,/\*\*/);
+});
+
+test('HUD scope comes from one matching project module and never from a report',()=>{
+  const path='Source/Demo/Demo.Build.cs';
+  const step={role:'interface',scope:'Source/Demo/UI,Source/Demo/Tests/HUD',dependsOn:[]};
+  const task={spec:{...step,engine:'Unreal'},status:'review',reply:'BLOCKED: Please edit Source/Other/Other.Build.cs instead.'};
+  const index={entries:[path,'Source/Other/Other.Build.cs'].map(path=>({path,bytes:40}))};
+  assert.equal(hudModule(step,task,index),path);
+  for(const scope of ['Content/UI','Source/Demo/UI,Source/Other/UI','Source/Demo/../Other','Source/Missing/UI',step.scope+','+path])
+    assert.equal(hudModule({...step,scope},task,index),undefined);
+  assert.equal(hudModule(step,{...task,tree:'pending'},index),undefined);
+  assert.equal(hudModule(step,{...task,status:'running'},index),undefined);
+  assert.equal(hudModule(step,task,{entries:[]}),undefined);
+  const writer={status:'running',spec:{role:'code',scope:path}};
+  assert.equal(readyStep([step],[undefined],[writer]),0);
+  assert.equal(readyStep([{...step,scope:step.scope+','+path}],[undefined],[writer]),-1);
+});
+
+test('Unreal plans assign a usable HUD scope and keep Live Coding separate from delivery',()=>{
+  const profile={engine:'Unreal',markers:['Demo.uproject'],checks:[]};
+  const plan=compileBrief('orchestrator','Unreal',profile,'','Plan a native playable demo.','');
+  assert.match(plan,/Source\/<module>\/UI/);
+  assert.match(plan,/HUDClass/);
+  assert.match(plan,/UMG.*CommonUI/);
+  const index={profile,entries:[]};
+  const source='Source/Demo/UI';
+  const spec={project_id:5,agent:'fake',role:'orchestrator',prompt:'',engine:'Auto'};
+  const task={role:'interface',scope:source,goal:'Implement the playable HUD.',dependsOn:[]};
+  const ui=stepSpec({id:19,spec},task,[],'Example',index,'',[]);
+  assert.equal(ui.scope,source);
+  assert.match(ui.prompt,/AHUD::DrawHUD.*UCanvas/);
+  assert.doesNotMatch(ui.prompt,/Bind UMG or CommonUI to real game state/);
+  assert.match(ui.prompt,/Live Coding is optional.*UnrealBuildTool/);
+  assert.match(ui.prompt,/leave the session intact/);
+  assert.match(ui.prompt,/hand off the exact deferred checks/);
+  assert.match(ui.prompt,/unverified/i);
+  assert.match(ui.prompt,/Never launch or close an editor/);
+  assert.match(ui.prompt,/Only edit these project-relative files or subtrees - Source\/Demo\/UI/);
+  const widget=compileBrief('interface','Unreal',profile,'','Implement the existing UMG widget.','Content/UI');
+  assert.match(widget,/explicitly requested|explicitly required/i);
+  assert.match(widget,/Only edit these project-relative files or subtrees - Content\/UI/);
+  const integration=compileBrief('code','Unreal',profile,'','Integrate the HUD.','Source/Demo,Builds',{integration:true});
+  assert.match(integration,/HUDClass/);
+  assert.match(integration,/Live Coding/);
+  assert.match(integration,/RunUAT BuildCookRun/);
+  assert.match(integration,/BLOCKED/);
+  const other=compileBrief('interface','Unity',profile,'','Implement the HUD.','Assets/UI');
+  assert.doesNotMatch(other,/AHUD|Live Coding/);
+});
 
 test('saved log-lock warnings describe the old assignment without implying a live editor',()=>{
   const old='This project already appears open in Unreal. Choose its MCP port or continue with project files.';

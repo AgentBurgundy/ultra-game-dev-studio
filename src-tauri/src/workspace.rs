@@ -25,6 +25,17 @@ pub fn kind(path:&Path)->Option<&'static str> {
     })
 }
 
+// Batch importers are evidence of work on an Unreal assignment. Keep them out
+// of source analysis and all file previews, even if the file is valid UTF-8.
+fn index_kind(path:&Path)->Option<&'static str> {
+    if path.extension().is_some_and(|ext|ext.eq_ignore_ascii_case("py"))
+        && path.starts_with("Tools/Unreal")
+        && path.components().all(|part|part.as_os_str().to_str().is_some_and(sources::eligible)) {
+        return Some("Unreal tool");
+    }
+    kind(path)
+}
+
 #[derive(Serialize)]
 pub struct Entry {path:String,bytes:u64,modified:Option<u64>,kind:&'static str,links:Vec<String>}
 #[derive(Serialize)]
@@ -49,9 +60,9 @@ fn references(source:&str, names:&HashMap<String,Option<usize>>, own:usize) -> B
 
 pub fn index(root:&Path)->Result<Index,String>{
     if !root.is_absolute() || !root.is_dir() || root.parent().is_none(){return Err("Choose the game folder, not a drive or file.".into());}
-    let (list,truncated)=sources::scan(root)?;
+    let (list,truncated)=sources::scan_with(root,index_kind)?;
     let mut entries:Vec<_>=list.into_iter().filter_map(|(path,bytes,modified)|{
-        let kind=kind(Path::new(&path))?;
+        let kind=index_kind(Path::new(&path))?;
         Some(Entry{path,bytes,modified,kind,links:vec![]})
     }).collect();
     let mut profile=jobs::inspect(root);
@@ -159,6 +170,37 @@ fn indexes_existing_projects_without_executing_code(){
     assert!(override_for(&store,id+1,"imported").is_err());
     register(&store,id,None,false).unwrap();
     assert!(adapter(&store,id).unwrap().is_none());
+}
+
+#[test]
+fn unreal_python_tools_are_metadata_only() {
+    let root=std::env::temp_dir().join(format!("studio-unreal-tools-{:x}",getrandom::u64().unwrap()));
+    let tools=["Tools/Unreal/Import.py","Tools/Unreal/Sky/Batch.py"];
+    let other=["other.py","Source/Unreal/Foo.py","Tools/Other/project.py","Tools/UnrealExtra/Outside.py",
+        "Nested/Tools/Unreal/Elsewhere.py","Tools/Unreal/.private/config.py","Tools/Unreal/Intermediate/output.py"];
+    let contents="import scene\n";
+    for rel in tools.into_iter().chain(other) {
+        let file=root.join(rel);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file,contents).unwrap();
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("other.py"),root.join("Tools/Unreal/link.py")).unwrap();
+    let result=index(&root).unwrap();
+    assert_eq!(result.entries.iter().map(|e|e.path.as_str()).collect::<Vec<_>>(),tools);
+    assert_eq!(result.analysed,0);
+    for e in result.entries {
+        assert_eq!(e.kind,"Unreal tool");
+        assert_eq!(e.bytes,contents.len() as u64);
+        assert!(e.modified.is_some() && e.links.is_empty());
+        assert!(kind(Path::new(&e.path)).is_none());
+        assert!(!sources::source(Path::new(&e.path)));
+        assert!(sources::read(&root,&e.path).is_err());
+        assert!(asset(&root,&e.path).is_err());
+        assert!(crate::files::write_in_project(&root,&e.path,"replacement",true).is_err());
+    }
+    assert!(sources::list(&root).unwrap().is_empty());
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

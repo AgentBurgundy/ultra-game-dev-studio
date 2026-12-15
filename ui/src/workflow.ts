@@ -12,6 +12,7 @@ import {sceneBoundary,type SceneRequest} from './cinematicIntent.ts';
 import {hasGame,iterationGuide,iterationKind,type Iteration} from './iteration.ts';
 import {unityEngine} from './planning.ts';
 import {managedEngine} from './enginePolicy.ts';
+import {unrealSourceWork,unrealHandoff} from './unrealDelivery.ts';
 import {commandText} from './commands.ts';
 import {bytes,designContext,fileList,handoffs,planningBoundary,shorten} from './briefContext.ts';
 import type {GameIndex} from './game';
@@ -284,7 +285,7 @@ export function blockedReason(j:Job):string{
     if(/(?:\be\.g\.|\b(?:example|sample|format|template|start with|return|report):?)\s*$/i.test(before))continue;
     const reason=line.slice(marker.index+marker[0].length).trim()||lines[i+1]?.trim()||'No reason provided.';
     if(/^(?:<reason>|(?:none|false|no|0)[.!]?$|(?:if|unless|and (?:give|explain|state))\b)/i.test(reason))continue;
-    return reason;
+    return reason.replace(/([.!?])(?:\*\*|__)(?=\s|$)/g,'$1');
   }
   return '';
 }
@@ -503,6 +504,21 @@ export function runtimeMotion(step:Pick<Step,'role'|'scope'|'goal'>){
      /\b(?:runtime|controller|playables|blend tree|procedural|animation blending)\b|\.(?:cs|anim|controller|playable|[cm]?[jt]sx?|lua[u]?)\b/i.test(step.goal+' '+step.scope)&&
       !/\b(?:export|deliver|save|produce)\b[^.\n]{0,80}\bglb\b/i.test(step.goal));
 }
+// The final integration step may depend on the motion runtime, which in turn
+// depends on animation and rigging. Pass the native source handoffs through
+// those links even if the immediate consumer omitted them from its report.
+export function dependencies(items:Assignment[],step:Assignment,children:(Job|undefined)[],engine:string){
+  const positions=new Set(step.dependsOn);
+  if(engine==='Unreal'&&step.integration){
+    const seen=new Set(positions);
+    for(const n of seen){
+      const parent=items[n-1];
+      if(unrealSourceWork(engine,parent.role,parent.scope))positions.add(n);
+      for(const ancestor of parent.dependsOn)seen.add(ancestor);
+    }
+  }
+  return [...positions].map(n=>children[n-1]!);
+}
 export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[],root:string,index:GameIndex,notes:string,references:string[],iteration?:Iteration,resumeBrief?:string,clipRun=false,revisionChecks='',verifiedPackage?:string):Spec{
   const {project_id,agent,model}=plan.spec;
   const engine=plan.spec.engine==='Auto'?index.profile.engine:plan.spec.engine;
@@ -516,11 +532,15 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
   const clips=clipRun||boundaries.includes(clipBoundary);
   const request=plan.spec.prompt.split(planningBoundary)[0].split('Current developer request\n')[1]||'';
   const motion=clips||has('animation')||review&&/\b(animation|animations|locomotion|movement and transition|foot sliding|motion audit|rig stress)\b/i.test(request);
-  const runtime=!clips&&runtimeMotion(step);
-  const runtimeClips=previous.some(j=>runtimeMotion(j.spec));
+  const native=!clips&&unrealSourceWork(engine,role,step.scope);
+  const nativeInputs=previous.some(j=>unrealSourceWork(engine,j.spec.role,j.spec.scope));
+  const runtime=!clips&&(runtimeMotion(step)||native&&role==='animation');
+  const runtimeClips=nativeInputs||previous.some(j=>runtimeMotion(j.spec));
   const context=review?testContext(root,index,previous,engine,verifiedPackage):'Project root: '+root;
   const groups=previous.filter(j=>!advisory(j.spec.role)&&j.spec.role!=='concept').map(j=>{
     const paths=targetFiles(index,j.spec.scope);
+    if(unrealSourceWork(engine,j.spec.role,j.spec.scope))
+      return [...new Set([...unrealHandoff(j.spec.scope,index.entries),...paths.filter(p=>!/\.(glb|fbx)$/i.test(p))])].slice(0,12);
     // Put the deliverable ahead of generators, notes and incidental files.
     const asset=j.spec.role==='textures'?/\.png$/i:j.spec.role==='animation'&&unityEngine(engine)?/\.(anim|fbx|glb)$/i:
       [...modelRoles,'rigging','animation'].includes(j.spec.role)&&!runtimeMotion(j.spec)?/\.glb$/i:undefined;
@@ -540,8 +560,10 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
     !review&&boundaries.includes(sceneBoundary())?'Scope limit for this milestone. '+sceneBoundary():'',
     review&&!managedEngine(engine)?'Inspect game-only screenshots at launch, during the signature action and after failure or retry. During extended play sample every 20-30 seconds. Prefer Studio captures when provided. Save extra game-only PNGs in this QA task’s capture folder. Never capture unrelated windows.':'',
     clips?'Keep the current character and rig. The Animator owns the new clips. Integration owns runtime bindings and the build.':runtime||boundaries.includes(actorBoundary)?actorBoundary:'',
-    modelRoles.includes(role)||role==='rigging'||role==='animation'&&!runtime&&!clips?'Deliver a self-contained .glb file under 32 MB with embedded buffers, textures and materials. Use ordinary uncompressed nonsparse accessors backed by the binary chunk. Check a fresh load, geometry, scale and named parts. Procedural runtime shapes alone do not count.':'',
-    role==='animation'&&!clips?runtime?'Deliver the scoped runtime scripts or native animation tracks. Verify transitions, foot contact, interruption, reset and attachments at normal and slow playback.':'Export the supplied skinned character with functioning skeletal animation clips. Validate the tracks against its actual joints.':'',
+    native?'Deliver the assigned implementation and tools in scope. Reuse the original assets in place. Never copy, link or regenerate assets to satisfy an export check. Verify source and tool results now. Leave shared imports and playback on the assembled level to integration.':'',
+    !native&&(modelRoles.includes(role)||role==='rigging'||role==='animation'&&!runtime&&!clips)?'Deliver a self-contained .glb file under 32 MB with embedded buffers, textures and materials. Use ordinary uncompressed nonsparse accessors backed by the binary chunk. Check a fresh load, geometry, scale and named parts. Procedural runtime shapes alone do not count.':'',
+    role==='animation'&&!clips&&!native?runtime?'Deliver the scoped runtime scripts or native animation tracks. Verify transitions, foot contact, interruption, reset and attachments at normal and slow playback.':'Export the supplied skinned character with functioning skeletal animation clips. Validate the tracks against its actual joints.':'',
+    wiring&&nativeInputs?'Verify imported assets and Unreal playback. Review the handoffs, run the approved importers serially, verify saved skeletons, poses, attachments and runtime bindings on the actual map. Check PIE and packaged playback separately. Do not hand off a missing package or unresolved required import to QA.':'',
     wiring&&has('animation')?(clips||runtimeClips?'Keep existing actor assets and connect the updated motion logic. ':'Use the final animated GLBs for the player and relevant enemies. ')+'Bind clips to real simulation state, including recovery and restart. '+(has('technical-art')?'Use the delivered character controller.':''):'',
     motion&&role==='code'&&(wiring||/\b(?:clips?|blending|playback|animation|locomotion|foot plant)\b/i.test(goal))?motionPlayback:'',
     motion&&wiring?motionIntegration:'',
@@ -558,6 +580,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
     wiring?'You own final integration within your scope. Confirm every required module and asset is reachable from the entry point and survives a fresh start. Check live feedback, state changes and retry. If a required runtime artifact is absent, identify the responsible task and return BLOCKED: instead of silently substituting a placeholder.':
       !advisory(role)&&role!=='concept'?'Other specialists may work concurrently. Modify only your assignment. Use unique temporary files. Leave shared entry points for integration unless explicitly assigned to you.':'',
     wiring&&has('interface')?'Wire the UI module to actual gameplay events, menus and HUD state. Verify inputs at desktop and small viewport sizes.':'',
+    wiring&&engine==='Unreal'&&has('interface')?'Rebuild the current module and rerun the HUD automation suite including any deferred tests before packaging. Results from an older loaded module do not verify newer changes. Verify HUD clearance with the final characters in gameplay.':'',
     'Use the shared decisions below only as design context. The current assignment, saved decisions, approved art and actual project files take priority over older discussion. Report a material conflict instead of guessing a new interface. Do not delegate or ask where files are.',
   ].filter(Boolean).join('\n\n');
 

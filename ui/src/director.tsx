@@ -16,6 +16,8 @@ import {blockedReason,jobLabel,stepName,taskSummary,findLinks,finished,taskTitle
 import {Markdown} from './markdown';
 import {PermCard} from './panels';
 import {activity,jobWarning} from './activity';
+import {hudModule,nativeHudRevision,type ModuleEdit} from './hudRecovery';
+import {unrealSourceWork,unrealHandoff} from './unrealDelivery';
 import {ActivityDetails} from './AgentActivity';
 import './production.css';
 
@@ -108,7 +110,9 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
  const done=tasks.filter(finished).length;
  const complete=!reviewing&&!!items.length&&done===items.length&&!run.issue&&!run.active&&!run.stopped&&!run.changing;
  const interrupted=tasks.find((t,i)=>interruptedRig(t,items[i]));
- const saved=interrupted&&builds.index?rigFiles(builds.index,interrupted.spec.scope):[];
+ const saved=interrupted&&builds.index?
+   unrealSourceWork(interrupted.spec.engine,interrupted.spec.role,interrupted.spec.scope)?
+     unrealHandoff(interrupted.spec.scope,builds.index.entries):rigFiles(builds.index,interrupted.spec.scope):[];
  const rigs=primaryRigs(saved);
  const canResume=interrupted&&!run.active&&!live&&!reviewing&&!run.stopped;
  const rigIssue=canResume&&(!run.issue||run.issue.includes(interrupted.activity))?
@@ -117,7 +121,7 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
  const issue=rigIssue||run.issue||(!complete&&layout)||(!planning&&!items.length?(job.status==='review'?'The Director returned an incomplete plan. No tasks were started.':job.activity):'');
  const [err,setErr]=useState('');
  const [notice,setNotice]=useState('');
- const [editing,setEditing]=useState<{plan:number;slot:number;text:string}>();
+ const [editing,setEditing]=useState<{plan:number;slot:number;text:string;grant?:ModuleEdit}>();
  const [saving,setSaving]=useState(false);
  const [showTasks,setShowTasks]=useState<boolean>();
  const [full,setFull]=useState(false);
@@ -174,6 +178,11 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
      const draft=editable&&editing?.plan===job.id&&editing.slot===item.slot?editing:undefined;
      const feedback=run.revisions?.[item.slot];
      const reason=t?.status==='review'?blockedReason(t):'';
+     const handoff=reason&&t&&builds.index&&unrealSourceWork(t.spec.engine,item.role,item.scope)?
+       unrealHandoff(item.scope,builds.index.entries):[];
+     const hud=reason&&t?.spec.engine==='Unreal'&&item.role==='interface'&&item.scope.split(',').some(p=>/^Source[\\/]/i.test(p.trim()));
+     const moduleFile=hud&&t&&draft?hudModule(item,t,builds.index):undefined;
+     const staleGrant=draft?.grant&&(draft.grant.job!==t?.id||draft.grant.path!==moduleFile);
      const saveOnly=reviewing||!!run.planOnly;
      const needsFeedback=saveOnly||!t;
      const editLabel=t&&!saveOnly?'Edit & retry':'Edit task';
@@ -205,8 +214,24 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
            {draft?<form className="step-feedback" onSubmit={e=>{
              e.preventDefault();
              if(needsFeedback&&!draft.text.trim())return;
-             void change(()=>builds.revise(job,item.slot,draft.text.trim()));
+             if(!staleGrant)void change(()=>builds.revise(job,item.slot,draft.text.trim(),draft.grant));
            }} onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(!busy)setEditing(undefined)}}}>
+             {reason&&<div className="retry-context">
+               <b>Blocked on task #{t!.id}</b>
+               <p>{reason.slice(0,550)}</p>
+               {item.scope&&<small>Assigned files and folders · {item.scope}</small>}
+               {!!handoff.length&&<p>Found {handoff.length} source or tool files. Retry checks this work in place. Integration handles shared imports and playback.</p>}
+               {hud&&<div className="hud-options">
+                 <button className="deck-btn use-native-hud" type="button" disabled={busy}
+                   onClick={()=>setEditing({...draft,text:nativeHudRevision,grant:undefined})}>Use native HUD</button>
+                 <small>Fill in a retry that keeps the existing HUD. Integration will need to rebuild and run the latest tests.</small>
+               </div>}
+               {moduleFile&&<label className="module-edit">
+                 <input type="checkbox" checked={!!draft.grant&&!staleGrant} disabled={busy}
+                   onChange={e=>setEditing({...draft,grant:e.target.checked?{job:t!.id,path:moduleFile}:undefined})}/>
+                 <span>Allow UI dependency edits for this retry only<code>{moduleFile}</code></span>
+               </label>}
+             </div>}
              <label>Changes for {stepName(item)}
                <textarea autoFocus rows={3} maxLength={2000} disabled={busy} value={draft.text}
                  placeholder={needsFeedback?'What should the specialist do differently?':'Describe changes or leave blank to retry the same task.'}
@@ -215,10 +240,11 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
              <small>{saveOnly?reviewing?'Work waits for concept approval.':'Changes take effect when you run the plan.':
                t?(isActive(t)?'Studio stops this attempt. ':'')+'Dependent tasks rerun with the new result. Existing files stay in place.':
                'This updates the assignment before it starts.'}</small>
+             {staleGrant&&<p role="alert">The task or module file changed. Discard this edit and reopen the assignment.</p>}
              {err&&<p role="alert">{err}</p>}
              <footer>
                <button type="button" className="deck-btn discard-revision" disabled={busy} onClick={()=>setEditing(undefined)}>Discard</button>
-               <button type="submit" className="launch apply-revision" disabled={busy||needsFeedback&&!draft.text.trim()}>{applyLabel}</button>
+               <button type="submit" className="launch apply-revision" disabled={busy||!!staleGrant||needsFeedback&&!draft.text.trim()}>{applyLabel}</button>
              </footer>
            </form>:feedback&&<p className="step-revision"><b>Requested changes</b> {feedback}</p>}
            {t&&inspect&&(isActive(t)||!!t.progress?.updated)&&<button className="deck-btn" onClick={()=>inspect(t.id)}>{isActive(t)?'View live activity':'View activity'}</button>}
@@ -230,7 +256,7 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
            {t&&run.missing?.[t.id]&&<p className="build-issue">{run.missing[t.id]}</p>}
            {item.role!=='concept'&&!finished(t)&&!run.complete&&!draft&&<button className="deck-btn remove-step" disabled={busy}
              onClick={()=>void change(()=>builds.remove(job,item.slot))}>{t&&isActive(t)?'Stop and remove task':'Remove task'}</button>}
-           {(item.scope||waiting.length>0)&&<small>{item.scope}{waiting.length?' · Waiting for '+waiting.map(n=>stepName(items[n-1])).join(', '):''}</small>}
+           {(item.scope||waiting.length>0)&&<small>{t?.spec.scope||item.scope}{waiting.length?' · Waiting for '+waiting.map(n=>stepName(items[n-1])).join(', '):''}</small>}
            {t?<small>Task #{t.id} · Requested {model!.requested} · {model!.label} {model!.model} · Effort {t.spec.effort}</small>:<small>{planned.reason} · Change in Team models</small>}
            {t?.auto_review&&<small>Claude Auto review · Change in Team models</small>}
            {t?.warnings.map(w=><p key={w}>{jobWarning(w)}</p>)}

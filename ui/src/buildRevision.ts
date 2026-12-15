@@ -60,7 +60,7 @@ export function revisionGoal(item:Assignment,feedback:string){
   const change=feedback.trim()||'Try again. Take a different approach and verify the result.';
   if(change.length>2000)throw Error('Keep the revision to 2,000 characters or fewer.');
   const goal=item.goal+'\n\nLatest developer revision for this assignment\n'+change+
-    '\nApply this feedback within the original scope. Inspect any partial work on disk. Preserve unrelated changes and verify a fresh result.'+
+    '\nApply this feedback within the listed file scope. Inspect any partial work on disk. Preserve unrelated changes and verify a fresh result.'+
     (item.role==='animation'?' Rework the actual motion on the existing rig. Check timing, weight, foot contact and transitions. Report what changed.':'');
   if(bytes(goal)>10000)throw Error('This assignment and feedback are too long together. Shorten the feedback.');
   return goal;

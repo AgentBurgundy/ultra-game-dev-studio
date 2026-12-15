@@ -7,7 +7,8 @@ import type {Builds} from './useBuilds';
 import {shorten} from './briefContext';
 import {loadDraft,saveDraft} from './directorAction';
 import {moveIdea} from './gameIdeas';
-import {jobLabel,stepName,taskSummary} from './workflow';
+import {blockedReason,jobLabel,stepName,taskSummary} from './workflow';
+import {hudModule} from './hudRecovery';
 import {readTool,roleNames,studioInstructions,studioPages,toolResult,type Destination,type StudioTool} from './directorTools';
 import {layoutIssue,planEngine} from './buildReadiness';
 import {characterEvidence} from './characterEvidence';
@@ -312,7 +313,11 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
           const child=builds.board.rows.find(j=>j.id===run.links[t.slot]);
           const state=t.role==='concept'&&run.review?(run.review==='pending'?'Review art':'Approved'):
             child?run.missing?.[child.id]||jobLabel(child):'Waiting';
-          return (i+1)+' '+stepName(t)+' ['+t.role+'] '+state+' · '+taskSummary(t)+(run.revisions?.[t.slot]?' · '+shorten(run.revisions[t.slot],360):'');
+          const problem=child?.status==='review'&&blockedReason(child);
+          const moduleFile=problem&&child&&hudModule(t,child,index);
+          return (i+1)+' '+stepName(t)+' ['+t.role+'] '+state+' · '+taskSummary(t)+(run.revisions?.[t.slot]?' · '+shorten(run.revisions[t.slot],360):'')+
+            (problem&&child?' · Task #'+child.id+' '+JSON.stringify({reason:shorten(problem,420),scope:shorten(t.scope,300)}):'')+
+            (moduleFile?' · Edit & retry offers a native HUD or one-time developer approval for '+moduleFile+'. The edit tool preserves scope.':'');
         }),
         run.references.length?'Approved references · '+run.references.length:'',
         'A returned report alone cannot establish a playable game. Inspect the latest build for launch evidence.',
