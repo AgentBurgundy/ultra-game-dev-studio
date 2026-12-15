@@ -16,9 +16,9 @@ const help:Record<Engine,Record<Policy,string>>={
     manual:'Share an open editor below to allow live edits. Studio skips automatic launches and checks.'
   },
   Unity:{
-    auto:'Playtester runs EditMode without graphics, then PlayMode in batch mode. Studio skips locked projects.',
-    headless:'Playtester runs EditMode without graphics. PlayMode and visual checks are off.',
-    manual:'Studio skips automatic Unity tests. Choose individual checks in Playtests.'
+    auto:'Studio prepares missing Unity project files before building. Playtester runs EditMode and PlayMode. Studio skips locked projects.',
+    headless:'Studio prepares missing project files and runs EditMode without graphics. PlayMode and visual checks are off.',
+    manual:'Set up the Unity project yourself. Studio skips automatic setup and tests. Choose individual checks in Playtests.'
   },
   Roblox:{
     auto:'Playtester builds Rojo projects locally. When available, Roblox Studio opens a temporary copy for a load check. A window may appear. Nothing is published.',

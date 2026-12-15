@@ -1,5 +1,6 @@
 import {SentFiles,useAttachments} from './AttachmentTray';
 import {useNoProse} from './NoProsePreview';
+import {useDictation} from './Dictation';
 import type { RefObject } from 'react';
 import { Markdown } from './markdown';
 import { ICONS, Icon, tintFor } from './kit';
@@ -166,13 +167,16 @@ export function Composer({
 }) {
   const media=useAttachments(files,onFiles,disabled||busy,channel);
   const cleanup=useNoProse(projectId,value,busy,onChange);
-  const submit=()=>{if(!cleanup.previewOnly())onSend()};
+  const voice=useDictation({field:taRef,owner:JSON.stringify([projectId,channel]),disabled:disabled||busy,change:onChange});
+  const submit=()=>{if(!voice.active&&!cleanup.previewOnly())onSend()};
   return (
     <div className="composer" {...media.events}>
+      {voice.status}
       {cleanup.preview}
       {media.tray('Sent to this agent with your message.')}
       <div className={'composerbox' + (connected ? '' : ' off')}>
         {media.button}
+        {voice.button}
         <textarea
           ref={taRef}
           rows={1}
@@ -192,7 +196,7 @@ export function Composer({
         <button
           className="btn primary send"
           onClick={submit}
-          disabled={disabled || busy || (!value.trim() && !files.length)}
+          disabled={disabled || busy || voice.active || (!value.trim() && !files.length)}
         >
           <Icon d={ICONS.send} size={14} />
           {busy ? 'Working…' : cleanup.explicit?'Preview only':'Send'}

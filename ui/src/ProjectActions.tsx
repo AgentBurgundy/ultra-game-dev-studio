@@ -10,23 +10,25 @@ function subscribe(f:()=>void){
   return ()=>window.removeEventListener(engineEvent,f);
 }
 type Target={path:string;kind:string};
-export function ProjectActions({project,revision,report,detected}:{project:Project;revision:number;detected:string;report:(s:string)=>void}){
+export function ProjectActions({project,revision,report,detected,ask}:{project:Project;revision:number;detected:string;report:(s:string)=>void;ask:(draft:string)=>void}){
   const [target,setTarget]=useState<Target|null>(null);
   const [busy,setBusy]=useState(false);
   const [scanning,setScanning]=useState(true);
+  const [missing,showMissing]=useState(false);
+  const [failed,setFailed]=useState('');
   const projectId=project.id;
   const engine=useSyncExternalStore(subscribe,()=>buildEngine(localStorage.getItem('engine-'+projectId)||'Auto',getDetails(projectId).planning,detected));
   const editor=target?.kind==='Unity project'?'Unity':target?.kind==='Unreal project'?'Unreal':'';
-  const caption=scanning?'Checking build…':!target?'Find build':editor?'Open in '+editor:engine==='Unity'?'Play Unity':engine==='Unity Web'?'Play Unity Web':'Play latest';
+  const caption=scanning?'Checking build…':failed?'Retry check':!target?'Find build':editor?'Open in '+editor:engine==='Unity'?'Play Unity':engine==='Unity Web'?'Play Unity Web':'Play latest';
   useEffect(()=>{
     let live=true,ticket=0;
-    setScanning(true);
+    setScanning(true);showMissing(false);
     async function scan(){
       const request=++ticket;
       try{
         const current=await call<Target|null>('latest_build',{projectId,engine});
-        if(live&&request===ticket)setTarget(current);
-      }catch{if(live&&request===ticket)setTarget(null)}
+        if(live&&request===ticket){setTarget(current);setFailed('');if(current)showMissing(false)}
+      }catch(e){if(live&&request===ticket){setTarget(null);setFailed(String(e))}}
       finally{if(live&&request===ticket)setScanning(false)}
     }
     void scan();
@@ -36,25 +38,33 @@ export function ProjectActions({project,revision,report,detected}:{project:Proje
   },[projectId,revision,engine]);
   async function play(){
     if(busy)return;
-    setBusy(true);report('');
+    setBusy(true);report('');showMissing(false);
     try{
       const current=await call<Target|null>('latest_build',{projectId,engine});
-      setTarget(current);
-      if(!current)throw Error(engine==='Unity'?'No native Unity build or project yet. Ask the Director to build the game in Unity. Browser files are ignored.':engine==='Unity Web'?'No uncompressed Unity Web export found. Ask the Director to build the Unity Web player.':'No playable build yet.');
+      setTarget(current);setFailed('');
+      if(!current){showMissing(true);return}
       if(target?.path!==current.path||target?.kind!==current.kind)throw Error('Found '+current.kind+' at '+current.path+'. Check the updated launch button and click again.');
       await call('launch_latest',{projectId,expected:current.path,engine});
     }catch(e){report(String(e).replace(/^Error: /,''))}
     finally{setBusy(false)}
   }
-  return <div className="launcher">
+  return <div className="launcher" data-ready={!!target}>
     <div className="project-actions">
     <button className="deck-btn play-build" title={editor?'Open the source project with its matching '+editor+' Editor. No native player is available.':target?target.kind+' · '+target.path:'Check for a playable build'} disabled={busy||scanning} onClick={play}>
-      <Icon d="M6 4l13 8-13 8z" size={15}/>{busy?'Opening…':caption}
+      <Icon d={target?'M6 4l13 8-13 8z':ICONS.refresh} size={15}/><span>{busy?target?'Opening…':'Checking…':caption}</span>
     </button>
     <button className="deck-btn open-folder" aria-label="Open game folder" title={'Open folder · '+project.path}
       onClick={()=>call('open_game_folder',{projectId}).catch(e=>report(String(e)))}><Icon d={ICONS.folder} size={16}/></button>
     </div>
-    <small title={target?.path}>{scanning?'Scanning game folder…':target?
+    <small title={failed||target?.path}>{scanning?'Scanning game folder…':failed?'Build check failed':target?
       editor?editor+' source · no player yet':target.kind+' · '+target.path.split(/[\\/]/).pop():'No playable build found'}</small>
+    {missing&&!target&&<div className="build-help">
+      <button className="iconbtn" aria-label="Close build help" onClick={()=>showMissing(false)}><Icon d={ICONS.x} size={13}/></button>
+      <p role="status">{engine==='Unity Web'?'Studio needs an uncompressed Unity Web export.':engine==='Unity'?'Open the folder containing Assets, Packages and ProjectSettings or build a native player.':engine==='Unreal'?'Open the folder with the .uproject file or package a playable build.':'The Director can check what’s missing from this game.'}</p>
+      <button className="deck-btn" onClick={()=>{
+        showMissing(false);
+        ask('Check the project files, '+(engine==='Auto'?'engine':engine)+' setup and latest build. What’s missing before I can play?');
+      }}>Draft a question</button>
+    </div>}
   </div>;
 }

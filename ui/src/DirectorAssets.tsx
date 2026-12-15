@@ -2,6 +2,7 @@ import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
 import {call,type Entry,type GameIndex} from './game';
 import {Icon,ICONS} from './kit';
 import {CopyText} from './CopyText';
+import {BlenderCheck} from './BlenderCheck';
 import {isMotionSource} from './motionLibraryData';
 import {captured,frames,frameGroup,runFrames,type Gallery} from './captures';
 export {frames} from './captures';
@@ -148,6 +149,7 @@ export function ProjectFiles({id,index,refresh,mode,target,ask,openMotion}:Explo
     </footer>
   </div>;
   const browser=<div className="file-browser">
+    {(mode==='3d'||mode==='rig')&&<BlenderCheck/>}
     {mode==='rig'&&openMotion&&<button className="deck-btn open-motion-library" onClick={openMotion}>Free animations</button>}
     <div className="file-tools">
       <select aria-label="File type" value={filter} onChange={e=>{pick(e.target.value as Filter);select(undefined);showSheet(e.target.value==='Sprite sheets');showRig(false)}}>

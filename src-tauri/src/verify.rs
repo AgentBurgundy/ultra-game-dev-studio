@@ -6,11 +6,21 @@ use std::{collections::{BTreeMap,HashSet},path::{Path,PathBuf},time::{Instant,Du
 use tokio::{io::AsyncReadExt,process::Command};
 use crate::unreal::background::{self,Mode};
 pub(crate) mod roblox;
+mod unity_setup;
+pub(crate) use unity_setup::{default_unity_editor,unity_setup_editor,unity_setup_missing};
 #[cfg(test)]
 mod unity_live;
 
 #[derive(Default)]
-pub struct Running(std::sync::Arc<Mutex<HashSet<PathBuf>>>);
+pub struct Running(std::sync::Arc<Mutex<HashSet<PathBuf>>>,unity_setup::Tickets);
+
+#[tauri::command]
+pub(crate) async fn prepare_unity_project(
+    store:tauri::State<'_,Store>,running:tauri::State<'_,Running>,hub:tauri::State<'_,crate::jobs::Hub>,
+    project_id:i64,ticket:String,cancel:bool
+)->Result<(),String>{
+    unity_setup::prepare(&store,&running,&hub,project_id,ticket,cancel).await
+}
 impl Running {
     pub fn busy(&self)->bool{self.0.lock().map_or(true,|active|!active.is_empty())}
     pub fn includes(&self,root:&Path)->bool{
@@ -59,6 +69,12 @@ pub(crate) fn unity(root:&Path)->Result<PathBuf,String>{
     if root.join("Temp/UnityLockfile").try_exists().unwrap_or(true){
         return Err("Unity has this project locked. Skipped opening another editor.".into())
     }
+    let version=unity_version(root)?;
+    let (matched,exe)=unity_setup_editor(root)?;
+    if matched!=version{return Err("Unity project version changed. Check the project and try again.".into())}
+    Ok(exe)
+}
+pub(crate) fn unity_version(root:&Path)->Result<String,String>{
     let p=sources::resolve(root,"ProjectSettings/ProjectVersion.txt")?;
     if !p.metadata().is_ok_and(|m|m.len()<=16384){return Err("Invalid Unity version file.".into())}
     let s=std::fs::read_to_string(p).map_err(|e|e.to_string())?;
@@ -66,10 +82,7 @@ pub(crate) fn unity(root:&Path)->Result<PathBuf,String>{
     if version.is_empty() || !version.chars().all(|c|c=='.'||c.is_ascii_alphanumeric())||!version.starts_with(|c:char|c.is_ascii_digit()){
         return Err("Invalid Unity version.".into());
     }
-    let (editors, binary) = detect::unity_install();
-    let exe = editors.join(version).join(binary);
-    if !exe.is_file(){return Err(format!("Install Unity {version} with Unity Hub to run this check."));}
-    Ok(exe)
+    Ok(version.to_owned())
 }
 fn unity_command(exe:&Path,root:&Path,platform:&str,output:&Path)->Command{
     let mut c=Command::new(exe);

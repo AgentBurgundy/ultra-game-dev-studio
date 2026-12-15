@@ -27,6 +27,8 @@ layer failed.
 
 The desktop pass also checks a new game with no name or folder, a draft reopened after switching games, a change of direction after brainstorming, and editing and cancelling a running team build. It uses scripted provider replies to verify what Studio sends and when it starts work.
 
+Workspace checks cover the compact 960 × 600 layout, sidebar and inspector controls, Ctrl+K navigation, Ctrl+F conversation search, project ranking and pinning. The blocked assignment fixture checks keyboard focus and pointer access to the module permission, then confirms that only the approved retry gets the extra file.
+
 The revision test discusses a walk cycle, sends *I want a revision*, and checks that the Animator gets the earlier feedback while independent work keeps running. Scheduler tests reopen the Rigger and Animator together in paused and completed plans and verify that the revised handoffs and checks reach integration and playtesting.
 
 Build readiness tests restore a paused plan with progress text joined to blocked reports. They check that reopening the plan starts no jobs, missing Unreal output prevents QA, and a successful retry gives the verified package path to the Playtester. The fixtures simulate engine files and packaging.
@@ -34,6 +36,21 @@ Build readiness tests restore a paused plan with progress text joined to blocked
 ## Director actions
 
 The desktop test uses scripted responses from an isolated provider. It sends two amendments while the planner waits for permission, then checks the first Animator and Sound designer prompts. It also checks that an inspection stays in the same conversation, a confirmed revision leaves unrelated work running, and stopping the team preserves the edited file. The Node tests cover invalid actions, stale turns and plan IDs, updated job links and the phone confirmation flow. These tests exercise delivery and execution. They do not measure how reliably a live provider chooses the right action.
+
+The MCP fixture discovers Studio tools, reads project evidence, opens a requested page and replies in the same turn. The text fallback fixture returns a malformed action and checks that one correction is enough. The Unity recovery fixture preserves completed work while retrying blocked Gameplay after setup. It also covers cancellation.
+
+To run the desktop pass against a specific local executable, set `UGDS_EXE` to its absolute path and `UGDS_EXPECT_LOCAL_REVISION` to the value of `ULTRA_LOCAL_REVISION` used when compiling it, then run `node harness/gui-e2e.mjs`. Leave both unset when testing a numbered build.
+
+## Optional adapter and project checks
+
+Pass a built Studio executable and the installed Codex ACP entry script to the offline compatibility check. The adapter runs against a temporary app-server fixture. It checks the temporary thread flag and the Studio MCP configuration without sending a prompt.
+
+    node harness/codex-history.mjs <Studio-executable> <codex-acp/dist/index.js>
+
+The following checks run in Developer PowerShell with Cargo on PATH. The first uses the installed Unity editor to repair a temporary Assets-only project twice and verifies the original script. The second uses signed-in GitHub CLI and Git to clone a public example into a temporary directory, verify its origin and reject a duplicate clone.
+
+    cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored live_disposable_setup_from_assets_only
+    cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored live_clone_and_verify
 
 ## Game pieces and live previews
 

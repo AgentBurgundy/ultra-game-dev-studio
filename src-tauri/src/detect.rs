@@ -430,8 +430,31 @@ pub fn unity_install() -> (PathBuf, &'static str) {
     return (home().join("Unity/Hub/Editor"), "Editor/Unity");
 }
 
+/// Additional Hub install folders come from the local user, never a game.
+pub(crate) fn unity_roots() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    let config=env::var_os("APPDATA").map(PathBuf::from);
+    #[cfg(target_os="macos")]
+    let config=Some(home().join("Library/Application Support"));
+    #[cfg(target_os="linux")]
+    let config=Some(env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(||home().join(".config")));
+    let mut roots=vec![unity_install().0];
+    let secondary=config.filter(|p|p.is_absolute()).and_then(|dir|{
+        let file=dir.join("UnityHub/secondaryInstallPath.json");
+        let meta=file.symlink_metadata().ok()?;
+        if !meta.is_file() || !crate::sources::regular(&meta) || meta.len()>8192 {return None}
+        serde_json::from_slice::<String>(&std::fs::read(file).ok()?).ok().map(PathBuf::from)
+    });
+    for root in [secondary,env::var_os("ULTRA_UNITY_EDITORS").map(PathBuf::from)].into_iter().flatten(){
+        if root.is_absolute() && !root.to_string_lossy().starts_with(r"\\") && !roots.contains(&root){
+            roots.push(root);
+        }
+    }
+    roots
+}
+
 pub fn environment() -> Vec<EnvironmentStatus> {
-    let (unity, _) = unity_install();
+    let unity = crate::verify::default_unity_editor().ok();
     #[cfg(windows)]
     let roblox = env::var_os("LOCALAPPDATA").map(|p|PathBuf::from(p).join("Roblox/mcp.bat"));
     #[cfg(unix)]
@@ -446,16 +469,30 @@ pub fn environment() -> Vec<EnvironmentStatus> {
         EnvironmentStatus {
             id: "unity".into(),
             name: "Unity".into(),
-            present: unity.is_dir() || (cfg!(windows) && Path::new(r"C:\Program Files\Unity Hub").exists()),
-            path: Some(unity.display().to_string()),
+            present: unity.is_some(),
+            path: unity.map(|(_,path)|path.display().to_string()),
         },
     ]
+}
+
+fn probe_command(path:&Path,args:&[&str])->tokio::process::Command {
+    let mut command=if needs_shell(path){
+        shell_command_async(&command_line(path,args))
+    }else{
+        direct_command_async(path,args)
+    };
+    command.kill_on_drop(true).stdin(std::process::Stdio::null());
+    command
+}
+
+fn advertises_option(help:&[u8],option:&str)->bool {
+    String::from_utf8_lossy(help).lines().any(|line|line.split_whitespace().next()==Some(option))
 }
 
 /// Cheap live probe: one trivial headless turn. This is the only reliable
 /// way to distinguish "installed" from "drivable".
 pub async fn probe(id: &str) -> Result<ProbeResult, String> {
-    let (exe, args): (&str, Vec<&str>) = match id {
+    let (exe, mut args): (&str, Vec<&str>) = match id {
         "mcode" => ("mcode", vec!["exec", "--output-format", "json", "--max-steps", "2", "Reply with exactly OK."]),
         "codex" => ("codex", vec!["exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "Reply with exactly OK."]),
         "claude" => ("claude", vec!["-p", "--output-format", "json", "Reply with exactly OK."]),
@@ -463,17 +500,19 @@ pub async fn probe(id: &str) -> Result<ProbeResult, String> {
         other => return Err(format!("unknown agent: {other}")),
     };
     let path = find_on_path(exe).ok_or_else(|| format!("{exe} not found on PATH"))?;
-    let out = if needs_shell(&path) {
-        shell_command_async(&command_line(&path, &args))
-            .output()
-            .await
-            .map_err(|e| e.to_string())?
-    } else {
-        direct_command_async(&path, &args)
-            .output()
-            .await
-            .map_err(|e| e.to_string())?
-    };
+    // Probes bypass ACP. Avoid creating a test conversation on older CLIs
+    // that do not offer a way to keep a one-shot check out of history.
+    if matches!(id,"codex"|"claude"){
+        let (query,flag):(&[&str],&str)=if id=="codex"{
+            (&["exec","--help"],"--ephemeral")
+        }else{(&["--help"],"--no-session-persistence")};
+        let help=probe_command(&path,query).output().await.map_err(|e|e.to_string())?;
+        if !help.status.success()||!(advertises_option(&help.stdout,flag)||advertises_option(&help.stderr,flag)){
+            return Err(format!("This {exe} CLI did not advertise {flag}. Use AI providers to check the connection without sending a prompt."));
+        }
+        args.insert(1,flag);
+    }
+    let out=probe_command(&path,&args).output().await.map_err(|e|e.to_string())?;
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     let ok = out.status.success();
     let detail = if ok {
@@ -484,6 +523,13 @@ pub async fn probe(id: &str) -> Result<ProbeResult, String> {
         combined.chars().rev().take(600).collect::<String>().chars().rev().collect()
     };
     Ok(ProbeResult { id: id.to_string(), ok, detail })
+}
+#[test]
+fn private_probe_options_must_be_advertised(){
+    assert!(advertises_option(b"  --ephemeral   No history","--ephemeral"));
+    assert!(advertises_option(b"  --no-session-persistence  Skip history","--no-session-persistence"));
+    assert!(!advertises_option(b"History even with --ephemeral","--ephemeral"));
+    assert!(!advertises_option(b"--ephemeral-mode","--ephemeral"));
 }
 #[cfg(all(test, windows))]
 mod tests {

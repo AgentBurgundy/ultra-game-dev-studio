@@ -131,9 +131,12 @@ fn every_command_the_ui_invokes_exists() {
 
 #[test]
 fn every_event_the_ui_listens_for_is_emitted() {
-    let acp = read(&manifest_dir().join("src").join("acp.rs"));
-    let emitted: BTreeSet<String> = extract_after(&acp, "emit(", '"').into_iter().collect();
-    assert!(!emitted.is_empty(), "no emit() calls found in acp.rs");
+    let mut emitted = BTreeSet::new();
+    for file in ["acp.rs", "dictation.rs", "director_mcp.rs"] {
+        let src = read(&manifest_dir().join("src").join(file));
+        emitted.extend(extract_after(&src, "emit(", '"'));
+    }
+    assert!(!emitted.is_empty(), "no native emit() calls found");
 
     let mut listened = BTreeSet::new();
     for f in ui_sources() {

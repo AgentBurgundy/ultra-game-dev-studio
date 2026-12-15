@@ -1,5 +1,10 @@
 // node --experimental-strip-types --test harness/director.test.mjs
 import './director-tools.mjs';
+import './director-recovery.mjs';
+import './quick-find-cases.mjs';
+import './markdown-cases.mjs';
+import './unity-recovery-cases.mjs';
+import './voice-cases.mjs';
 import './crew-cases.mjs';
 import './engine-cases.mjs';
 import './revision-commands.mjs';

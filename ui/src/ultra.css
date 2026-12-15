@@ -19,6 +19,17 @@
 .studio .side .nav-link:hover:not(.nav-selected){background:#26213b;color:#fff}
 .studio .side .import-game{background:#242037;border-color:#39334d}
 .studio .side .import-game:hover{background:#33294c}
+.project-imports{display:grid;grid-template-columns:1.22fr 1fr;gap:6px}
+.blender-check{position:relative;flex:none}
+.blender-check>.deck-btn{display:flex;align-items:center;gap:7px;font-size:12px;white-space:nowrap}
+.blender-check i{width:7px;height:7px;border-radius:50%;background:#d6b4fd}
+.blender-check[data-found=true] i{background:#72e3cc}
+.blender-detail{background:#211d33;color:#d4cde9;border:1px solid #473d64;border-radius:9px;padding:10px;font-size:12px;line-height:1.5;white-space:normal;overflow-wrap:anywhere}
+.blender-detail p{margin:5px 0}
+.previewhead .blender-detail{position:absolute;top:100%;left:0;z-index:12;width:272px}
+.file-browser .blender-check{margin:8px 10px 0}
+.file-browser .blender-check>.deck-btn{width:100%}
+.studio .side .project-imports .import-game{white-space:nowrap;padding-inline:4px;font-size:12px;gap:5px}
 .studio .skyline{display:block;object-fit:cover;object-position:50% 50%;image-rendering:pixelated}
 .studio .panorama .skyline{object-position:59% 65%}
 .studio .panorama{height:clamp(170px,21cqw,296px);border-radius:13px}

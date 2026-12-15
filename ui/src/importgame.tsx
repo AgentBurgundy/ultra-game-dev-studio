@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import type {AgentStatus,Project} from './types';
 import {call,onboard,type GameIndex,type Draft} from './game';
 import {folderKey,folderExample} from './platform';
@@ -6,37 +6,60 @@ import {Portrait} from './pixel';
 import {fillDetails,getDetails} from './design';
 import {importDetailsSpec} from './detailJobs';
 import type {Spec} from './specialists';
+import {GitHub} from './GitHub';
+import {Icon,ICONS} from './kit';
 
-export function ImportGame({agents,projects,director,done,close}:{agents:AgentStatus[];projects:Project[];director?:{provider:AgentStatus;model:string|null};done:(p:Project,draft?:Draft,issue?:string,profile?:Spec)=>void;close:()=>void}){
+type Props={
+  agents:AgentStatus[];projects:Project[];director?:{provider:AgentStatus;model:string|null};
+  done:(p:Project,draft?:Draft,issue?:string,profile?:Spec)=>void;close:()=>void;
+  github?:boolean;project?:Project|null;refresh?:()=>void;
+};
+export function ImportGame({agents,projects,director,done,close,github=false,project,refresh}:Props){
   const ref=useRef<HTMLDialogElement>(null);
+  const folderInput=useRef<HTMLInputElement>(null);
+  const [remote,setRemote]=useState(github);
+  const [cloned,setCloned]=useState('');
   const [path,setPath]=useState('');
   const [name,setName]=useState('');
   const [game,setGame]=useState<GameIndex>();
   const [choice,setAgent]=useState<string>();
   const [acp,setAcp]=useState(false);
   const [busy,setBusy]=useState(false);
+  const [activity,setActivity]=useState('');
+  const pending=useRef(false);
   const [error,setError]=useState('');
   const existing=projects.find(p=>folderKey(p.path)===folderKey(path.trim()));
   const agent=choice??(director&&!existing?'director':'');
-  useEffect(()=>{ref.current?.showModal()},[]);
+  useEffect(()=>{
+    ref.current?.showModal();
+    if(!github)folderInput.current?.focus();
+  },[]);
+  useEffect(()=>{
+    if(game)ref.current?.querySelector<HTMLElement>('.import-stats')?.focus({preventScroll:true});
+  },[game]);
+  const run=useCallback(async (action:()=>Promise<void>)=>{
+    if(pending.current)return;
+    pending.current=true;setBusy(true);setError('');
+    try{await action()}
+    catch(e){setError(String(e))}
+    finally{pending.current=false;setBusy(false);setActivity('')}
+  },[]);
   async function inspect(folder:string){
     if(!folder.trim())return;
-    setBusy(true);setError('');setGame(undefined);setPath(folder);
-    try{
-      const result=await call<GameIndex>('inspect_game',{path:folder.trim()});
-      setGame(result);setName(folder.trim().split(/[\\/]/).filter(Boolean).pop()?.slice(0,80)||'');
-    }catch(e){setError(String(e))}finally{setBusy(false)}
+    setActivity('Scanning folder…');setGame(undefined);setPath(folder);
+    const result=await call<GameIndex>('inspect_game',{path:folder.trim()});
+    setGame(result);setName(folder.trim().split(/[\\/]/).filter(Boolean).pop()?.slice(0,80)||'');
   }
   async function browse(){
-    setBusy(true);
-    try{const chosen=await call<string|null>('pick_project_folder',{});if(chosen)await inspect(chosen)}
-    catch(e){setError(String(e))}finally{setBusy(false)}
+    setActivity('Choosing folder…');
+    const chosen=await call<string|null>('pick_project_folder',{});
+    if(chosen){setCloned('');await inspect(chosen)}
   }
   async function save(){
     if(!game||busy)return;
     if(agent==='director'&&!director){setError('Reconnect the Director or select Local scan only.');return}
-    setBusy(true);setError('');
-    try{
+    await run(async()=>{
+      setActivity(existing?'Opening project…':'Importing project…');
       const p=existing??await call<Project>('create_project',{name:name.trim(),path:path.trim(),createFolder:false});
       if(!existing){
         const current=getDetails(p.id);
@@ -54,32 +77,60 @@ export function ImportGame({agents,projects,director,done,close}:{agents:AgentSt
         }catch(e){done(p,undefined,'Project imported. Agent registration failed. '+String(e));return}
       }
       done(p,agent?onboard(game,agent):undefined);
-    }catch(e){setError(String(e));setBusy(false)}
+    });
   }
-  return <dialog className="inspector" ref={ref} onCancel={e=>{e.preventDefault();if(!busy)close()}}>
+  function dismiss(){if(!pending.current)close()}
+  function show(next:boolean){
+    if(pending.current||next===remote)return;
+    setRemote(next);setError('');
+    if(!next)window.requestAnimationFrame(()=>folderInput.current?.focus());
+  }
+  return <dialog className="inspector import-dialog" aria-labelledby="import-title" ref={ref} onCancel={e=>{e.preventDefault();dismiss()}}>
     <div className="inspector-body brief-form import-form">
-      <button className="deck-x" disabled={busy} onClick={close} aria-label="Close import">×</button>
-      <div className="sheet-head"><Portrait role="import" size={46}/><div><small>Existing game</small><h2>Import project</h2></div></div>
-      <p>Open a local folder in place. The scan runs locally and leaves the original files untouched.</p>
-      <label>Project root<div className="pick-row"><input disabled={busy} value={path} placeholder={folderExample} onChange={e=>{setGame(undefined);setPath(e.target.value)}} onKeyDown={e=>{if(e.key==='Enter')void inspect(path)}}/>
-        <button className="deck-btn" disabled={busy} onClick={browse}>Browse</button></div></label>
+      <button className="deck-x" disabled={busy} onClick={dismiss} aria-label="Close import"><Icon d={ICONS.x} size={17}/></button>
+      <div className="sheet-head"><Portrait role="import" size={44}/><div><small>{remote?'Source control':'Existing game'}</small><h2 id="import-title">{remote?'GitHub repositories':game?'Review project':'Import project'}</h2></div></div>
+      <div className="import-source" role="group" aria-label="Project source">
+        <button data-source="local" disabled={busy} aria-pressed={!remote} onClick={()=>show(false)}><Icon d={ICONS.folder}/>Local folder</button>
+        <button data-source="github" disabled={busy} aria-pressed={remote} onClick={()=>show(true)}><Icon d="M6 7v10M6 7a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M6 22a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M18 7a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M18 7c0 7-12 3-12 10"/>GitHub</button>
+      </div>
+      {remote?<GitHub project={project} refresh={refresh} busy={busy} run={run} close={dismiss} error={error} clearError={()=>setError('')}
+        cloned={async(folder,repo)=>{
+          setRemote(false);setCloned(repo);setAgent('');setAcp(false);
+          await inspect(folder);
+        }}/>:<>
+      {cloned?<p role="status" className="github-cloned"><Icon d={ICONS.check}/>Cloned {cloned}. Review the local scan before opening the project.</p>:
+        !game&&<p>Choose the game’s root folder. Studio scans it locally and leaves your files in place.</p>}
+      <div>
+        <label htmlFor="import-root">Project root</label>
+        <div className="pick-row"><input id="import-root" ref={folderInput} autoComplete="off" spellCheck={false} disabled={busy} value={path} placeholder={folderExample}
+          onChange={e=>{setCloned('');setGame(undefined);setError('');setPath(e.target.value)}}
+          onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&!game)void run(()=>inspect(path))}}/>
+          <button className="deck-btn" disabled={busy} onClick={()=>run(browse)}><Icon d={ICONS.folder}/>Browse</button>
+        </div>
+      </div>
       {game&&<>
-        <div className="import-stats"><strong>{game.profile.engine==='Auto'?'Unknown engine':game.profile.engine}</strong><span>{game.entries.length}{game.truncated?'+':''} files</span><span>{game.profile.checks.length} checks</span><span>{game.git?'Git root':'No Git root'}</span></div>
-        <div className="markers">{game.profile.markers.slice(0,8).map(m=><code key={m}>{m}</code>)}</div>
-        {existing?<p>Already added as {existing.name}. Open the existing workspace.</p>:<label>Project name<input value={name} maxLength={80} onChange={e=>setName(e.target.value)}/></label>}
-        <label>Import agent<select value={agent} onChange={e=>setAgent(e.target.value)}>
+        <div className="import-scan">
+          <div className="import-stats" role="status" tabIndex={-1}><strong>{game.profile.engine==='Auto'?'Unknown engine':game.profile.engine}</strong><span>{game.entries.length.toLocaleString()}{game.truncated?'+':''} {game.entries.length===1&&!game.truncated?'file':'files'}</span><span>{game.profile.checks.length} {game.profile.checks.length===1?'check':'checks'}</span><span>{game.git?'Git root':'No Git root'}</span></div>
+          {game.profile.engine==='Auto'&&<p>Check that you selected the project root. You can choose an engine in Game details after import.</p>}
+          {!!game.profile.markers.length&&<details><summary>Detected project files</summary>
+            <div className="markers">{game.profile.markers.map(m=><code key={m}>{m}</code>)}</div>
+          </details>}
+        </div>
+        {existing?<p>Already added as <strong>{existing.name}</strong>. Studio will reopen that workspace.</p>:<label>Project name<input disabled={busy} value={name} maxLength={80} onChange={e=>setName(e.target.value)}/></label>}
+        <label>Import agent<select disabled={busy} value={agent} onChange={e=>setAgent(e.target.value)}>
           {director&&<option value="director">Director · Fill game details with {director.provider.name}</option>}
           <option value="">Local scan only</option>
           {agents.filter(a=>a.installed&&a.id!=='imported').map(a=><option key={a.id} value={a.id}>{a.name}</option>)}<option value="imported">Bring a local ACP agent…</option>
         </select></label>
-        {agent==='imported'&&<><p>Choose a trusted local executable after import. It runs with your local permissions when launched. Cancel to keep the local map.</p><label>Startup<select onChange={e=>setAcp(e.target.value==='acp')}><option value="">Direct stdio</option><option value="acp">Pass acp argument</option></select></label></>}
-        {!agent&&<p>Open in Director to polish gameplay, add a level or run a playtest. Agents start only when you send a request.</p>}
+        {agent==='imported'&&<><p>Choose a trusted local executable after import. It runs with your local permissions when launched. Cancel to keep the local map.</p><label>Startup<select disabled={busy} value={acp?'acp':''} onChange={e=>setAcp(e.target.value==='acp')}><option value="">Direct stdio</option><option value="acp">Pass acp argument</option></select></label></>}
+        {!agent&&<p>Open in Director. Agents start only when you send a request.</p>}
         {agent==='director'?<p>The Director will use {director?.provider.name} for one read-only project review. Project context goes to that provider. Your edits take priority.</p>:agent&&<p>Review the agent brief before launching. The brief requests a read-only audit.</p>}
       </>}
-      {error&&<div className="deck-error">{error}</div>}
-      <div className="deck-actions"><button className="deck-btn" disabled={busy} onClick={close}>Cancel</button>
-        <button className="launch" disabled={busy||!path.trim()||!!game&&!existing&&!name.trim()} onClick={()=>game?save():inspect(path)}>{busy?'Working…':!game?'Scan folder':agent==='director'?'Import & fill details':agent?'Open & review brief':'Open in Director'}</button>
+      {error&&<div className="deck-error" role="alert">{error}</div>}
+      <div className="deck-actions"><button className="deck-btn" disabled={busy} onClick={dismiss}>Cancel</button>
+        <button className="launch" aria-live="polite" disabled={busy||!path.trim()||!!game&&!existing&&!name.trim()} onClick={()=>game?save():run(()=>inspect(path))}>{busy?activity||'Working…':!game?'Scan folder':agent==='director'?'Import & fill details':agent?'Open & review brief':'Open in Director'}</button>
       </div>
+      </>}
     </div>
   </dialog>
 }

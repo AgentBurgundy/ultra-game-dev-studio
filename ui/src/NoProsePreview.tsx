@@ -19,7 +19,7 @@ export function useNoProse(id:number,value:string,disabled:boolean,draft:(text:s
     }catch{setError(true)}
   }
   const setting=<button type="button" className="chat-toggle" disabled={disabled} aria-pressed={on} onClick={toggle}
-    title="Trim filler in agent requests locally. Chat history keeps your words. Type /no-prose for a preview.">{on?'✓ No prose':'No prose'}</button>;
+    title="Trim filler in agent requests locally. Chat history keeps your words. Type /no-prose for a preview.">{on?'✓ Trim filler':'Trim filler'}</button>;
   const preview=<>
     {error&&<div role="alert" className="director-error">Could not save the cleanup preference. The previous setting still applies.</div>}
     {visible&&<section className="brief-preview" aria-label="No prose preview">
@@ -34,7 +34,7 @@ export function useNoProse(id:number,value:string,disabled:boolean,draft:(text:s
         {!input?<p>Type a request after /no-prose to preview it here.</p>:
           result.parts.length?result.parts.map((p,i)=><div className="brief-part" key={i}><b>{p.kind}</b><span>{p.text}</span></div>):
           <p>Kept as written. No safe cuts found.</p>}
-        <small>{explicit?'Preview only. Press Enter to keep editing without sending.':on?'Only the agent input changes. Your message stays in chat.':'No prose is off. The original will be sent.'}</small>
+        <small>{explicit?'Preview only. Press Enter to keep editing without sending.':on?'Only the agent input changes. Your message stays in chat.':'Trim filler is off. The original will be sent.'}</small>
       </div>}
     </section>}
   </>;

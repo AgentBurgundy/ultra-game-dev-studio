@@ -1,5 +1,6 @@
 import type {GameIndex} from './game';
 import {ProjectFiles} from './DirectorAssets';
+import {BlenderCheck} from './BlenderCheck';
 import { Suspense, lazy } from 'react';
 
 // Loaded on demand: three.js and CodeMirror are most of the bundle, and the
@@ -117,6 +118,7 @@ export function PreviewPane({
     <div className="previewpane" data-tab={tab}>
       <div className="previewhead">
         <span className="previewtitle">{meta.title}</span>
+        {(tab==='3d'||tab==='rig')&&<BlenderCheck/>}
         {tab==='rig'&&openMotion&&<button className="deck-btn open-motion-library" onClick={openMotion}>Free animations</button>}
         <span className={'chip ' + (meta.live ? 'ok' : 'warn')}>{meta.badge}</span>
         <span className="previewnote">{meta.note}</span>

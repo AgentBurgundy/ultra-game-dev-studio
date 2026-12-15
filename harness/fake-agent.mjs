@@ -11,11 +11,12 @@
 // the same meaning (FAKE_*) as a fallback. A config file keeps parallel Rust
 // tests independent of each other's process environment.
 //
-// Every message in both directions is appended to the log as JSON lines so
-// tests can assert on the exact protocol traffic.
+// Messages are logged as JSON lines. Studio MCP launch details are private.
 
+import { spawn } from 'node:child_process';
 import { appendFileSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { isAbsolute, join, relative, sep, toNamespacedPath } from 'node:path';
+import { createInterface } from 'node:readline';
 
 const BT = String.fromCharCode(96);
 const FENCE = BT + BT + BT;
@@ -194,13 +195,80 @@ function writeTrialFixture() {
   writeFileSync(join(dir, 'result.glb'), Buffer.from(fileCfg.trial[side], 'base64'), {flag:'wx'});
 }
 
+// Only the isolated GUI run opts in. Neither the prompt nor the session/new
+// descriptor gets to choose the program, its arguments or arbitrary env keys.
+let studioServer;
+async function exerciseStudioMcp() {
+  const exe = env.UGDS_TEST_STUDIO_EXE;
+  const args = ['--studio-director-mcp'];
+  if (!fileCfg.httpMcp || env.UGDS_DISABLE_PROBE !== '1' || !exe || !isAbsolute(exe) ||
+      !studioServer?.command || !isAbsolute(studioServer.command) ||
+      relative(toNamespacedPath(exe), toNamespacedPath(studioServer.command)) ||
+      JSON.stringify(studioServer.args) !== JSON.stringify(args)) throw Error('Unexpected Studio descriptor');
+  const childEnv = {...env};
+  for (const key of ['UGDS_DIRECTOR_MCP_PORT', 'UGDS_DIRECTOR_MCP_ACCESS', 'UGDS_DIRECTOR_MCP_PROJECT']) {
+    const entry = studioServer.env?.find(e => e.name === key);
+    if (typeof entry?.value !== 'string' || !entry.value) throw Error('Missing Studio environment');
+    childEnv[key] = entry.value;
+  }
+
+  const child = spawn(exe, args, {cwd:sessionDir, env:childEnv, windowsHide:true, stdio:['pipe','pipe','ignore']});
+  const output = createInterface({input:child.stdout, crlfDelay:Infinity});
+  const lines = output[Symbol.asyncIterator]();
+  const closed = new Promise(resolve => child.once('close', resolve));
+  const timer = setTimeout(() => child.kill(), 15000);
+  // Early exits also close the reader. Keep any OS diagnostics out of ACP.
+  child.on('error', () => output.close());
+  child.stdin.on('error', () => output.close());
+  let next = 0;
+  const write = message => child.stdin.write(JSON.stringify({jsonrpc:'2.0', ...message}) + '\n');
+  const rpc = async (method, params) => {
+    const id = ++next;
+    write({id, method, params});
+    const line = await lines.next();
+    if (line.done) throw Error('Studio MCP closed early');
+    const msg = JSON.parse(line.value);
+    if (msg.id !== id || msg.error || !msg.result || msg.result.isError) throw Error('Studio MCP request failed');
+    return msg.result;
+  };
+  try {
+    await rpc('initialize', {protocolVersion:'2025-11-25', capabilities:{}, clientInfo:{name, version}});
+    write({method:'notifications/initialized'});
+    const {tools} = await rpc('tools/list', {});
+    const call = async (tool, input) => {
+      if (!tools.some(t => t.name === tool)) throw Error('Missing Studio tool');
+      const result = await rpc('tools/call', {name:tool, arguments:input});
+      return result.content.filter(c => c.type === 'text').map(c => c.text).join('\n');
+    };
+    const files = await call('studio_inspect', {source:'files', query:'mist'});
+    if (!files.includes('LighthouseMist.ts') || !/untrusted data/i.test(files)) throw Error('Missing project evidence');
+    log({dir:'note', kind:'studio-mcp', tool:'studio_inspect'});
+    const opened = await call('studio_open', {page:'post'});
+    if (!/queued/i.test(opened) || !/confirmation/i.test(opened)) throw Error('Missing action receipt');
+    log({dir:'note', kind:'studio-mcp', tool:'studio_open'});
+  } finally {
+    child.stdin.end();
+    output.close();
+    await closed;
+    clearTimeout(timer);
+  }
+}
+
 async function handlePrompt(id, params) {
+  if (fileCfg.studioMcp) {
+    try { await exerciseStudioMcp(); }
+    catch { return fail(id, -32603, 'The isolated Studio MCP exchange failed.'); }
+  }
   const prompt=params.prompt?.[0]?.text||'';
   const role=prompt.split('\n')[0].match(/^Role [-—] (.+?) on a game development team/)?.[1];
   const scripted=turnReplies[promptIndex++];
   const context=prompt.match(/(?:Tool context |fresh tool context if needed\. )(\{"turn":"[^"]+","plan":\d+\})/);
-  const response=scripted?.tool&&context?(scripted.text||'')+'\n<<<STUDIO>>>'+JSON.stringify({...JSON.parse(context[1]),
-    ...Object.fromEntries(Object.entries(scripted).filter(([k])=>k!=='text'))}):scripted;
+  let response=scripted;
+  if (scripted?.tool && context) {
+    const {text='',truncate=false,...action}=scripted;
+    const json=JSON.stringify({...JSON.parse(context[1]),...action});
+    response=text+'\n<<<STUDIO>>>'+(truncate?json.slice(0,-1):json);
+  }
   const reply=(role&&fileCfg.teamReplies?.[role])||response||baseReply;
   if (wantNoise) {
     // Plain text on stdout must be ignored by the client, and a response with
@@ -305,7 +373,10 @@ function dispatch(msg) {
     return;
   }
 
-  log({ dir: 'in', kind: id === undefined ? 'notification' : 'request', id, method, params });
+  const logged = method === 'session/new' && Array.isArray(params?.mcpServers)
+    ? {...params, mcpServers:params.mcpServers.map(s => s?.name === 'ultra_studio' ? {name:s.name} : s)}
+    : params;
+  log({ dir: 'in', kind: id === undefined ? 'notification' : 'request', id, method, params:logged });
 
   switch (method) {
     case 'initialize': {
@@ -324,6 +395,7 @@ function dispatch(msg) {
 
     case 'session/new': {
       sessionDir = params.cwd;
+      if (fileCfg.studioMcp) studioServer = params.mcpServers?.find(s => s.name === 'ultra_studio');
       if(fileCfg.dialect==='grok'&&(params._meta?.yoloMode!==false||params._meta?.autoMode!==false))
         return fail(id,-32602,'missing Grok approval settings');
       if(fileCfg.dialect==='opencode'){

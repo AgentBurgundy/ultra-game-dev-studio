@@ -89,6 +89,8 @@ export function blockedBuild(items:Assignment[],children:(Job|undefined)[]){
     ...blocked.map(describe),
     integration?'Continue build retries integration without attaching an editor. If you have this project open in Unreal, save and close it first. Studio checks the package before playtesting.':
     source?'Continue build retries the blocked work against the saved files. Integration checks imported assets and playback before QA.':
+    blocked.some(b=>unityEngine(b.job.spec.engine))&&items.some(t=>t.role==='code'||t.role==='world')?
+      'Continue build checks the Unity project and prepares missing project files before retrying. Completed tasks stay in place.':
       'Review each assignment in Edit & retry. Playtesting waits for the required work.',
   ].filter(Boolean).join(' ');
 }

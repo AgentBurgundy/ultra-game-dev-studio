@@ -9,7 +9,8 @@ import {loadDraft,saveDraft} from './directorAction';
 import {moveIdea} from './gameIdeas';
 import {blockedReason,jobLabel,stepName,taskSummary} from './workflow';
 import {hudModule} from './hudRecovery';
-import {readTool,roleNames,studioInstructions,studioPages,toolResult,type Destination,type StudioTool} from './directorTools';
+import {nativeStudioTurn,repairInstructions,roleNames,studioInstructions,studioMarker,studioPages,studioResponse,toolResult,
+  type Destination,type Inspection,type StudioRequest,type StudioTool} from './directorTools';
 import {layoutIssue,planEngine} from './buildReadiness';
 import {characterEvidence} from './characterEvidence';
 import {assetOrder} from './assetInstall';
@@ -228,9 +229,11 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     const newConcept=designing&&!queued&&changesConcept(input);
     const context=newConcept?retainedDetails(id,details):details;
     const lines:Line[]=queued?thread.lines.slice(0,-1):[...thread.lines,{who:'you',text:input,files:outgoing.map(f=>f.name)}];
+    let explanation='';
+    const report=(text:string)=>explanation?explanation+'\n\n**Studio** · '+text:text;
     function showPlan(planId:number,text:string){
       setFiles([]);
-      update({provider,draft:'',lines:[...lines,{who:'director',text,planId}]});
+      update({provider,draft:'',lines:[...lines,{who:'director',text:report(text),planId}]});
     }
     const local=composer(input);
     const motion=!order&&local.motion;
@@ -260,7 +263,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     async function dispatch(mode:Order,target:string,recovery?:number){
       if(!project){
         queuedConcept={idea:id,request:input,order:mode};
-        update({provider,draft:'',lines:[...lines,{who:'director',text:'Choose a project folder so I can work on the game there. I’ll pick up this request when it’s created.',queued:true}]});
+        update({provider,draft:'',lines:[...lines,{who:'director',text:report('Choose a project folder so I can work on the game there. I’ll pick up this request when it’s created.'),queued:true}]});
         desktop?.create();
         return;
       }
@@ -281,7 +284,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     const job=builds.board.rows.find(j=>j.id===builds.active?.id)??builds.pending??builds.paused??builds.lastBuild;
     const run=job&&builds.get(job);
     const release=job&&builds.holdPlan(job.id);
-    let off:(()=>void)|undefined;
+    let off:(()=>void)|undefined,offTools:(()=>void)|undefined;
     let raw='';
     try{
       setError('');setPending(input);setPartial('');setThread(old=>({...old,draft:''}));
@@ -292,8 +295,9 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
         if(ticket!==turn.current)return;
         setSession(active);
       }
+      const sessionId=active.session_id;
       off=await window.__TAURI__.event.listen('acp://update',({payload:p}:any)=>{
-        if(ticket!==turn.current||p.agentId!=='director'||p.projectId!==projectId||p.kind!=='agent_message_chunk')return;
+        if(ticket!==turn.current||p.agentId!=='director'||p.projectId!==projectId||p.sessionId&&p.sessionId!==sessionId||p.kind!=='agent_message_chunk')return;
         raw+=p.update?.content?.text??'';
         setPartial(parseReply(raw).text);
       });
@@ -328,44 +332,93 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       const text=[conversation(input,context,engine,session?[]:thread.lines,project?.name,undefined,noProseEnabled(id),
         {sketch:designing,newConcept,tools:true}),project&&index?gameSummary(index):'',status,
         provided.length?'The developer has pinned '+provided.length+' approved concept images. Use those in place of new concept generation.':'',
-        studioInstructions(envelope)].filter(Boolean).join('\n\n');
+        studioInstructions(envelope,active.studio_tools)].filter(Boolean).join('\n\n');
       const attachments=await readFiles(files);
       if(ticket!==turn.current)return;
-      let prompt=text,result:PromptOutcome,tool:StudioTool|undefined;
-      for(let pass=0;;pass++){
-        result=await call<PromptOutcome>('acp_prompt',{agentId:'director',text:prompt,projectId,sessionId:active.session_id,attachments:pass?[]:attachments});
-        if(ticket!==turn.current)return;
-        usage();
-        if(result.stop_reason!=='end_turn'){tool=undefined;break}
-        tool=readTool(raw,envelope);
-        if(tool?.tool!=='inspect')break;
-        if(pass>=2)throw Error('The Director reached the inspection limit. No changes applied.');
-        const {query,source}=tool;
+      const current=()=>ticket===turn.current&&(!project||builds.currentPlanId()===envelope.plan);
+      async function inspect({source,query}:Inspection){
         setOperation('Checking '+source+'…');
         const match=(s:string)=>s.toLowerCase().includes(query.toLowerCase());
-        let evidence:unknown;
-        if(source==='build')evidence=await call('latest_build',{projectId,engine});
-        else if(source==='files')evidence={truncated:index?.truncated,entries:index?.entries.filter(e=>match(e.path)).slice(0,45).map(e=>[e.path,e.bytes])};
-        else if(source==='characters'&&project)evidence=await characterEvidence(project);
-        else if(source==='motion')evidence=searchMotion(query).slice(0,10).map(({pack,clip})=>[pack.name,clip.name,pack.license]);
-        else evidence=(await builds.board.refresh()||[]).filter(j=>j.spec.project_id===projectId&&match(j.id+' '+j.spec.role+' '+roleOf(j.spec.role).name))
+        if(source==='blender')return call('blender_status',{});
+        if(source==='prerequisites')return engine==='Auto'?{next:'Select the project engine to check its prerequisites.'}:
+          call('engine_prerequisites',{projectId:projectId||null,engine});
+        if(source==='build')return call('latest_build',{projectId,engine});
+        if(source==='files')return {truncated:index?.truncated,entries:index?.entries.filter(e=>match(e.path)).slice(0,45).map(e=>[e.path,e.bytes])};
+        if(source==='characters'&&project)return characterEvidence(project);
+        if(source==='motion')return searchMotion(query).slice(0,10).map(({pack,clip})=>[pack.name,clip.name,pack.license]);
+        return (await builds.board.refresh()||[]).filter(j=>j.spec.project_id===projectId&&match(j.id+' '+j.spec.role+' '+roleOf(j.spec.role).name))
           .slice(0,7).map(j=>[j.id,j.spec.role,jobLabel(j),shorten(checkHandoff(j),580)]);
+      }
+      const native=active.studio_tools?nativeStudioTurn(envelope,current,inspect):undefined;
+      let deliveryFailed=false;
+      if(native){
+        offTools=await window.__TAURI__.event.listen('director-tool-request',async({payload:p}:{payload:StudioRequest})=>{
+          if(p.projectId!==projectId||p.sessionId!==sessionId)return;
+          let reply;
+          try{reply=await native.request(p.name,p.args)}
+          catch{reply={error:true,result:'Studio could not process this request.'}}
+          try{await call('director_tool_reply',{projectId,sessionId,requestId:p.requestId,...reply})}
+          catch{deliveryFailed=true}
+          if(ticket===turn.current)setOperation('');
+        });
+        if(ticket!==turn.current)return;
+      }
+      let prompt=text,result:PromptOutcome,tool:StudioTool|undefined;
+      let inspections=0,repair:string|undefined,originalAnswer='';
+      function rejected(reason:string){
+        const answer=parseReply(raw).text||originalAnswer;
+        const notice=reason+' No action was applied.';
+        if(!answer){setError(notice);if(!remoteText)draft(typed);return}
+        setFiles([]);
+        update({provider,draft:'',lines:[...lines,{who:'director',text:answer+'\n\n**Studio** · '+notice}]});
+      }
+      for(let pass=0;;pass++){
+        result=await call<PromptOutcome>('acp_prompt',{agentId:'director',text:prompt,projectId,sessionId,attachments:pass?[]:attachments});
+        if(ticket!==turn.current)return;
+        usage();
+        if(native){
+          const response=native.finish(result.stop_reason==='end_turn');
+          if(deliveryFailed)return rejected('Studio lost the connection to the Director.');
+          if(raw.includes(studioMarker))return rejected('The Director sent a text command outside its registered tools.');
+          if(response.issue)return rejected(response.issue);
+          tool=response.tool;
+          break;
+        }
+        if(result.stop_reason!=='end_turn'){tool=undefined;break}
+        const response=studioResponse(raw,envelope,repair);
+        if(response.issue)return rejected(response.issue);
+        if(response.repair!==undefined){
+          if(!current())return rejected('The plan changed during this turn.');
+          repair=response.repair;
+          originalAnswer=parseReply(raw).text;
+          setOperation('Checking the Director’s request…');
+          envelope.turn=crypto.randomUUID();
+          prompt=repairInstructions(envelope);
+          raw='';setPartial('');
+          continue;
+        }
+        tool=response.tool;
+        if(tool?.tool!=='inspect')break;
+        if(++inspections>2)return rejected('The Director reached the inspection limit.');
+        if(!current())return rejected('The plan changed during this turn.');
+        const evidence=await inspect(tool);
         if(ticket!==turn.current)return;
         envelope.turn=crypto.randomUUID();
         prompt=toolResult(evidence,envelope);
         raw='';setPartial('');
       }
       if(tool){
+        const reply=(text:string)=>{setFiles([]);update({provider,draft:'',lines:[...lines,{who:'director',text:report(text)}]})};
+        const planId=job?.id??0;
+        if(!current())return rejected('The plan changed while the Director was responding.');
+        if(remoteText&&(tool.tool==='engine'||tool.tool==='open'||tool.tool==='play'||'engine' in tool&&tool.engine&&tool.engine!==engine)){
+          reply('Use the desktop Director for navigation, launching a game or changing engines.');return;
+        }
         if(newConcept){
           lines[lines.length-1].newConcept=true;
           fillDetails(id,undefined,undefined,true);
         }
-        const reply=(text:string)=>{setFiles([]);update({provider,draft:'',lines:[...lines,{who:'director',text}]})};
-        const planId=job?.id??0;
-        if(project&&builds.currentPlanId()!==planId)throw Error('The plan changed while the Director was responding. Check the latest team and retry.');
-        if(remoteText&&(tool.tool==='engine'||tool.tool==='open'||tool.tool==='play'||'engine' in tool&&tool.engine&&tool.engine!==engine)){
-          reply('Use the desktop Director for navigation, launching a game or changing engines.');return;
-        }
+        explanation=parseReply(raw).text;
         if(tool.tool==='open'){
           const destination=tool.page;
           reply('Opened '+studioPages(!!project).find(p=>p.key===destination)!.label+'.');
@@ -373,8 +426,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
         }
         if(tool.tool==='engine'){
           saveEngine(id,tool.engine);
-          const answer=parseReply(raw).text;
-          reply((answer?answer+'\n\n':'')+'Engine set to **'+tool.engine+'**.'+(priorEngine&&priorEngine!=='Auto'&&priorEngine!==tool.engine?
+          reply('Engine set to **'+tool.engine+'**.'+(priorEngine&&priorEngine!=='Auto'&&priorEngine!==tool.engine?
             ' The old '+priorEngine+' plan stays intact. A replacement can reuse approved artwork and compatible assets.':''));
           return;
         }
@@ -419,9 +471,11 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
         }
       }
       const reply=parseReply(raw);
+      if(!reply.text&&repair!==undefined)return rejected('The Director did not return a usable answer.');
       if(!reply.text)throw Error('The provider returned no text ('+result.stop_reason+'). Retry or choose another provider.');
-      reply.suggestions=chatDetails(input,reply.suggestions,designing);
-      if(result.stop_reason==='end_turn'&&(reply.suggestions||newConcept)){
+      const conversationOnly=repair===undefined&&!raw.includes(studioMarker);
+      reply.suggestions=conversationOnly?chatDetails(input,reply.suggestions,designing):undefined;
+      if(conversationOnly&&result.stop_reason==='end_turn'&&(reply.suggestions||newConcept)){
         if(newConcept)lines[lines.length-1].newConcept=true;
         try{fillDetails(id,reply.suggestions,undefined,newConcept)}
         catch{setError('Could not save the Director’s game details. Check local storage.')}
@@ -437,6 +491,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       if(ticket===turn.current)setSession(null);
     } finally {
       if(release)release();
+      offTools?.();
       off?.();
       if(ticket===turn.current){setOperation('');setPending('');setPhase('idle');setPartial('')}
     }
@@ -495,6 +550,6 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
   }
   const hasDraftFiles=Object.values(drafts).some(list=>list.length>0);
   const attachedIdeas=Object.keys(drafts).map(Number).filter(k=>k<=0&&drafts[k].length>0);
-  return {composer,proposal,operation,confirmAction,dismissAction:()=>setProposal(undefined),replacePlan,thread,files,setFiles,forgetFiles,hasDraftFiles,attachedIdeas,designing,provided,pin,isPinned,unpin,attach,transfer,cancelCreation,takeHandoff,provider,selected,available,session,phase,busy,partial,pending,error,storageError,draft,choose,send,startAsset,clear,disconnect,lost};
+  return {composer,proposal,operation,confirmAction,dismissAction:()=>setProposal(undefined),dismissError:()=>setError(''),replacePlan,thread,files,setFiles,forgetFiles,hasDraftFiles,attachedIdeas,designing,provided,pin,isPinned,unpin,attach,transfer,cancelCreation,takeHandoff,provider,selected,available,session,phase,busy,partial,pending,error,storageError,draft,choose,send,startAsset,clear,disconnect,lost};
 }
 export type DirectorState=ReturnType<typeof useDirector>;

@@ -55,7 +55,7 @@ export function StudioUpdates({version,busy,draft}:Props){
   return <>
     <button className={'studio-updates'+(offer?' available':'')} type="button" onClick={open}
       aria-label={offer?'Update Studio to v'+offer.version:'Check for Studio updates'} title={offer?'Studio v'+offer.version+' available':'Check for updates'}>
-      <Icon d={download} size={16}/><span>{offer?'Update available':'Updates'}</span>
+      <Icon d={download} size={16}/><span>{offer?(window.__STUDIO_LOCAL_REVISION__?'Public release':'Update available'):'Updates'}</span>
     </button>
     <dialog className="update-dialog" ref={dialog} aria-labelledby="updates-title" onCancel={event=>{if(installing)event.preventDefault()}}>
       <header>
@@ -68,6 +68,7 @@ export function StudioUpdates({version,busy,draft}:Props){
           offer?'Version '+offer.version+' available':error?'Unable to check for updates':checked?'No newer release found':'Check for a new release'}
       </div>
       {offer&&<>
+        {window.__STUDIO_LOCAL_REVISION__&&<p className="update-wait">Installing the public release replaces this local build. It may lack changes you’re testing.</p>}
         {notes&&<div className="update-notes">{notes}</div>}
         <p>{(offer.bytes/1048576).toFixed(1)} MB · {portable?'Studio will verify the download, keep a backup and restart. Your projects and saved chats stay in place.':'Download '+offer.package+' from GitHub, then quit Studio and install the new version.'}</p>
         {!installing&&busy&&<p className="update-wait">Finish active tasks and chats before restarting Studio.</p>}

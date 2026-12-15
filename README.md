@@ -40,9 +40,21 @@
 
 Starting another game keeps unfinished ideas under **Projects** as local drafts, including unsent text. Unsent attachments stay in memory until you close Studio.
 
+Open **Projects** to search your library and pin games. Press `Ctrl+K` to jump to a page, project or indexed file. Use `Ctrl+\` to collapse the sidebar. Drag the left edge of **Game details** to resize it, or double-click to reset. Use Command in place of Ctrl on macOS.
+
+In Director, use `Ctrl+F` to search the conversation. Press Enter for the next match, Shift+Enter for the previous match and Esc to return to your draft. The **+** menu puts a suggested request in the composer for you to edit before sending.
+
+If a build pauses, choose **Review issue** or the issue count to jump to a blocked assignment. Choose **Edit & retry** to see the reason and revise the task. Switching assignments keeps your unsent notes while the build card stays open. Any permission to edit an additional module file applies to one retry.
+
+In the Windows desktop app, select the **microphone** in Director, Direct chat or a Game Pieces conversation. Wait for **Listening**, speak a phrase and pause to insert it at the cursor. A selection is replaced. Review or edit the text before pressing **Send**. Press **Esc** or **Cancel** to discard the recording. Switching chats or leaving the app also stops the microphone.
+
+Studio uses the default microphone and an installed Windows speech recognizer. Each request lasts up to 30 seconds. Studio keeps the transcript like any other draft and sends only the text when you submit it. It does not save or upload the recording. If the mic is unavailable, check Windows microphone access for desktop apps and the installed speech language.
+
 Ask for ideas freely. If you change direction during design, earlier pitches stay in the chat while the new idea goes to the team. Use **Send** for questions and instructions. The Director uses your conversation, engine choice and current assignments to decide what to do. A request to build can start work and use provider credits. Ask for a plan for review first if you want to approve it before development.
 
 The Director can inspect indexed filenames, recent job reports, the latest build and the animation catalog. It can open Studio pages, save an engine choice, start or resume development and request a playtest. Launching an export or stopping work from a conversation requires confirmation. You can still use **Cancel build** directly on the build card.
+
+Ask *What’s missing for a Unity build on this computer?* or *Check the last build and reopen the animation assignment with my feedback.* With a compatible provider the Director can inspect the project up to four times and propose one change in one turn. Studio checks the request against the current project and plan. For text-only providers, Studio asks the model to correct a malformed action once before showing an error.
 
 Try a prompt like this one.
 
@@ -61,7 +73,7 @@ Open **Game pieces → New piece**. Choose a shader, post-processing look, visua
 
 **Post-processing** has six looks with live grading, bloom, lens controls and a global mix. Use the comparison slider to check the change on the sample scene or your own PNG, JPEG or WebP. Your reference image stays in the preview. The saved look contains the settings only.
 
-1. Choose **Save as piece** to keep the current source and settings. Ask about variations in the piece chat or edit the brief directly. Chat uses the selected AI provider in a separate scratch folder. Studio denies tool permission requests during discussion.
+1. Choose **Save as piece** to keep the current source and settings. Ask about variations in the piece chat or edit the brief directly. Press `Ctrl+S` in the brief to save a version. Chat uses the selected AI provider in a separate scratch folder. Studio denies tool permission requests during discussion.
 2. **Preview changes** opens a suggested adjustment when the provider returns compatible settings. Save it to create another version. **Restore** brings an older version forward and keeps the newer work in history.
 3. With a game open, choose **Implement in game**, describe where the piece belongs and optionally limit edits to specific files or folders. Confirm to send a single specialist the brief, saved version and placement. This leaves your Director chat and any unsent draft alone. Check the task report and verify the result in the game.
 
@@ -72,7 +84,7 @@ Open **Game pieces → New piece**. Choose a shader, post-processing look, visua
 Open a game and choose **Test lab → AI comparison**. Pick a 3D prop, character, environment, rigging, animation or concept art test. Start with an example or write a shared brief. Use a project file up to 32 MiB or browse for a local file up to 8 MiB. Rigging takes a self-contained GLB. Animation needs a skinned GLB. Other tests accept a PNG or JPEG as an optional reference.
 
 1. Choose a provider and model for A and B. The same settings on both sides let you test consistency. **Run comparison** sends the same brief and copies of the same source to two specialist sessions. Both can incur charges against the project budget. Each has its own approvals and stop control.
-2. Inspect the outputs side by side. Drag to orbit both models, zoom, show wireframes or skeletons, and choose an animation on each side. The longer clip sets the cycle time. Scrubbing compares the same percentage of both clips. **Compare files** opens two local GLBs without using an agent or a project.
+2. Inspect the outputs side by side. Drag to orbit both models, zoom, show wireframes or skeletons, and choose an animation on each side. The longer clip sets the cycle time. Scrubbing compares the same percentage of both clips. In **Compare files**, drop two local GLBs together or one on each side. This works without an agent or a project.
 3. Compare the reported model, elapsed time, tokens and estimated cost. The file checks cover mesh structure, skinning and keyed movement as appropriate. Judge the appearance and motion yourself. Rate each result from 1 to 5, add notes and choose a winner or a tie.
 4. **Import to game** copies the selected output to a new file under `Art/Trials`. You can use an imported model for a rigging test, then test animation on the winning rig. Importing does not wire the asset into a scene. Reopen **Recent comparisons** to review scores or choose **Set up rematch** to reuse the original input snapshot.
 
@@ -90,11 +102,11 @@ The catalog includes humanoid clips from Quaternius’ [Universal Animation Libr
 
 ### Preview the request an agent receives
 
-**No prose** is on by default for each project. Type `/no-prose` followed by a request in the desktop Director to see a local preview. For example, try the following.
+**Trim filler** is on by default for each project. Type `/no-prose` followed by a request in the desktop Director to see a local preview. For example, try the following.
 
 > /no-prose Hey Director, please improve the landing. Keep the current rig. No new player model. Verify at 0.25x. Thanks!
 
-The preview separates the requested change, constraints and checks. Press Enter once to return to the original draft without sending anything. You can also expand **Agent input** while typing normally. Switch **No prose** off to keep the wording unchanged.
+The preview separates the requested change, constraints and checks. Press Enter once to return to the original draft without sending anything. You can also expand **Agent input** while typing normally. Switch **Trim filler** off to keep the wording unchanged.
 
 Studio uses local rules to trim greetings, repeated constraints and sign-offs. It leaves recognized code, quotes, asset recipes and transcripts alone. Chat history and action selection use your original wording. The preview covers your text only. The Director also supplies project context and role instructions. No extra model call is required.
 
@@ -109,6 +121,8 @@ The setup screen appears automatically on a fresh install. Open **AI providers**
 | Gemini | [Antigravity CLI](https://antigravity.google/docs/install/) and `agy login`. Studio also recognizes Gemini CLI when Antigravity is absent. |
 | DeepSeek | [OpenCode](https://opencode.ai/docs/) and `opencode auth login deepseek`, or configure `DEEPSEEK_API_KEY` for OpenCode. |
 | Ollama | [OpenCode](https://opencode.ai/docs/) and system curl. Ollama can run on a different computer. |
+
+Studio requests temporary sessions from the built-in Codex and Claude Code adapters. Game conversations stay in Studio. Existing conversations in your provider’s history are untouched.
 
 ### Use a homelab server
 
@@ -150,6 +164,12 @@ Choose **Import game** and select the source folder. **Local scan only** opens t
 
 For example, try *Polish the rooftop landing. Keep the jump arc and controls. Compare the landing before and after, then test the checkpoint and retry.* Or try *Add a second rooftop level with a moving train. Keep level one intact and test the transition in both directions.*
 
+### Connect GitHub
+
+Open **GitHub** in the sidebar or choose **Import game → GitHub**. Studio uses local Git and the GitHub CLI account on this computer, independently of your AI provider. Sign in from the panel on Windows or run `gh auth login --hostname github.com --web`, then choose **Refresh**.
+
+Choose a repository or enter `owner/name`. **Clone & scan** creates a new folder and lets you review the game before opening it. **Link this game** can initialize Git and add an origin after confirmation. Studio preserves existing remotes and leaves committing and pushing to you.
+
 ### Revise a build
 
 Send follow-ups while the Director is planning. Studio saves each change on the build card and applies it to the relevant assignments before they start. If several steps match, Studio pauses for you to choose one. A draft stays a draft until you use **Build when ready**, run it or ask the Director to start.
@@ -185,6 +205,8 @@ Open **Director → Worlds** to generate a district, preview a GLB, fit modular 
 ### Background engine control
 
 Open a trusted game folder and expand the engine name in **Director → Details** or **Playtests**. Studio saves the setting per project. Starting a specialist or a playtest can execute project code.
+
+In **Game details**, choose an engine and expand its setup checklist to see what Studio found on this computer. **Setup guide** opens the installation instructions. Select **Recheck** after making changes. The 3D and rig previews also show Blender’s version and location when available. Expand the Blender status for setup help.
 
 | Setting | What Studio does |
 | --- | --- |
@@ -223,6 +245,10 @@ The Director picks specialists for your game. Independent tasks can run together
 ### Unity projects
 
 Select **Unity** in the interview or in **Game details**. Studio looks for the standard project files at the root and a scene in `Assets`. **Play Unity** launches a native desktop player. **Open in Unity** opens the project with its matching installed editor when no player is available. A web-only Unity release needs an uncompressed Unity Web export with its loader, data and WebAssembly files. An unrelated HTML game cannot satisfy the Unity launch or QA checks.
+
+If a build paused because `ProjectSettings` or `Packages` was missing, open **Game details → Unity setup** and verify the folder. Install and activate the matching editor in Unity Hub. For a new project Studio uses the newest installed release editor. For custom locations, set `ULTRA_UNITY_EDITORS` to the folder containing the version directories and restart Studio.
+
+Choose **Automatic** or **Headless only**, close any Unity session holding the project lock and select **Continue build**. Studio uses the editor to generate defaults in a temporary project, copies missing setup files into the game root and preserves existing files and completed work. Restore any custom project settings from source control. Batch setup and tests work without Unity MCP. For live tools, verify the connection in the provider you selected. A working Claude connection does not establish Codex access.
 
 ### Follow a running task
 

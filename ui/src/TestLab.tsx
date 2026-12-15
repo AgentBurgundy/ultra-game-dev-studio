@@ -24,6 +24,11 @@ const size=(bytes:number)=>bytes>=1048576?(bytes/1048576).toFixed(1)+' MB':Math.
 const date=(ms:number)=>new Date(ms).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
 const stamp=(side:Side)=><span className="trial-letter" data-side={side}>{side}</span>;
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
+function ratingSummary(t:Trial,s:Side){
+  const scores=t[s].ratings?.filter(n=>n>=1&&n<=5)??[];
+  return scores.length===tests[t.kind].criteria.length?
+    (scores.reduce((sum,n)=>sum+n,0)/scores.length).toFixed(1)+' / 5':scores.length+' of '+tests[t.kind].criteria.length+' rated';
+}
 const view=(a?:ArrayBuffer,b?:ArrayBuffer)=><Suspense fallback={<div className="previewloading">Opening comparison…</div>}>
   <Viewer left={a} right={b}/></Suspense>;
 
@@ -39,16 +44,16 @@ function LanePicker({side,value,change,choices,catalogs}:{
   const levels=effortOptions(catalogs[value.agent]);
   return <div className="lab-picker" data-side={side}>
     <div>{stamp(side)}<strong>{provider?.name||'Choose a provider'}</strong>
-      <small>{provider?.models.length?provider.models.length+' models':'Provider default'}</small></div>
+      <small>{provider?.models.length?provider.models.length+(provider.models.length===1?' model':' models'):provider?'Provider default':'Setup needed'}</small></div>
     <div className="lab-inputs">
-      <label>Provider<select aria-label={'Provider '+side} value={value.agent} onChange={e=>{
+      <label>Provider<select aria-label={'Provider '+side} value={value.agent} disabled={!choices.length} onChange={e=>{
         const p=choices.find(v=>v.id===e.target.value);
         if(p)change({...value,agent:p.id,model:p.models.find(m=>m===p.current)??p.models[0]??null});
       }}>
         {!provider&&<option disabled value={value.agent}>Unavailable</option>}
         {choices.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
       </select></label>
-      <label>Model<select aria-label={'Model '+side} value={value.model??''} onChange={e=>change({...value,model:e.target.value||null})}>
+      <label>Model<select aria-label={'Model '+side} disabled={!provider?.models.length&&!value.model} value={value.model??''} title={value.model||'Provider default'} onChange={e=>change({...value,model:e.target.value||null})}>
         <option value="">Provider default</option>
         {value.model&&!provider?.models.includes(value.model)&&<option disabled value={value.model}>{value.model} (unavailable)</option>}
         {provider?.models.map(m=><option key={m}>{m}</option>)}
@@ -107,7 +112,7 @@ function Lane({side,t,job,result,board,busy,update,importResult,follow}:{
   const picked=t.pick===side;
   const changedModel=lane.model&&model?.label==='Session'&&model.model!==lane.model;
   const next=t.kind==='rig'?'animation':t.kind==='character'||t.kind==='model'?'rig':undefined;
-  return <section className="trial-lane" data-side={side} data-picked={picked}>
+  return <section className="trial-lane" data-side={side} data-picked={picked} aria-label={'Result '+side}>
     <div className="lab-lane-title">{stamp(side)}<div><strong>{lane.agent} · {model?.model||lane.model||'Provider default'}</strong>
       <small>{model?.label||'Requested'} · {lane.effort} effort{job?' · #'+job.id:''}</small></div>
       {active&&<button className="deck-btn" onClick={()=>void board.command('cancel_job',job.id)}>Stop {side}</button>}
@@ -115,34 +120,38 @@ function Lane({side,t,job,result,board,busy,update,importResult,follow}:{
     <div className="lab-facts"><span>{active?activity(job).elapsed:stats?duration(stats.seconds):'—'}</span>
       <span>{stats?.cost!=null?usd(stats.cost)+' est.':stats?.cost===null?'Unpriced':active?'Cost pending':'No cost data'}</span>
       <span>{stats?.tokens!=null?stats.tokens.toLocaleString()+' tokens':'— tokens'}</span></div>
-    <div className="lab-state" role="status" data-ready={valid}>{status}{result.info?' · '+result.info:''}</div>
+    <div className="lab-state" role="status" data-ready={valid} data-error={!!issue}>
+      {valid&&<Icon d={ICONS.check}/>}{issue&&<Icon d={ICONS.warn}/>}{status}{result.info?' · '+result.info:''}</div>
     {issue&&<p className="lab-problem">{issue}</p>}
     {changedModel&&<p className="lab-problem">Requested {lane.model}. The session reported {model?.model}.</p>}
     {job?.approvals.map(p=><PermCard key={p.requestId} perm={p} onRespond={(requestId,optionId)=>void board.command('answer_job',job.id,{requestId,optionId})}/>)}
-    {job?.warnings?.map((w,i)=><p key={i} className="lab-problem">{w}</p>)}
+    {job?.warnings?.length?valid?<details className="lab-report lab-warning"><summary>{job.warnings.length} provider {job.warnings.length===1?'warning':'warnings'}</summary>
+      {job.warnings.map((w,i)=><p key={i} className="lab-problem">{w}</p>)}</details>:
+      job.warnings.map((w,i)=><p key={i} className="lab-problem">{w}</p>):null}
     <div className="lab-line">
-      <button className="deck-btn pick-trial" aria-pressed={picked} disabled={!valid||busy}
-        onClick={()=>update({pick:picked?undefined:side})}>{picked?'Winner · '+side:'Choose '+side}</button>
+      <button className="deck-btn pick-trial" aria-pressed={picked} disabled={(!valid&&!picked)||busy}
+        title={picked?'Clear this selection':'Select a winner before importing'} onClick={()=>update({pick:picked?undefined:side})}>{picked?'Winner · '+side:'Choose '+side}</button>
       {picked&&valid&&!lane.imported&&<button className="launch import-trial" disabled={busy} onClick={importResult}>Import to game</button>}
       {lane.imported&&next&&<button className="deck-btn" disabled={busy} onClick={()=>follow(next,lane.imported!)}>{next==='rig'?'Test rigging':'Test animation'}</button>}
+      {(stats||job?.reply)&&<details className="lab-report"><summary>Agent report</summary><pre>{job?.reply||stats?.report||job?.activity}</pre></details>}
     </div>
-    {lane.imported&&<small className="trial-path">{lane.imported}</small>}
-    {(stats||job?.reply)&&<details className="lab-report"><summary>Agent report</summary><pre>{job?.reply||stats?.report||job?.activity}</pre></details>}
+    {lane.imported&&<small className="trial-path" role="status">{lane.imported}</small>}
   </section>;
 }
 
-function Scorecard({t,update,enabled}:{t:Trial;update:(p:Partial<Trial>)=>void;enabled:(s:Side)=>boolean}){
-  return <section className="lab-card lab-score">
+function Scorecard({t,update,enabled,busy}:{t:Trial;update:(p:Partial<Trial>)=>void;enabled:(s:Side)=>boolean;busy:boolean}){
+  return <section className="lab-card lab-score" tabIndex={-1} aria-label="Your scorecard">
     <div className="lab-line"><strong>Your scorecard</strong><small>1 = poor · 5 = excellent</small>
-      <button className="deck-btn" disabled={!enabled('A')||!enabled('B')} aria-pressed={t.pick==='tie'} onClick={()=>update({pick:t.pick==='tie'?undefined:'tie'})}>Call it a tie</button></div>
-    <div className="lab-pair">{sides.map(s=><div key={s}>
-      {tests[t.kind].criteria.map((label,i)=><div className="lab-rate" key={i}>{stamp(s)}<span>{label}</span>
+      <button className="deck-btn" disabled={busy||(t.pick!=='tie'&&(!enabled('A')||!enabled('B')))} aria-pressed={t.pick==='tie'} onClick={()=>update({pick:t.pick==='tie'?undefined:'tie'})}>Call it a tie</button></div>
+    <div className="lab-pair">{sides.map(s=><div key={s} data-side={s}>
+      <div className="lab-grade">{stamp(s)}<strong>{t[s].agent}</strong><output>{ratingSummary(t,s)}</output></div>
+      {tests[t.kind].criteria.map((label,i)=><div className="lab-rate" role="group" aria-label={s+' '+label} key={i}><span>{label}</span>
         {[1,2,3,4,5].map(n=><button key={n} disabled={!enabled(s)} aria-label={s+' '+label+' '+n} aria-pressed={t[s].ratings?.[i]===n}
           onClick={()=>{const ratings=[...t[s].ratings??[0,0,0]];ratings[i]=ratings[i]===n?0:n;update({[s]:{...t[s],ratings}})}}>{n}</button>)}
       </div>)}
     </div>)}</div>
-    <textarea aria-label="Comparison notes" rows={2} maxLength={1500} value={t.notes??''} placeholder="What worked? What would you change in the next test?"
-      onChange={e=>update({notes:e.target.value})}/>
+    <label>Comparison notes<textarea aria-label="Comparison notes" rows={2} maxLength={1500} value={t.notes??''} placeholder="What worked? What would you change in the next test?"
+      onChange={e=>update({notes:e.target.value})}/></label>
   </section>;
 }
 
@@ -158,14 +167,15 @@ function Comparison({t,board,busy,update,importResult,follow}:{t:Trial;board:Boa
     <div className="lab-pair lab-top">{sides.map(s=><Lane key={s} side={s} t={t} job={jobs[s]} result={results[s]} board={board} busy={busy}
       update={update} importResult={()=>importResult(s,results[s].digest!)} follow={follow}/>)}</div>
     {results.A.digest&&results.A.digest.join()===results.B.digest?.join()&&<p className="lab-problem">Both agents returned identical files.</p>}
-    {t.kind==='concept'?<div className="lab-pair lab-art">{sides.map(s=><div key={s}>{results[s].url?
+    {t.kind==='concept'?<div className="lab-pair lab-art">{sides.map(s=><div key={s}>{stamp(s)}{results[s].url?
       <img src={results[s].url} alt={'Concept '+s}/>:<span>Awaiting image {s}</span>}</div>)}</div>:view(results.A.data,results.B.data)}
-    <Scorecard t={t} update={update} enabled={s=>!!results[s].data&&!results[s].issue}/>
+    <Scorecard t={t} update={update} busy={busy} enabled={s=>!!results[s].data&&!results[s].issue}/>
   </>;
 }
 
 function FileComparison(){
   const [files,setFiles]=useState<Partial<Record<Side,{name:string;bytes?:ArrayBuffer;error?:string}>>>({});
+  const [dragging,drag]=useState<Side>();
   const versions=useRef({A:0,B:0});
   async function preview(side:Side,file:File){
     const id=++versions.current[side];
@@ -179,9 +189,21 @@ function FileComparison(){
     }catch(e){show({error:errorText(e)})}
   }
   return <>
-    <p className="lab-sub">Compare two local GLB files. Your files stay in this preview and no agent runs.</p>
-    <div className="lab-pair">{sides.map(s=><label className="lab-file" key={s}>{stamp(s)}
-      <span>{files[s]?.error||files[s]?.name||'Choose a GLB file'}</span><b>Browse</b>
+    <p className="lab-sub">Drop one GLB on each side or drop both files together. Up to 32 MB each. Files stay on this device.</p>
+    <div className="lab-pair">{sides.map(s=><label className="lab-file" key={s} data-side={s} data-dragging={dragging===s}
+      onDragOver={e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();e.dataTransfer.dropEffect='copy';drag(s)}}}
+      onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))drag(undefined)}}
+      onDrop={e=>{
+        e.preventDefault();drag(undefined);
+        const list=e.dataTransfer.files;
+        if(list.length===2){void preview('A',list[0]);void preview('B',list[1])}
+        else if(list.length===1)void preview(s,list[0]);
+        else if(list.length>2){
+          versions.current[s]++;
+          setFiles(old=>({...old,[s]:{name:'',error:'Drop one or two files.'}}));
+        }
+      }}>{stamp(s)}
+      <span role={files[s]?.error?'alert':'status'} title={files[s]?.name}>{files[s]?.error||files[s]?.name||'Drop a GLB file'}</span><b>Browse</b>
       <input type="file" aria-label={'Local model '+s} accept=".glb" onChange={e=>{
         const file=e.target.files?.[0];if(file)void preview(s,file);e.target.value='';
       }}/></label>)}</div>
@@ -203,6 +225,12 @@ export default function TestLab({project,board,game,agents,catalogs,director,set
   const [prior,setPrior]=useState<Trial>();
   const [overrides,override]=useState<Partial<Pair>>({});
   const root=useRef<HTMLDivElement>(null);
+  const drafts=useRef<Partial<Record<Kind,string>>>({});
+  const [replaced,replace]=useState('');
+  function jump(selector:string){
+    const section=root.current?.querySelector<HTMLElement>(selector);
+    section?.focus({preventScroll:true});section?.scrollIntoView({block:'start'});
+  }
   const test=tests[kind];
   const choices=providers(agents,catalogs,[...board.trials,...board.rows],director).sort((a,b)=>Number(b.connected)-Number(a.connected));
   const pair={...defaults(choices,kind),...overrides};
@@ -227,8 +255,11 @@ export default function TestLab({project,board,game,agents,catalogs,director,set
     select(id);setFilesOnly(local);setError('');
     root.current?.scrollTo(0,0);
   }
-  function startDraft(next:Kind,reference=''){
-    resetSource();setSource(reference);setKind(next);setBrief(tests[next].examples[0][1]);
+  function startDraft(next:Kind,reference='',switched=false){
+    if(switched)drafts.current[kind]=brief;
+    else drafts.current={};
+    replace('');
+    resetSource();setSource(reference);setKind(next);setBrief(drafts.current[next]??tests[next].examples[0][1]);
     override(old=>Object.fromEntries(Object.entries(old).map(([s,v])=>[s,{...v,effort:roleOf(tests[next].role).effort}])));
     open();
   }
@@ -281,39 +312,48 @@ export default function TestLab({project,board,game,agents,catalogs,director,set
     }catch(e){setError(errorText(e))}
     finally{setBusy('')}
   }
+  const problem=error||history.error||board.error;
+  useEffect(()=>{if(problem&&!filesOnly)root.current?.querySelector('.lab-alert')?.scrollIntoView({block:'nearest'})},[problem,filesOnly]);
   return <div className="test-lab" ref={root}><div className="lab-content">
     <header className="lab-head">
-      <div className="lab-brand"><Glyph name="lab" size={26}/><h1>Test lab</h1></div>
+      <div className="lab-brand"><Glyph name="lab" size={26}/><h1>Test lab</h1>
+        {!!history.items.length&&!filesOnly&&<button className="lab-shortcut" disabled={!!busy} onClick={()=>{
+          if(current)open();
+          requestAnimationFrame(()=>jump('.trial-history'));
+        }}>History <b>{history.items.length}</b></button>}
+      </div>
       {current?<div className="lab-line">
+        <button className="lab-shortcut" onClick={()=>jump('.lab-score')}>Scorecard ↓</button>
         <button className="deck-btn" disabled={!!busy} onClick={()=>rematch(current)}><Icon d={ICONS.refresh}/>Set up rematch</button>
         <button className="launch new-trial" disabled={!!busy} onClick={()=>startDraft('model')}><Icon d={ICONS.plus}/>New comparison</button>
       </div>:<div className="lab-switch">
-        <button aria-pressed={!filesOnly} onClick={()=>open()}>AI comparison</button>
-        <button aria-pressed={filesOnly} onClick={()=>open('',true)}>Compare files</button>
+        <button aria-pressed={!filesOnly} disabled={!!busy} onClick={()=>open()}>AI comparison</button>
+        <button aria-pressed={filesOnly} disabled={!!busy} onClick={()=>open('',true)}>Compare files</button>
       </div>}
     </header>
-    {(error||history.error||board.error)&&<p className="lab-problem" role="alert">{error||history.error||board.error}</p>}
+    {problem&&!filesOnly&&<div className="lab-problem lab-alert" role="alert"><Icon d={ICONS.warn} size={18}/><span>{problem}</span>
+      {!!error&&<button className="iconbtn" aria-label="Dismiss error" onClick={()=>setError('')}><Icon d={ICONS.x}/></button>}</div>}
     {!!busy&&<div role="status" className="lab-sub">{busy}</div>}
     {filesOnly?<FileComparison/>:current?<Comparison key={current.id} t={current} board={board} busy={!!busy}
       update={patch=>update(current.id,patch)} importResult={(s,hash)=>void importResult(current,s,hash)} follow={startDraft}/>:<>
-      <p className="lab-sub">Give two agents the same brief, then compare their work side by side.</p>
+      <p className="lab-sub">Compare two agents on one brief. Score the results side by side and import your favorite.</p>
       {!project&&<div className="lab-line lab-card"><strong>Choose a game for AI tests</strong>
         <button className="launch" onClick={create}>Choose folder</button>
         <button className="deck-btn" onClick={openProject}>Import game</button></div>}
       <section className="lab-card">
         <div className="lab-fields">
-          <label>Test type<select aria-label="Test type" value={kind} onChange={e=>startDraft(e.target.value as Kind)}>
+          <label>Test type<select aria-label="Test type" value={kind} disabled={!!busy} onChange={e=>startDraft(e.target.value as Kind,'',true)}>
             {kinds.map(k=><option key={k} value={k}>{tests[k].name}</option>)}
           </select></label>
           <label>{required?kind==='rig'?'Source model':'Rigged model':'Reference image · optional'}
-            <select aria-label="Source asset" value={source||((upload||prior)?'@copy':'')} onChange={e=>{resetSource();setSource(e.target.value)}}>
+            <select aria-label="Source asset" value={source||((upload||prior)?'@copy':'')} disabled={!!busy} title={source||upload?.name||prior?.source} onChange={e=>{resetSource();setSource(e.target.value);setError('')}}>
               <option value="">{required?'Choose a project GLB':'No reference'}</option>
               {(upload||prior)&&<option value="@copy" disabled>{upload?.name||prior?.source} · {prior?'Saved input':'Local copy'}</option>}
               {options.map(path=><option key={path} value={path}>{path}</option>)}
             </select>
           </label>
           <label className="deck-btn lab-browse" title="Choose a file up to 8 MB"><Icon d={ICONS.folder}/>Browse
-            <input type="file" aria-label="Upload shared source" accept={required?'.glb':'.png,.jpg,.jpeg'} onChange={e=>{
+            <input type="file" aria-label="Upload shared source" disabled={!!busy} accept={required?'.glb':'.png,.jpg,.jpeg'} onChange={e=>{
               const f=e.target.files?.[0];e.target.value='';if(!f)return;
               try{checkFiles([f]);if(!accepts(kind,f.name))throw Error('Select a compatible source file.');
                 resetSource();setUpload(f);setError('');
@@ -322,24 +362,30 @@ export default function TestLab({project,board,game,agents,catalogs,director,set
           </label>
         </div>
         <div className="lab-examples"><strong>Shared brief</strong><span>Examples</span>{test.examples.map(([name,value])=>
-          <button key={name} aria-pressed={brief===value} onClick={()=>setBrief(value)}>{name}</button>)}</div>
-        <textarea aria-label="Shared brief" rows={4} maxLength={3500} value={brief} onChange={e=>setBrief(e.target.value)}/>
-        <div className="lab-rubric"><Glyph name={test.glyph} size={16}/><b>{output(kind)}</b>{test.criteria.map(c=><span key={c}>{c}</span>)}</div>
+          <button key={name} aria-pressed={brief===value} disabled={!!busy} onClick={()=>{
+            if(!test.examples.some(([,example])=>example===brief))replace(brief);
+            setBrief(value);
+          }}>{name}</button>)}
+          {!!replaced&&<button disabled={!!busy} onClick={()=>{setBrief(replaced);replace('')}}>Restore my brief</button>}
+        </div>
+        <textarea aria-label="Shared brief" rows={4} maxLength={3500} disabled={!!busy} value={brief} placeholder="Describe the result both agents should deliver." onChange={e=>{replace('');setBrief(e.target.value)}}/>
+        <div className="lab-rubric"><Glyph name={test.glyph} size={16}/><b>{output(kind)}</b>{test.criteria.map(c=><span key={c}>{c}</span>)}
+          {brief.length>3000&&<small>{brief.length}/3500</small>}</div>
       </section>
       <div className="lab-section"><h2>Agents</h2><button className="deck-btn" onClick={setup}>Manage providers</button></div>
       <div className="lab-pair">{sides.map(s=><LanePicker key={s} side={s} value={pair[s]} choices={choices} catalogs={catalogs}
         change={next=>override({...overrides,[s]:next})}/>)}</div>
-      <div className="lab-run"><div>
+      <div className="lab-run" data-blocked={!!blocked}><div id="lab-run-info">
         <strong>{blocked||(same?'Same configuration · test consistency across two runs':'Two parallel assignments · project budget applies')}</strong>
-        <p>Both providers receive the brief and source. Each works in a separate folder. Import a result when you choose.</p>
+        <p>Both agents receive the same brief and source. Each works in a separate folder.</p>
       </div>
-        <button className="launch run-trial" disabled={!!blocked||!!busy} onClick={()=>void run()}><Icon d={ICONS.send}/>Run comparison</button>
+        <button className="launch run-trial" aria-describedby="lab-run-info" disabled={!!blocked||!!busy} onClick={()=>void run()}><Icon d={ICONS.send}/>{busy||'Run comparison'}</button>
       </div>
     </>}
-    {!!history.items.length&&!filesOnly&&!current&&<section className="trial-history"><h2>Recent comparisons</h2>
+    {!!history.items.length&&!filesOnly&&!current&&<section className="trial-history" tabIndex={-1} aria-label="Recent comparisons"><h2>Recent comparisons</h2>
       {history.items.map(t=>{
         const running=sides.some(s=>{const j=trialJob(t,s,board.trials);return j&&isActive(j)});
-        return <button key={t.id} onClick={()=>open(t.id)}><Glyph name={tests[t.kind].glyph}/>
+        return <button key={t.id} disabled={!!busy} onClick={()=>open(t.id)}><Glyph name={tests[t.kind].glyph}/>
           <span><strong>{tests[t.kind].name} · {t.brief}</strong><small>{t.A.agent} / {t.A.model||'Default'} &nbsp; vs &nbsp; {t.B.agent} / {t.B.model||'Default'}</small></span>
           <b>{running?'In progress':t.pick==='tie'?'Tie':t.pick?'Winner '+t.pick:'Review'}</b><time>{date(t.created)}</time></button>;
       })}

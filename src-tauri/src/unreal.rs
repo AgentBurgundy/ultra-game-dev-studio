@@ -103,10 +103,10 @@ impl InstallPaths{
 
 #[derive(serde::Serialize)]
 pub struct UnrealInstallation{
-    version:String,
-    editor:PathBuf,
+    pub(crate) version:String,
+    pub(crate) editor:PathBuf,
     #[serde(skip_serializing_if="Option::is_none")]
-    uat:Option<PathBuf>,
+    pub(crate) uat:Option<PathBuf>,
 }
 fn installations(paths:&InstallPaths)->Vec<UnrealInstallation>{
     let mut seen=std::collections::HashSet::new();
@@ -132,9 +132,12 @@ fn installations(paths:&InstallPaths)->Vec<UnrealInstallation>{
     }
     result
 }
+pub(crate) fn installed()->Vec<UnrealInstallation>{
+    installations(&InstallPaths::local())
+}
 #[tauri::command]
 pub async fn unreal_installations()->Vec<UnrealInstallation>{
-    installations(&InstallPaths::local())
+    installed()
 }
 pub fn editor(project:&Path,cmd:bool)->Result<PathBuf,String>{
     let ver=version(project);

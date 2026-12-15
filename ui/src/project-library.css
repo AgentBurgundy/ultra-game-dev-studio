@@ -1,0 +1,79 @@
+/* One game, one shortcut. The full library stays out of the navigation scroll. */
+.studio .side .project-section .blockhead {padding:0;gap:3px;margin-bottom:7px}
+.studio .side .project-section .projects-trigger {
+  border:0;background:transparent;color:#c8b9eb;border-radius:6px;padding:4px;
+  gap:4px;letter-spacing:.8px;min-height:28px
+}
+.studio .side .projects-trigger:hover,.studio .side .projects-trigger[aria-expanded=true] {background:#302743;color:white}
+.projects-trigger .project-count {background:#39304d;border-radius:5px;padding:2px 4px;letter-spacing:0}
+.projects-trigger .library-symbol {display:none}
+.project-section .btn.subtle.newprojbtn {font-size:12px;padding-inline:7px;height:28px;gap:4px;color:#e0d4fa}
+.studio .side .project-section .projlist {overflow:visible;max-height:none;gap:4px}
+.studio .side .project-section .projlist:empty {display:none}
+.studio .side .project-section .projcard {padding:7px 31px 7px 10px}
+.studio .side .project-section .projcard:not(.active) {background:none;border-color:transparent;color:#c5bedc}
+.studio .side .project-section .projcard:not(.active):hover {background:#29233b;color:#fff}
+.project-section .projcard .ico {color:#c5a2fc;float:left;margin:2px 5px 0 0}
+.studio .side .project-section .projpath {font-size:11px;color:#afa5ca;direction:rtl;text-align:left}
+.project-section .projcard:not(.active) .projpath {display:none}
+.project-section .project-icon {margin-right:7px}
+.project-section .project-item .remove-project {top:50%;transform:translateY(-50%)}
+@media(hover:hover){
+  .project-section .project-item:not(:hover):not(:focus-within) .remove-project {opacity:0}
+}
+@media(max-height:700px){
+  .project-section .projpath {display:none}
+  .project-section .project-icon {height:18px;width:18px;border-radius:4px}
+}
+
+.studio .project-library {
+  margin:auto;color:#edeaf9;border:1px solid #514462;background:#191629;
+  box-shadow:0 22px 90px #03020cb8;border-radius:16px;width:min(560px,92vw);
+  height:min(572px,84vh);padding:0;overflow:hidden
+}
+.project-library::backdrop {background:#060411ae;backdrop-filter:blur(5px)}
+.studio .project-library[open] {display:flex;flex-direction:column}
+.studio[data-motion=on] .project-library[open] {animation:ultra-arrive .15s ease-out}
+.project-library :is(header,.library-search,.library-filters,.library-row,.library-open,footer) {
+  display:flex;align-items:center;gap:10px;flex:none
+}
+.project-library header {padding:16px 18px 14px 20px;justify-content:space-between}
+.project-library h2 {margin:0;font-size:18px;letter-spacing:-.35px;font-weight:640}
+.project-library .iconbtn {width:30px;height:30px;flex:none;color:#b6accd}
+.project-library .library-search {margin:0 20px;border:1px solid #453b60;background:#110f1f;border-radius:9px;padding:4px 7px 4px 12px;color:#b6a6d5}
+.project-library .library-search:focus-within {border-color:#b393fa;box-shadow:0 0 0 3px #ae89ff18}
+.studio .project-library input {font:14px var(--sans);flex:1;min-width:0;background:none;color:white;height:30px;outline:0;border:0}
+.project-library input::placeholder {color:#aaa0c0}
+.project-library .library-filters {padding:14px 20px;gap:4px;border-bottom:1px solid #342e47}
+.library-filters button,.studio .side .project-library button.clear-projects {
+  border:none;background:none;color:#c5bad9;padding:6px 11px;font-size:12px;border-radius:7px
+}
+.library-filters button:hover {background:#2a2440;color:white}
+.library-filters button[aria-pressed=true] {background:#433162;color:#f0dfff}
+.library-filters small {margin-left:auto;color:#b9aecf;font-size:12px}
+.library-list {overflow:auto;overscroll-behavior:contain;flex:1;padding:8px;scrollbar-width:thin;scrollbar-color:#4b425e transparent}
+.project-library .library-row {padding:4px 7px 4px 4px;gap:5px;border-radius:9px;border:1px solid transparent}
+.project-library .library-row[data-current=true] {background:#29243e;border-color:#43375e}
+.project-library .library-row:hover,.project-library .library-row:focus-within {background:#302743}
+.project-library .library-open {
+  color:#ede8fc;background:none;border:0;flex:1;min-width:0;padding:6px 7px;text-align:left;border-radius:7px;min-height:43px
+}
+.library-open .ico {color:#bca0ef;flex:none}
+.library-open span {flex:1;min-width:0}
+.library-open strong,.library-open small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.library-open strong {font-size:14px;font-weight:580}
+.library-open small {font:11px/1.5 var(--mono);margin-top:3px;color:#b5aeca}
+.library-open em {font:12px var(--sans);color:#c4abea}
+.library-open[aria-current=true] em {color:#76dfc8}
+.project-library .library-pin[aria-pressed=true] {color:#d7baff;background:#4a336c}
+.project-library .library-pin[aria-pressed=true] path {fill:#b88cf622}
+.project-library .library-remove:hover,.studio .side .project-library .clear-projects:hover {color:#ffb7c3;background:#46283b}
+.library-empty {text-align:center;margin:12% auto;padding:0 18px;color:#e2d9f2}
+.library-empty strong {font-size:16px}
+.library-empty p {color:#bdb2d7;font-size:13px}
+.project-library footer {border-top:1px solid #342e47;padding:8px 15px 8px 20px;min-height:48px;color:#bcb1d3;font-size:12px}
+.studio .side .project-library button.clear-projects {margin-left:auto;width:auto;height:auto;display:inline-block;color:#d0afc5}
+.project-library [role=alert] {color:#ffbf98}
+@media(max-width:530px){
+  .project-library footer span:not([role=alert]),.project-library .library-filters small {display:none}
+}

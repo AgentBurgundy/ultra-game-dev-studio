@@ -19,26 +19,67 @@ const aliases:Partial<Record<Screen,string>>={
   code:'scripts source',rig:'free animations library motion clips download CC0'
 };
 
+export type FindScope='all'|'pages'|'projects'|'files';
+export function hitKey(hit:Destination,project:number|null){
+  if(hit.file)return 'file:'+project+':'+hit.file;
+  return hit.project?'project:'+hit.project:'page:'+hit.page;
+}
+
+const normalize=(s:string)=>s.replace(/\\/g,'/').toLowerCase();
+const compact=(s:string)=>s.replace(/[\s_.-]+/g,'');
+const initials=(name:string)=>name.replace(/([a-z0-9])([A-Z])/g,'$1 $2').split(/[\s_.-]+/).map(part=>part[0]).join('').toLowerCase();
+
+export function findDestinations(query:string,project:number|null,projects:Project[],index:GameIndex|null,
+  scope:FindScope='all',recent:readonly string[]=[]){
+  const search=normalize(query.trim()).replace(/^\.\//,'');
+  const root=projects.find(p=>p.id===project)?.path;
+  const prefix=root&&normalize(root).replace(/\/?$/,'/');
+  // A pasted absolute path can only resolve to a file in the current index.
+  const fromRoot=prefix&&search.startsWith(prefix);
+  const relative=fromRoot?search.slice(prefix.length):search;
+  const terms=relative.split(/\s+/);
+  const joined=compact(relative);
+  const acronym=/^[a-z]{2,8}$/.test(relative);
+  const matches:{hit:Destination;score:number}[]=[];
+  function add(hit:Destination){
+    if(!search){
+      const rank=recent.indexOf(hitKey(hit,project));
+      if(rank===-1&&hit.file&&scope==='all')return;
+      matches.push({hit,score:rank===-1?recent.length:rank});
+      return;
+    }
+    const title=normalize(hit.title);
+    if(fromRoot&&!hit.file)return;
+    const target=hit.file?normalize(hit.file):normalize([title,hit.hint,hit.project?'':aliases[hit.page]].join(' '));
+    const text=target+' '+hit.category.toLowerCase();
+    const stem=hit.file?hit.title.replace(/\.[^.]+$/,''):hit.title;
+    let score:number;
+    if(title===relative||target===relative||hit.project&&normalize(hit.hint)===search)score=0;
+    else if(stem.toLowerCase()===relative)score=1;
+    else if(title.startsWith(relative))score=2;
+    else if(title.includes(relative)||joined&&compact(title).includes(joined))score=3;
+    else if(acronym&&initials(stem)===relative)score=4;
+    else if(terms.every(t=>text.includes(t)))score=5;
+    else if(joined&&compact(target).includes(joined))score=6;
+    else return;
+    matches.push({hit,score});
+  }
+  if(scope==='all'||scope==='pages'){
+    for(const [page,title] of pages(!!project))add({page,title,hint:'',category:'Page'});
+  }
+  if(scope==='all'||scope==='projects'){
+    for(const p of projects)if(p.id!==project)add({page:'director',project:p.id,title:p.name,hint:p.path,category:'Project'});
+  }
+  if(project&&index&&(scope==='files'||scope==='all'&&(search||recent.length))){
+    for(const file of index.entries){
+      const slash=file.path.lastIndexOf('/');
+      add({page:'files',file:file.path,title:file.path.slice(slash+1),hint:file.path.slice(0,slash+1),category:file.kind});
+    }
+  }
+  matches.sort((a,b)=>a.score-b.score);
+  return {hits:matches.slice(0,32).map(m=>m.hit),total:matches.length};
+}
+
 export function results(query:string,project:number|null,projects:Project[],index:GameIndex|null){
-  const list:Destination[]=pages(!!project).map(([page,title])=>({page,title,hint:'',category:'Page'}));
-  for(const p of projects){
-    if(p.id!==project)list.push({page:'director',project:p.id,title:p.name,hint:p.path,category:'Project'});
-  }
-  const search=query.trim().replace(/\\/g,'/').toLowerCase();
-  if(!search)return list.slice(0,32);
-  const parts=search.split(/\s+/);
-  const normalize=(s:string)=>s.toLowerCase().replace(/\\/g,'/');
-  if(project&&index)for(const file of index.entries){
-    const path=normalize(file.path+' '+file.kind);
-    if(!parts.every(word=>path.includes(word)))continue;
-    const slash=file.path.lastIndexOf('/');
-    list.push({page:'files',file:file.path,title:file.path.slice(slash+1),hint:file.path.slice(0,slash+1),category:file.kind});
-  }
-  return list.map(item=>{
-    const title=normalize(item.title);
-    const target=normalize(item.file||[item.title,item.hint,item.project?'':aliases[item.page]].join(' '));
-    const full=target+' '+item.category.toLowerCase();
-    const score=title===search||target===search?0:title.startsWith(search)?1:title.includes(search)?2:parts.every(word=>full.includes(word))?3:4;
-    return {item,score};
-  }).filter(hit=>hit.score<4).sort((a,b)=>a.score-b.score).slice(0,32).map(hit=>hit.item);
+  return findDestinations(query,project,projects,index).hits;
 }

@@ -29,7 +29,7 @@ import {direction,getDetails,planBrief,reuseCurrentBuild,type Intent,type Line} 
 import {compileBrief,isActive,planProblem,roleOf,type Job} from './specialists';
 import {modelRoles,motionRoles,productionRoles,staffFor,staffingOrder,validModel} from './staffing';
 import {artDirection,blockedReason,blockedReport,dependencies,entryPoints,findLinks,finished,hudSlot,interruptedWork,timedOut,resumeWork,needsArt,playableBuild,primaryRigs,runtimeMotion,actorBoundary,jobLabel,
-  productionAssets,readyStep,rigFiles,rigResumeBrief,schedule,stepName,stepSpec,targetFiles,unityPlanIssue,unityProblem,type Links,type QueueCommand,type QueueOptions} from './workflow';
+  productionAssets,readyStep,rigFiles,rigResumeBrief,schedule,stepName,stepSpec,targetFiles,unityPlanIssue,unityProblem,unityRootReady,type Links,type QueueCommand,type QueueOptions} from './workflow';
 
 type Run=QueueOptions&{
   assets?:string[]; linked?:boolean; recovered?:boolean; id:number; project:number; artFirst:boolean; links:Links; active:boolean; stopped:boolean;
@@ -42,6 +42,7 @@ type Run=QueueOptions&{
   preparation?:Preparation;
   changing?:boolean; revisions?:Record<number,string>; priority?:number;
   planningEdits?:QueueCommand[];
+  unitySetupFailed?:boolean;
 };
 function steps(job:Job,run:Run){
   const items=schedule(job,run.artFirst,run.assets,run);
@@ -160,6 +161,7 @@ async function rigCheckpoint(job:Job,index:GameIndex,manual:boolean){
 export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,agents:AgentStatus[],live:{current:Record<string,ConnectInfo>}){
   const runs=useRef(new Map<number,Run>()).current;
   const controllers=useRef(new WeakMap<Run,Promise<void>>()).current;
+  const unitySetup=useRef(new WeakMap<Run,string>()).current;
   const considering=useRef(new Set<number>()).current;
   const latestBoard=useRef(board);
   latestBoard.current=board;
@@ -197,7 +199,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
           const engine=planEngine(job,items,detected);
           run.complete=false;
           run.entry=undefined;
-          run.issue=[blocked,layoutIssue(engine,items)].filter(Boolean).join(' ');
+          if(!run.unitySetupFailed||!run.issue)run.issue=[blocked,layoutIssue(engine,items)].filter(Boolean).join(' ');
         }
       }
       runs.set(job.id,run);
@@ -307,6 +309,8 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     if(cancel)run.stopped=true;
     render();
     try{
+      const ticket=unitySetup.get(run);
+      if(ticket)await call('prepare_unity_project',{projectId:run.project,ticket,cancel:true});
       await controllers.get(run);
       if(!run.linked){
         run.links=findLinks(plan,steps(plan,run),board.rows,run.links);
@@ -507,12 +511,13 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
   // A single controller owns each run. It survives switching tabs and projects.
   // Re-rendering a plan card never launches work.
   async function watch(p:Project,plan:Job,run:Run,retry:boolean,agent:string,model:string|null,corrections:Retries){
-    run.active=true;run.stopped=false;run.recovered=false;run.issue='';run.complete=false;run.agent=agent;run.model=model;save(run,plan);
+    run.active=true;run.stopped=false;run.recovered=false;run.issue='';run.unitySetupFailed=false;run.complete=false;run.agent=agent;run.model=model;save(run,plan);
     const validated=new Set<number>();
     const requested=new Set<number>();
     const recovery=new Map<number,string>();
     const attempted=new Set<number>();
     let detailsChecked=false;
+    let preparedUnity=false;
     try{
       while(!run.stopped&&!run.changing){
         const rows=await board.refresh();
@@ -744,6 +749,24 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
         if(skipped!==run.skipped||staff!==run.staff)continue;
         if(children.every(finished)){run.complete=true;return;}
         const step=reserved[i];
+        // Only an approved, executable build can initialize the root. On
+        // Continue, use the current disk state, regardless of old diagnostics.
+        if(unityEngine(engine)&&!unityRootReady(index)&&!['concept','review'].includes(step.role)&&
+           items.some(t=>t.role==='code'||t.role==='world')){
+          if(preparedUnity){
+            run.unitySetupFailed=true;
+            throw Error('Unity setup is incomplete. Check Assets, ProjectSettings/ProjectVersion.txt and Packages/manifest.json in the project root, then continue.');
+          }
+          if(rows.some(isActive)){await delay();continue}
+          preparedUnity=true;
+          const ticket=crypto.randomUUID();
+          unitySetup.set(run,ticket);render();
+          try{await call('prepare_unity_project',{projectId:p.id,ticket,cancel:false})}
+          catch(e){run.unitySetupFailed=true;throw e}
+          finally{unitySetup.delete(run);render()}
+          // Re-read the root and task list before launching any specialist.
+          continue;
+        }
         const previous=dependencies(items,step,children,engine);
         const feedback=run.revisions?.[step.slot];
         const assignment=feedback?{...step,goal:revisionGoal(step,feedback)}:
@@ -1051,6 +1074,6 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
   }
   const working=(ids:number[])=>Array.from(runs.values()).some(r=>ids.includes(r.project)&&(r.active||r.changing));
   const missingOutput=(id:number)=>Array.from(runs.values()).some(run=>run.project===pid&&run.missing?.[id]);
-  return {active,pending,latest,lastBuild,paused,get,steps,route,catalog,setHud,stop,revise,remove,control,decide,begin,request,resume,board,working,missingOutput,index,holdPlan,currentPlanId,amendPlan,revisionState,startWhenReady,preparationOffer,prepareAssets};
+  return {active,pending,latest,lastBuild,paused,get,steps,route,catalog,setHud,stop,revise,remove,control,decide,begin,request,resume,board,working,missingOutput,index,holdPlan,currentPlanId,amendPlan,revisionState,startWhenReady,preparationOffer,prepareAssets,preparingUnity:(run:Run)=>unitySetup.has(run)};
 }
 export type Builds=ReturnType<typeof useBuilds>;

@@ -1,0 +1,72 @@
+.studio .find-dialog {
+  width:min(640px,94vw);
+  margin:min(12vh,104px) auto auto;
+  max-height:82vh;
+  max-height:82dvh;
+  background:#181625;
+  border-color:#554376;
+  box-shadow:0 28px 90px #06030fbb,0 0 0 4px #ac8dff0c;
+}
+.studio .find-dialog[open] {
+  display:grid;
+  grid-template-rows:auto auto minmax(0,1fr) auto;
+}
+.studio .find-dialog header {height:58px;background:#201c31;border-color:#38314d}
+.studio .find-dialog header:focus-within {box-shadow:inset 0 -1px #bfa1ff99}
+.studio .find-dialog header input {padding:0;height:100%;outline:0;caret-color:#cdadff}
+.studio .find-dialog header input::placeholder {color:#a49bbd}
+.find-dialog .find-scope {
+  display:flex;align-items:center;gap:4px;padding:10px 15px 7px;
+}
+.find-dialog .find-scope button,.find-dialog .find-clear,.find-dialog .find-empty button {
+  color:#bfb8d4;background:none;border:0;border-radius:7px;
+  padding:6px 10px;font:550 12px var(--sans);
+}
+.find-dialog .find-scope button:hover,.find-dialog .find-clear:hover,.find-dialog .find-empty button:hover {background:#322b46;color:white}
+.find-dialog .find-scope button[aria-pressed=true] {color:#eee6ff;background:#3c3059}
+.find-dialog .find-scope [role=status] {margin-left:auto;color:#ada6c7;font-size:12px;font-variant-numeric:tabular-nums}
+.find-dialog .find-body {display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.studio .find-dialog [role=listbox] {
+  min-height:0;max-height:min(48vh,438px);overscroll-behavior:contain;scroll-padding:6px;
+  padding:3px 9px 9px;scrollbar-color:#57486c transparent;
+}
+.studio .find-dialog [role=listbox]:empty {display:none}
+.studio .find-dialog [role=option] {padding:9px 12px;gap:12px;min-height:43px}
+.studio .find-dialog [role=option]:hover {background:#292537}
+.studio .find-dialog [role=option][aria-selected=true] {
+  background:linear-gradient(95deg,#463266,#2e2844);
+  border-color:#6f5396;color:white;
+}
+.find-dialog [role=option] span:first-of-type {flex:1;font-weight:540}
+.find-dialog [role=option] small {font:11px/1.35 var(--mono);color:#bcb3d2}
+.find-dialog [role=option] mark {background:none;color:#92edd8;font-weight:690}
+.find-dialog [role=option] .find-recent {font-size:11px;color:#bda4f2}
+.find-dialog [role=option] em {font-family:var(--sans);color:#c6bedc;font-size:12px}
+.find-dialog [role=option] i {display:flex;flex:none;color:#d7bfff;visibility:hidden}
+.find-dialog [role=option][aria-selected=true] i {visibility:visible}
+.find-dialog .find-empty {
+  display:flex;flex-direction:column;align-items:center;gap:7px;justify-content:center;
+  padding:22px 16px 32px;min-height:min(190px,36vh);color:#c3bbd8;text-align:center;
+}
+.find-dialog .find-empty strong {color:#faf5ff;font-size:15px}
+.find-dialog .find-empty button {color:#cfb5ff;text-decoration:underline;text-underline-offset:3px}
+.studio .find-dialog footer {gap:18px;padding:10px 16px;background:#141222;border-color:#322c44}
+.find-dialog footer kbd {
+  display:inline-block;background:#201c31;border:1px solid #433852;
+  padding:2px 5px;border-radius:4px;color:#dcd4ed;margin-right:2px;font:11px var(--mono);
+}
+.find-dialog footer .find-warning {color:#ffd193;margin-left:auto}
+@media(max-width:480px){
+  .studio .find-dialog header {height:50px;padding:0 10px;gap:5px}
+  .studio .find-dialog header input {font-size:14px}
+  .studio .find-dialog footer {gap:8px;padding:8px}
+  .studio .find-dialog footer:has(.find-warning)>span:nth-child(3),.find-dialog [role=option] .find-recent {display:none}
+  .studio .find-dialog [role=option] {padding:9px 6px;gap:8px}
+  .find-dialog .find-scope {padding:8px;gap:1px}
+  .find-dialog .find-scope button {padding:6px}
+}
+@media(max-height:450px){
+  .studio .find-dialog {margin:2vh auto auto;max-height:96vh}
+  .studio .find-dialog header {height:42px}
+  .studio .find-dialog .find-empty {min-height:0;padding-block:5px}
+}

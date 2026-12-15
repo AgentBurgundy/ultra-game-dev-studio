@@ -475,9 +475,10 @@ export function unityPlanIssue(engine:string,steps:Step[]){
     /\b(?:build|make|create|implement|deliver|ship)\s+(?:a |the )?(?:standalone )?(?:html5?|javascript|browser|three\.js)\b/i.test(t.goal));
   if(wrong)return 'The plan assigns a browser implementation to '+roleOf(wrong.role).name+'. No work started. Request a new Unity plan using C# and a scene in Assets.';
 }
+export const unityRootReady=(index:GameIndex)=>['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json'].every(m=>index.profile.markers.includes(m));
 export function unityProblem(index:GameIndex,engine:string,target:{kind:string}|null){
   if(!unityEngine(engine))return;
-  if(!entryPoints(index,engine).length||!['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json'].every(m=>index.profile.markers.includes(m)))
+  if(!entryPoints(index,engine).length||!unityRootReady(index))
     return 'Unity project incomplete. Create a scene under Assets, Packages/manifest.json and ProjectSettings/ProjectVersion.txt in this folder. An HTML prototype cannot replace the Unity game.';
   if(engine==='Unity Web')return target?.kind==='Browser'?undefined:'Missing the Unity Web export. Build an uncompressed Unity Web player under Builds/Web.';
   if(!target||!['Windows','macOS','Linux'].includes(target.kind))return 'Unity source found, but no native player. Build the desktop game in Builds for this computer before QA.';

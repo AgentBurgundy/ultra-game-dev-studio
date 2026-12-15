@@ -1,5 +1,11 @@
 pub mod acp;
+mod blender;
+mod github;
+mod prerequisites;
+mod director_mcp;
+pub use director_mcp::run_stdio as run_director_mcp;
 pub mod detect;
+mod dictation;
 mod ollama;
 mod provider_setup;
 pub mod files;
@@ -340,6 +346,14 @@ async fn acp_connect(
 }
 
 #[tauri::command]
+async fn director_tool_reply(
+    providers: tauri::State<'_, Providers>, project_id:i64, session_id:String,
+    request_id:String, result:String, error:bool,
+) -> Result<(), String> {
+    providers.chat("director")?.tool_reply(project_id,&session_id,&request_id,result,error).await
+}
+
+#[tauri::command]
 async fn director_connect(
     app: tauri::AppHandle,
     providers: tauri::State<'_, Providers>,
@@ -677,6 +691,7 @@ pub fn run() {
     if let Some(path) = detect::desktop_path() { std::env::set_var("PATH", path); }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(dictation::Dictation::default())
         .setup(|app| {
             // UGDS_DATA_DIR lets the harness run against a throwaway database
             // instead of the user's real project store.
@@ -705,6 +720,11 @@ pub fn run() {
                 "main",
                 tauri::WebviewUrl::App("index.html".into()),
             )
+            .on_page_load(|window, payload| {
+                if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                    window.state::<dictation::Dictation>().stop();
+                }
+            })
             .title(match local_revision {
                 Some(rev) => format!("Ultra Game Dev Studio · Local build {rev}"),
                 None => format!("Ultra Game Dev Studio v{}", env!("CARGO_PKG_VERSION")),
@@ -748,6 +768,9 @@ pub fn run() {
         .manage(play::Preview::default())
         .manage(mobile::Remote::default())
         .on_window_event(|window,event|{
+            if window.label()=="main"&&matches!(event,tauri::WindowEvent::Focused(false)|tauri::WindowEvent::CloseRequested{..}|tauri::WindowEvent::Destroyed){
+                window.state::<dictation::Dictation>().stop();
+            }
             if window.label()=="main"&&matches!(event,tauri::WindowEvent::Destroyed){
                 tauri::async_runtime::block_on(window.state::<mobile::Remote>().shutdown());
                 window.state::<jobs::Hub>().stop_all();
@@ -757,6 +780,19 @@ pub fn run() {
         .manage(verify::Running::default())
         .manage(updates::Installer::default())
         .invoke_handler(tauri::generate_handler![
+            blender::blender_status,
+            github::github_status,
+            github::github_repos,
+            github::github_clone,
+            github::github_link,
+            github::github_guide,
+            github::github_login,
+            prerequisites::engine_prerequisites,
+            prerequisites::engine_guide,
+            director_tool_reply,
+            verify::prepare_unity_project,
+            dictation::start_dictation,
+            dictation::cancel_dictation,
             mobile::mobile_addresses,
             mobile::mobile_lan_pair,
             mobile::mobile_start,

@@ -3,6 +3,7 @@ import {Icon,ICONS} from './kit';
 import {Glyph} from './PixelBrand';
 import {Portrait} from './pixel';
 import {Markdown} from './markdown';
+import {useDictation} from './Dictation';
 import type {Project} from './types';
 import type {PieceChat} from './usePieceChat';
 import type {Builds} from './useBuilds';
@@ -33,8 +34,11 @@ const date=(at:number)=>new Date(at).toLocaleDateString(undefined,{month:'short'
 function NewPiece({create}:{create:(kind:Kind)=>void}){
   return <div className="piece-types">{(Object.keys(pieceTypes) as Kind[]).map(kind=>{
     const item=pieceTypes[kind];
-    return <button key={kind} data-kind={kind} onClick={()=>create(kind)}>
-      <Glyph name={item.icon} size={24}/><strong>{item.name}</strong><span>{item.hint}</span>
+    const lab=kind==='shader'||kind==='post';
+    return <button key={kind} data-kind={kind} data-lab={lab} onClick={()=>create(kind)}>
+      <span className="piece-tile-top"><Glyph name={item.icon} size={24}/>
+        {lab&&<b>Live editor</b>}<Icon d={lab?'M6 18 18 6M7 6h11v11':'M5 12h14m-6-6 6 6-6 6'} size={17}/></span>
+      <strong>{item.name}</strong><span>{item.hint}</span>
     </button>;
   })}</div>;
 }
@@ -53,8 +57,16 @@ export default function Pieces({page,navigate,project,game,builds,chat,agent,mod
   const confirm=useRef<HTMLDialogElement>(null);
   const deletion=useRef<HTMLDialogElement>(null);
   const log=useRef<HTMLDivElement>(null);
+  const title=useRef<HTMLInputElement>(null);
+  const brief=useRef<HTMLTextAreaElement>(null);
+  const newButton=useRef<HTMLButtonElement>(null);
+  const cards=useRef<HTMLDivElement>(null);
+  const [reading,setReading]=useState(false);
   const piece=library.pieces.find(p=>p.id===chosen)??library.pieces[0];
   const working=!!piece&&chat.activePieceId===piece.id;
+  const composer=useRef<HTMLTextAreaElement>(null);
+  const voice=useDictation({field:composer,owner:JSON.stringify([scratch,piece?.id,agent,model]),
+    disabled:working||creating||!piece||page!=='pieces',change:text=>save({...piece,draft:text})});
   const onPage=edit?.kind===page?edit:undefined;
   useEffect(()=>{if(page!==edit?.kind)setEdit(undefined);fail('')},[page]);
   useEffect(()=>{
@@ -63,7 +75,17 @@ export default function Pieces({page,navigate,project,game,builds,chat,agent,mod
     window.addEventListener(changes,refresh);
     return ()=>window.removeEventListener(changes,refresh);
   },[]);
-  useEffect(()=>{const el=log.current;if(el)el.scrollTop=el.scrollHeight},[piece?.id,piece?.lines.length,chat.partial,page]);
+  function latestMessage(){
+    const el=log.current;
+    if(el)el.scrollTop=el.scrollHeight;
+    setReading(false);
+  }
+  useEffect(()=>{
+    if(piece?.lines.length)latestMessage();
+    else setReading(false);
+  },[piece?.id,page,creating]);
+  useEffect(()=>{if(!reading&&piece?.lines.length)latestMessage()},[piece?.lines.length,chat.partial,working]);
+  useEffect(()=>{if(creating)cards.current?.querySelector<HTMLButtonElement>('button[data-kind]')?.focus({preventScroll:true})},[creating]);
   useEffect(()=>{place('');limit('')},[piece?.id]);
   function choose(id:string){
     select(id);setCreating(false);fail('');notify('');
@@ -81,7 +103,10 @@ export default function Pieces({page,navigate,project,game,builds,chat,agent,mod
     search('');
     if(kind==='shader'||kind==='post'){setEdit(undefined);navigate(kind);return}
     const p=newPiece(kind);
-    if(save(p))choose(p.id);
+    if(save(p)){
+      choose(p.id);
+      requestAnimationFrame(()=>title.current?.focus());
+    }
   }
   function openLab(p:Piece,content=latest(p).content,proposal?:number){
     if(p.kind!=='shader'&&p.kind!=='post')return;
@@ -104,6 +129,7 @@ export default function Pieces({page,navigate,project,game,builds,chat,agent,mod
     const version=p.versions.length;
     const sent:Piece={...p,draft:'',lines:[...p.lines,{who:'you',text,version}]};
     if(!save(sent))return;
+    latestMessage();
     try{
       const reply=await chat.ask(p.id,project?.id??0,agent,model,piecePrompt(p,text));
       const current=readPiece(p.id);
@@ -118,6 +144,10 @@ export default function Pieces({page,navigate,project,game,builds,chat,agent,mod
     const content=latest(p).content;
     const renamed=namedContent(content,titleOf(p));
     if(renamed!==content)save(revise(p,renamed));
+  }
+  function saveBrief(p:Piece){
+    const next=revise(p,latest(p).content);
+    if(save(next))notify('Saved locally · v'+next.versions.length);
   }
   const info=piece&&pieceTypes[piece.kind];
   const provider=info&&builds.route(info.role,{agent,model});
@@ -166,29 +196,41 @@ export default function Pieces({page,navigate,project,game,builds,chat,agent,mod
   const matches=library.pieces.filter(p=>(titleOf(p)+' '+pieceTypes[p.kind].name).toLowerCase().includes(query.trim().toLowerCase()));
   const message=error?<div role="alert" className="piece-error">{error}</div>:notice?<div role="status" className="piece-notice">{notice}</div>:null;
   const dirty=piece&&latest(piece).brief!==piece.brief;
+  const starters=['What would make this stand out?',piece&&latest(piece).content?'Suggest a more dramatic variation.':
+    piece?.brief.trim()?'Suggest one change to this brief.':'Help me write a first brief.'];
+  const activeChat=chat.busy&&!working&&library.pieces.find(p=>p.id===chat.activePieceId);
+  const taskLabel=job&&jobLabel(job);
+  function closeCards(){
+    setCreating(false);
+    newButton.current?.focus();
+  }
   return <div className="piece-workspace" data-kind={piece?.kind} data-version={piece?.versions.length}>
     <aside className="piece-library">
       <h2>Game pieces <span>{library.pieces.length}</span></h2>
-      <button className="launch" onClick={()=>{setCreating(true);fail('');notify('')}}><Icon d={ICONS.plus}/>New piece</button>
-      <input type="search" aria-label="Search game pieces" placeholder="Find a piece…" value={query} onChange={e=>search(e.target.value)}/>
+      <button className="launch" ref={newButton} onClick={()=>{setCreating(true);fail('');notify('')}}><Icon d={ICONS.plus}/>New piece</button>
+      <input type="search" aria-label="Search game pieces" title="Search by name or type" placeholder="Find a piece…" value={query} onChange={e=>search(e.target.value)}
+        onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&matches.length){
+          choose(matches[0].id);requestAnimationFrame(()=>composer.current?.focus());
+        }}}/>
       <div className="piece-list">
-        {matches.map(p=><button key={p.id} className="piece-row" data-kind={p.kind} aria-pressed={!creating&&piece?.id===p.id} onClick={()=>choose(p.id)}>
-          <Glyph size={21} name={pieceTypes[p.kind].icon}/><span><b>{titleOf(p)}</b><small>{pieceTypes[p.kind].name} · v{p.versions.length}</small></span>
+        {matches.map(p=><button key={p.id} className="piece-row" data-kind={p.kind} title={titleOf(p)} aria-pressed={!creating&&piece?.id===p.id} onClick={()=>choose(p.id)}>
+          <Glyph size={21} name={pieceTypes[p.kind].icon}/><span><b>{titleOf(p)}</b><small>{pieceTypes[p.kind].name} · {chat.activePieceId===p.id?'Replying…':p.brief!==latest(p).brief?'Draft':'v'+p.versions.length}</small></span>
         </button>)}
-        {!matches.length&&<p>{query?'No matching pieces.':'Saved pieces appear here.'}</p>}
+        {!matches.length&&<p>{query?<>No matching pieces. <button className="piece-link" onClick={()=>search('')}>Clear search</button></>:'Saved pieces appear here.'}</p>}
         {!!library.damaged&&<p role="alert">Couldn’t read {library.damaged} saved piece(s). The originals are untouched.</p>}
       </div>
-      <small className="piece-local"><Icon d={ICONS.folder}/>On this device · All games</small>
+      <small className="piece-local" title="Pieces on this device are available in every game"><Icon d={ICONS.folder}/>All games · Local</small>
     </aside>
-    {creating||!piece?<div className="piece-start">
-      <div className="piece-kicker">New piece</div>
+    {creating||!piece?<div className="piece-start" ref={cards} onKeyDown={e=>{if(e.key==='Escape'&&piece)closeCards()}}>
+      <div className="piece-start-head"><div className="piece-kicker">New piece</div>
+        {piece&&<button className="piece-link" onClick={closeCards}><Icon d={ICONS.x}/>Cancel</button>}</div>
       <h1>What do you want to work on?</h1>
-      <p>Give one part of your game its own chat and versions. Try it here, then choose where to use it.</p>
+      <p>Each piece has its own chat, brief and version history. Experiment here, then choose a game to use it in.</p>
       <NewPiece create={create}/>{message}
     </div>:<>
       <header className="piece-header">
         <Glyph name={info.icon} size={26}/>
-        <div><input className="piece-title" aria-label="Piece name" maxLength={80} value={piece.name} placeholder={'Untitled '+info.name.toLowerCase()} onChange={e=>save({...piece,name:e.target.value})}
+        <div><input ref={title} className="piece-title" aria-label="Piece name" title="Click to rename" maxLength={80} value={piece.name} placeholder={'Untitled '+info.name.toLowerCase()} onChange={e=>save({...piece,name:e.target.value})}
           onBlur={()=>finishRename(piece)} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur()}}/>
           <small>{info.name} · v{piece.versions.length} · {dirty?'Draft saved locally':'Saved on this device'}</small></div>
         {latest(piece).content&&<button className="deck-btn piece-edit" onClick={()=>openLab(piece)}>{piece.kind==='shader'?'Edit in Shader Lab':'Edit in Post Studio'} <span>↗</span></button>}
@@ -201,51 +243,64 @@ export default function Pieces({page,navigate,project,game,builds,chat,agent,mod
         <button className="iconbtn" title="Delete piece" aria-label="Delete piece" disabled={working||active||writing} onClick={()=>deletion.current?.showModal()}><Icon d={ICONS.trash} size={18}/></button>
       </header>
       <section className="piece-thread">
-        <div className="piece-team"><Portrait role={info.role} size={36}/><div><strong>{roleOf(info.role).name}</strong><small>Only this piece’s chat and settings are shared</small></div></div>
-        <div className="piece-log" ref={log} role="log" aria-label="Piece discussion">
+        <div className="piece-team"><Portrait role={info.role} size={36}/><div><strong>{roleOf(info.role).name}</strong><small>Uses this piece’s chat, brief and settings</small></div></div>
+        <div className="piece-log" key={piece.id} ref={log} role="log" aria-label="Piece discussion" tabIndex={0}
+          onScroll={e=>{const el=e.currentTarget;setReading(el.scrollHeight-el.scrollTop-el.clientHeight>64)}}>
           {!piece.lines.length&&<div className="piece-greeting">
             <Glyph name={info.icon} size={38}/><h3>Let’s shape this {piece.kind==='post'?'look':info.name.toLowerCase()}.</h3>
             <p>{latest(piece).content?'Ask for a variation or describe the scene you have in mind.':'Describe the moment you want to create, or start with a question.'} Your game stays unchanged while you explore.</p>
-            {['What would make this stand out?',latest(piece).content?'Suggest a more dramatic variation.':'Help me write a first brief.'].map(s=>
-              <button key={s} className="deck-btn" onClick={()=>save({...piece,draft:s})}>{s}</button>)}
+            {(!piece.draft.trim()||starters.includes(piece.draft))&&starters.map(s=>
+              <button key={s} className="deck-btn" aria-pressed={piece.draft===s} disabled={voice.active} onClick={()=>{if(save({...piece,draft:s}))composer.current?.focus()}}>{s}</button>)}
           </div>}
           {piece.lines.map((line,i)=>{
             const change=line.who==='artist'&&suggestion(piece,line.text);
             const text=change?change.text:line.text;
+            const appended=[piece.brief,text].filter(Boolean).join('\n\n');
+            const unavailable=piece.brief.includes(text)?'✓ In brief':appended.length>5000?'Too long to add':'';
             return <div className={'piece-line '+line.who} key={i}><small>{line.who==='you'?'You':roleOf(info.role).name} · v{line.version}</small>
               <Markdown text={text}/>
               {change&&<details><summary>Suggested settings</summary><pre>{change.details}</pre></details>}
               {change&&line.version===piece.versions.length&&<button className="deck-btn piece-try" onClick={()=>openLab(piece,change.content,i+1)}>Preview changes</button>}
-              {line.who==='artist'&&text&&<button className="piece-link" disabled={piece.brief.includes(text)||piece.brief.length+text.length+2>5000}
-                onClick={()=>save({...piece,brief:[piece.brief,text].filter(Boolean).join('\n\n')})}>+ Add to brief</button>}
+              {line.who==='artist'&&text&&<button className="piece-link" disabled={!!unavailable}
+                onClick={()=>{if(save({...piece,brief:appended}))requestAnimationFrame(()=>{
+                  brief.current?.focus();brief.current?.setSelectionRange(appended.length,appended.length);
+                })}}>{unavailable||'+ Add to brief'}</button>}
             </div>;
           })}
           {working&&<div className="piece-line artist"><small>{roleOf(info.role).name}</small><Markdown text={chat.partial.split('<<<CHANGES>>>')[0]||'Thinking…'}/></div>}
         </div>
+        {reading&&!!piece.lines.length&&<div className="piece-jump"><button className="deck-btn" onClick={latestMessage}>Latest message ↓</button></div>}
         <div className="piece-compose">
+          {activeChat&&<button className="piece-link" onClick={()=>choose(activeChat.id)}>Replying to {titleOf(activeChat)} · View chat ↗</button>}
           {!connected&&<button className="piece-link" onClick={setup}>Connect an AI provider to discuss this piece ↗</button>}
-          <textarea className="piece-chat-input" value={piece.draft} aria-label="Discuss this piece" maxLength={5000} disabled={working}
+          {voice.status}
+          <textarea ref={composer} className="piece-chat-input" value={piece.draft} aria-label="Discuss this piece" maxLength={5000} disabled={working}
             placeholder={'Ask about this '+(piece.kind==='post'?'look':info.name.toLowerCase())+'…'}
             onChange={e=>save({...piece,draft:e.target.value})}
-            onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void discuss(piece)}}}/>
+            onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(!voice.active)void discuss(piece)}}}/>
           <footer><small title={model||''}>{connected?agent+' · '+(model||'Provider default'):'Private piece chat'}</small>
+            {piece.draft.length>=4500&&<small>{piece.draft.length}/5000</small>}
+            {voice.button}
             {working?<button className="deck-btn" onClick={()=>void chat.disconnect().catch(e=>fail(String(e)))}>Stop</button>:
-              <button className="launch piece-chat-send" disabled={chat.busy||!piece.draft.trim()||!connected} onClick={()=>void discuss(piece)}>Send <Icon d={ICONS.send}/></button>}</footer>
+              <button className="launch piece-chat-send" disabled={chat.busy||voice.active||!piece.draft.trim()||!connected} onClick={()=>void discuss(piece)}>Send <Icon d={ICONS.send}/></button>}</footer>
         </div>
       </section>
-      <aside className="piece-inspector">
-        <label>Piece brief<textarea aria-label="Piece brief" maxLength={5000} placeholder={latest(piece).content?'What matters most about this version?':'Describe the behavior, timing and the result you want.'} value={piece.brief} onChange={e=>save({...piece,brief:e.target.value})}/></label>
-        {dirty&&<button className="deck-btn" onClick={()=>save(revise(piece,latest(piece).content))}>Save version</button>}
+      <aside key={piece.id} className="piece-inspector">
+        <label><span>Piece brief <small>{piece.brief.length}/5000</small></span><textarea ref={brief} aria-label="Piece brief" maxLength={5000} placeholder={latest(piece).content?'What matters most about this version?':'Describe the behavior, timing and the result you want.'} value={piece.brief} onChange={e=>save({...piece,brief:e.target.value})}
+          onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();if(dirty)saveBrief(piece)}}}/></label>
+        {dirty&&<button className="deck-btn piece-save-brief" title="Save version (Ctrl+S)" onClick={()=>saveBrief(piece)}>Save version</button>}
         <details className="piece-history"><summary>Saved versions <span>{piece.versions.length}</span></summary>
           {piece.versions.map((v,i)=><div key={i}><span>v{i+1} · {date(v.at)}</span>
             {(i!==piece.versions.length-1||dirty)&&<button className="piece-link" onClick={()=>{
               const next=revise(piece,latest(piece).content);
-              save(revise(next,namedContent(v.content,titleOf(piece)),v.brief));
-            }}>Restore</button>}</div>).reverse()}
+              const restored=revise(next,namedContent(v.content,titleOf(piece)),v.brief);
+              if(save(restored))notify('Restored v'+(i+1)+' as v'+restored.versions.length);
+            }} title={'Restore v'+(i+1)+' and keep your newer versions'}>Restore</button>}
+            {v.brief&&<p title={v.brief}>{v.brief}</p>}</div>).reverse()}
         </details>
         {latest(piece).content&&<details className="piece-history"><summary>Source & settings</summary><pre>{latest(piece).content}</pre></details>}
-        {job&&<div className="piece-task" data-status={job.status}>
-          <div><strong>{jobLabel(job)}</strong><small>Task #{job.id} · v{lastJob?.version}</small></div>
+        {job&&<div className="piece-task" data-status={job.status} data-state={taskLabel==='Complete'?'done':active&&!job.approvals?.length?'active':'attention'}>
+          <div><strong role="status">{taskLabel}</strong><small>Task #{job.id} · v{lastJob?.version}</small></div>
           <p>{job.activity}</p>
           {job.reply&&<details><summary>Specialist report</summary><Markdown text={job.reply}/></details>}
           {active&&<button className="deck-btn" onClick={()=>void builds.board.command('cancel_job',job.id)}>Stop task</button>}
@@ -255,6 +310,7 @@ export default function Pieces({page,navigate,project,game,builds,chat,agent,mod
         <section className="piece-use">
           <div className="piece-kicker">Current game</div>
           {project?<><b title={project.name}>{project.name}</b><small>{engine} · {roleOf(info.role).name}</small>
+            {!ready&&<button className="piece-link" onClick={()=>brief.current?.focus()}>Write a brief to enable implementation</button>}
             <button className="launch piece-implement" disabled={!ready||active||writing} onClick={()=>{fail('');confirm.current?.showModal()}}>Implement in game <Icon d="M4 12h16m-6-6 6 6-6 6"/></button>
             <button className="deck-btn" disabled={!ready||writing} onClick={()=>void write(piece,false)}>Export JSON to project</button></>:
             <><p>Open a game to use this piece.</p><button className="deck-btn" onClick={openProject}>Import game</button></>}

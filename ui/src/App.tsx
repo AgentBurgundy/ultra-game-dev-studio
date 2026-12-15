@@ -43,9 +43,11 @@ import type { AgentStatus, ConnectInfo, Ledger, LogEntry, Project, ProjectTotal,
 import {appendDraft} from './directorAction';
 import {readInterview} from './planning';
 import {QuickFind} from './QuickFind';
+import {useSidebar,WorkspaceAlert,OpenGame} from './studioLayout';
 import {pages,screens,type Screen} from './searchIndex';
 import './ultra.css';
 import './polish.css';
+import './workspace.css';
 
 declare global {interface Window {__TAURI__?:any}}
 const invoke=(cmd:string,args?:object)=>window.__TAURI__.core.invoke(cmd,args);
@@ -59,7 +61,9 @@ const configValues=(info:ConnectInfo)=>Object.fromEntries((info.settings??[]).ma
 
 export default function App(){
   const {motion,toggle}=useStudioMotion();
+  const sidebar=useSidebar();
   const [showImport,setImport]=useState(false);
+  const [fromGitHub,setFromGitHub]=useState(false);
   const [index,setIndex]=useState<GameIndex|null>(null);
   const [adapter,setAdapter]=useState<Adapter|null>(null);
   const [checks,setChecks]=useState<Check[]>([]);
@@ -263,10 +267,12 @@ export default function App(){
     setProjects(old=>[p,...old]);if(await switchProject(p.id))setTab('director');
     if(failure)setError('The project was created. '+failure);
   };
-  const importGame=()=>{
+  const importFrom=(github:boolean)=>{
     if(switching||director.busy||pending||Object.values(channels).some(c=>c.busy)){setError('Finish or stop the active chat before importing.');return}
+    setFromGitHub(github);
     setImport(true)
   };
+  const importGame=()=>importFrom(false);
   const [importReview,setImportReview]=useState<Spec>();
   useEffect(()=>{
     if(!importReview)return;
@@ -415,12 +421,13 @@ export default function App(){
     if(page==='chat'&&!conn&&online.length)setFocus(online[0].id);
     setTarget(file);setTab(page);
   }
-  return <Motion.Provider value={motion}><div className="app studio" data-motion={motion?'on':'off'}>
+  return <Motion.Provider value={motion}><div className="app studio" data-motion={motion?'on':'off'} data-sidebar={sidebar.collapsed?'rail':'full'}>
     <header className="topbar">
       <button className="wordline studio-brand" onClick={()=>setTab('director')} aria-label="Ultra Game Dev Studio">
         <Mark/><Wordmark/>{version&&<small className="ver" title={window.__STUDIO_LOCAL_REVISION__||undefined}>{window.__STUDIO_LOCAL_REVISION__?'Local':'v'+version}</small>}
       </button>
-      <div className="crumb"><Icon d={ICONS.folder} size={16}/><span title={active?.path}>{active?.name??(tab==='director'?'New game':'No project')}</span><b>/</b>{screens.find(s=>s[0]===tab)?.[1]}</div>
+      {sidebar.control}
+      <div className="crumb"><span title={active?.path}>{active?.name??(tab==='director'?'New game':'No project')}</span><Icon d="M9 6l6 6-6 6" size={14}/><strong>{screens.find(s=>s[0]===tab)?.[1]}</strong></div>
       <QuickFind projects={projects} project={pid} index={index} disabled={!loaded||switching}
         navigate={navigate} switchTo={async id=>{if(await switchProject(id))setTab('director')}}/>
       <div className="topright">
@@ -431,7 +438,7 @@ export default function App(){
         {conn&&tab==='chat'&&<ConnectedAgentButton probe={null} agentId={conn.agent} name={names[conn.agent]} version={agents.find(a=>a.id===focus)?.version??null} sessionId={conn.session_id} onDisconnect={disconnect}/>}
         <Connections setup={setup} catalogs={catalogs} first={loaded&&!projects.length}
           locked={!!channels.ollama?.conn||director.session?.agent==='ollama'||board.allRunning.some(j=>j.spec.agent==='ollama')}
-          busy={director.busy||switching} current={director.provider}
+          busy={director.busy||switching} current={director.provider} currentModel={director.thread.model}
           choose={async(id,model)=>{await director.choose(id,model);setTab('director')}}/>
         <UsageButton ledger={ledger} projectName={active?.name??'Design chats'} totals={totals} activeProjectId={pid} models={(tab==='director'?director.session:conn)?.models??[]} currentModel={tab==='director'?director.session?.current_model??null:current.current.model??null} onSelectProject={switchProject}/>
       </div>
@@ -439,13 +446,22 @@ export default function App(){
     <ApprovalBar pid={pid} projects={projects} jobs={board.allRunning} names={names} channels={channels} answerChat={answerChat} refresh={board.refresh}
       reviewArt={builds.pending&&tab!=='director'?()=>setTab('director'):undefined}/>
     <div className="workspace" style={switching?{pointerEvents:'none'}:undefined}>
-      <aside className="panel side">
+      <aside className="panel side" id="studio-navigation" aria-label="Studio sidebar">
+        {sidebar.collapsed&&<div className="rail-start">
+          <button className="iconbtn" title="New game" aria-label="New game" onClick={newGame}><Icon d={ICONS.plus}/></button>
+          <button className="iconbtn" title="Import game" aria-label="Import game" onClick={importGame}><Icon d={ICONS.folder}/></button>
+        </div>}
         <ProjectsPanel onRemove={removeProjects} activeIcon={art.icon} projects={projects} activeProject={pid} onSelect={switchProject} onNew={newGame} ideas={ideas} onIdea={openIdea}/>
-        {active&&<ProjectActions key={active.id} project={active} detected={index?.profile.engine??board.profile.engine} revision={revision} report={setError}/>}
-        <button className="deck-btn import-game" onClick={importGame}><Icon d={ICONS.folder} size={15}/>Import game</button>
-        <nav>{pages(!!active).map(([id,label],i)=><div key={id}>
+        {active&&<ProjectActions key={active.id} project={active} detected={index?.profile.engine??board.profile.engine} revision={revision} report={setError} ask={draftChange}/>}
+        <div className="project-imports">
+          <button className="deck-btn import-game" onClick={importGame}><Icon d={ICONS.folder} size={15}/>Import game</button>
+          <button className="deck-btn import-game open-github" title="Connect GitHub or clone a repository" onClick={()=>importFrom(true)}>
+            <Icon d="M6 3a3 3 0 1 0 .01 0 M6 9v7 M6 16a3 3 0 1 0 .01 0 M18 3a3 3 0 1 0 .01 0 M18 9q0 5-6 5H9l-2 2" size={15}/>GitHub
+          </button>
+        </div>
+        <nav aria-label="Studio pages">{pages(!!active).map(([id,label],i)=><div key={id}>
           {(i===0||id==='3d'||id==='files')&&<div className="nav-section">{i===0?'Workspace':'Workbench'}</div>}
-          <button data-page={id} aria-current={id===tab?'page':undefined} onClick={()=>navigate(id)} className={'nav-link'+(id===tab?' nav-selected':'')}><Glyph name={id}/>{label}
+          <button data-page={id} aria-label={label} title={sidebar.collapsed?label:undefined} aria-current={id===tab?'page':undefined} onClick={()=>navigate(id)} className={'nav-link'+(id===tab?' nav-selected':'')}><Glyph name={id}/><span className="nav-label">{label}</span>
             {id==='lab'&&board.allRunning.length>board.running.length&&<span className="small-count">{board.allRunning.length-board.running.length}</span>}
             {id==='deck'&&board.running.length>0&&<span className="small-count">{board.running.length}</span>}
             {id==='chat'&&requesting&&<i className="lamp"/>}
@@ -468,7 +484,7 @@ export default function App(){
         </div>
       </aside>
       <main className="stage">
-        {error&&<button className="deck-error" onClick={()=>setError('')}>{error} ×</button>}
+        {error&&<WorkspaceAlert message={error} dismiss={()=>setError('')}/>}
         {tab==='director'?(loaded?<DirectorChat index={index} refresh={refresh} builds={builds} key={pid??ideaId} director={director} project={active} art={art}
           detected={active?index?.profile.engine??board.profile.engine:'Auto'} models={catalogs} connectModels={()=>setup.setOpen(true)} working={board.running.some(j=>j.spec.role==='branding')}
           assign={assign} navigate={navigate} create={chooseFolder} rescan={scan} scanning={scanning} openMotion={setMotionSearch}/>:<div className="previewloading">Opening Director…</div>):
@@ -481,7 +497,7 @@ export default function App(){
               builds={builds} agent={director.provider} model={director.thread.model||null} connected={!!director.selected&&director.selected.auth!=='signed out'}
               scratch={String(pid??ideaId)} refresh={refresh} setup={()=>setup.setOpen(true)} openProject={importGame}/>
           </Suspense>:
-          tab==='map'||tab==='verify'?(!active?<div className="game-page"><h1>Open an existing game</h1><button className="launch" onClick={importGame}>Import game</button></div>:!index?<div className="game-page">Indexing project… <button className="deck-btn" onClick={refresh}>Retry</button></div>:
+          tab==='map'||tab==='verify'?(!active?<OpenGame page={tab} create={chooseFolder} open={importGame} github={()=>importFrom(true)}/>:!index?<div className="game-page">Indexing project… <button className="deck-btn" onClick={refresh}>Retry</button></div>:
           tab==='map'?<GameMap key={pid} game={index} refresh={refresh} checks={checks} jobs={board.rows} go={go} draft={assign} adapter={adapter} configure={configureAdapter} locked={!!channels.imported?.conn||!!channels.imported?.connecting||board.running.some(j=>j.spec.agent==='imported')}/>:
           <Playtests key={pid} projectId={active.id} game={index} checks={checks} draft={assign} refresh={refresh} storeRun={r=>{if(active.id===currentProject.current)setChecks(old=>[r,...old].slice(0,40))}}/>):
           tab==='deck'?<Deck builds={builds} art={art} key={pid??ideaId} idea={ideaId} incoming={draft} consumed={()=>setDraft(undefined)} git={!!index?.git} refresh={refresh} openImport={importGame} board={board} agents={agents} project={active} open={chooseFolder} models={catalogs}/>:<>
@@ -511,7 +527,7 @@ export default function App(){
     {motionSearch!==undefined&&<Suspense fallback={<div className="previewloading">Opening free animations…</div>}>
       <MotionLibrary key={pid??ideaId} projectId={pid} entries={index?.entries} initial={motionSearch} close={()=>setMotionSearch(undefined)} refresh={refresh} ask={draftChange}/>
     </Suspense>}
-    {showImport&&<ImportGame projects={projects} agents={agents} close={()=>setImport(false)} done={imported}
+    {showImport&&<ImportGame projects={projects} agents={agents} github={fromGitHub} project={active} refresh={refresh} close={()=>setImport(false)} done={imported}
       director={director.selected&&(director.selected.catalogReady||director.selected.auth?.startsWith('signed in')||director.selected.auth==='configured')?
         {provider:director.selected,model:director.thread.model||null}:undefined}/>}
     {showNew&&<NewProjectDialog suggestedName={!active?getDetails(ideaId).title:undefined} onClose={()=>{director.cancelCreation();setShowNew(false)}} onCreated={created}/>}

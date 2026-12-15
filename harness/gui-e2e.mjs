@@ -11,7 +11,7 @@
 
 import { spawn, execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rigExample } from './rig-fixture.mjs';
@@ -315,6 +315,58 @@ const killTree = (pid) => {
 
 const gameTitle = '.game-details input[aria-label="Game title"]';
 const directorInput = '.director-box textarea';
+
+async function studioKey(key,code,virtual,modifiers=0){
+  for(const type of ['keyDown','keyUp']) await cdp.send('Input.dispatchKeyEvent',{
+    type,key,code,windowsVirtualKeyCode:virtual,nativeVirtualKeyCode:virtual,modifiers
+  });
+}
+async function workspaceControls(){
+  const before=readAgentLog().filter(e=>e.method==='session/prompt').length;
+  const width=await evalJs('document.querySelector(".director-pane").clientWidth');
+  await click('.sidebar-toggle');
+  await waitFor('document.querySelector(".director-pane").clientWidth > '+width);
+  check('collapsed navigation keeps the current page within reach',
+    await evalJs('document.querySelector(".nav-selected").getAttribute("aria-label")==="Director" && document.querySelector(".panel.side").clientWidth < 80'));
+  await click('.sidebar-toggle');
+  await waitFor('document.querySelector(".director-pane").clientWidth === '+width);
+  const inspector=await evalJs('document.querySelector(".game-details").clientWidth');
+  await click('.details-divider');
+  await studioKey('ArrowLeft','ArrowLeft',37);
+  await waitFor('document.querySelector(".game-details").clientWidth > '+inspector,{label:'keyboard resize'});
+  await pressEnter();
+  await waitFor('document.querySelector(".game-details").clientWidth === '+inspector,{label:'restore default inspector'});
+  await click('.quick-open');
+  await clickText('.quick-steps button','Check setup');
+  check('the setup shortcut stages a draft and waits for Send',
+    await evalJs('document.querySelector(".director-box textarea").value.includes("prerequisites")') &&
+    readAgentLog().filter(e=>e.method==='session/prompt').length===before);
+  await clearField(directorInput);
+  await studioKey('k','KeyK',75,2);
+  await waitFor('document.activeElement.matches(".find-dialog [role=combobox]")',{label:'Ctrl+K search'});
+  await clickText('.find-scope button','Pages');
+  await typeInto('.find-dialog input','game map');
+  await waitFor('document.querySelector("#find-results [aria-selected=true]")?.textContent.includes("Game map")');
+  await shot('00-quick-find');
+  await pressEnter();
+  await waitFor('!!document.querySelector(".game-empty")',{label:'keyboard navigation to Game map'});
+  await click('.quick-find');
+  await pressEscape();
+  check('Escape leaves the selected workspace open',await evalJs('!document.querySelector(".find-dialog[open]") && !!document.querySelector(".game-empty")'));
+  await click('[data-page=director]');
+  await waitFor('!!document.querySelector(".director-intro")');
+  try{
+    await cdp.send('Emulation.setDeviceMetricsOverride',{width:960,height:600,deviceScaleFactor:1,mobile:false});
+    await waitFor('window.innerWidth===960 && document.querySelector(".studio").dataset.sidebar==="rail"');
+    const aligned=await evalJs('[".topbar",".director-tools",".director-bar",".director-foot",".game-details"].every(selector=>{const el=document.querySelector(selector);return el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().bottom<=innerHeight+1})');
+    check('the minimum window keeps navigation, details and the composer on screen',aligned);
+    await waitFor('document.querySelector(".director-intro").getAnimations().every(a=>a.playState==="finished")');
+    await shot('00-compact');
+  }finally{
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await waitFor('document.querySelector(".studio").dataset.sidebar==="full"');
+  }
+}
 async function newGame() {
   const turns = readAgentLog().filter(e => e.method === 'session/prompt').length;
   await click('.newprojbtn');
@@ -327,6 +379,109 @@ async function newGame() {
     !document.querySelector(".modal, .brief-interview, .projcard.active, .dir-you, .build-card")`));
   check('opening a design chat does not send a provider request',
     readAgentLog().filter(e => e.method === 'session/prompt').length === turns);
+}
+
+async function directorDictation() {
+  const mic = '.director-box [aria-label="Dictate message"]';
+  const cancel = '.director-box [aria-label="Cancel dictation"]';
+  const input = `document.querySelector(${q(directorInput)})`;
+  const send = 'document.querySelector(".send-director")';
+  const promptCount = () => readAgentLog().filter(e => e.method === 'session/prompt').length;
+  const before = promptCount();
+  // Tauri freezes the core module. Replace it only for this test, forwarding
+  // unrelated calls. Keep each result pending so even a cancelled turn can
+  // deliver a late transcript. Never click the mic without checking the stub.
+  const installed = 'window.__dictationTest && window.__TAURI__.core.invoke === window.__dictationTest.invoke';
+  await evalJs(`(() => {
+    const core = window.__TAURI__.core;
+    const requests = [], cancellations = [];
+    function invoke(cmd, args, options) {
+      if (cmd === 'start_dictation') return new Promise((resolve, reject) => {
+        requests.push({ id: args?.requestId, resolve, reject });
+      });
+      if (cmd === 'cancel_dictation') {
+        cancellations.push(args?.requestId);
+        return Promise.resolve();
+      }
+      return core.invoke(cmd, args, options);
+    }
+    window.__dictationTest = { core, invoke, requests, cancellations };
+    window.__TAURI__.core = { ...core, invoke };
+  })()`);
+  const micClick = async selector => {
+    if (!await evalJs(installed)) throw new Error('Refusing to use the microphone without a verified dictation stub');
+    await click(selector);
+  };
+  const start = async index => {
+    await micClick(mic);
+    await waitFor(`!!document.querySelector(${q(cancel)}) && window.__dictationTest.requests.length === ${index + 1}`,
+      { label: 'pending simulated dictation ' + (index + 1) });
+  };
+  const cancelled = async index => {
+    await waitFor(`!!document.querySelector(${q(mic)}) && window.__dictationTest.cancellations.length === ${index + 1}`,
+      { label: 'cancelled simulated dictation ' + (index + 1) });
+    return evalJs(`window.__dictationTest.cancellations[${index}] === window.__dictationTest.requests[${index}].id`);
+  };
+  // Let React apply any draft edits and restore the caret before typing again.
+  const transcript = (index, text) => evalJs(`new Promise(done => {
+    window.__dictationTest.requests[${index}].resolve(${q(text)});
+    requestAnimationFrame(() => requestAnimationFrame(() => done(true)));
+  })`);
+  try {
+    check('dictation uses the simulated bridge', await evalJs(installed));
+    await typeInto(directorInput, 'Explore');
+    await waitFor(`${send}?.disabled === false`, { label: 'manual Send available before recording' });
+    await start(0);
+    await evalJs(`${input}.focus()`);
+    await pressEnter();
+    check('recording blocks Send and Enter without losing the draft', await evalJs(
+      `${send}?.disabled && ${input}.value === "Explore" && !document.querySelector(".dir-you")`));
+    await micClick(cancel);
+    check('the mic button cancels the pending request', await cancelled(0));
+    await start(1);
+    await transcript(0, 'obsolete words');
+    check('a late transcript cannot overwrite a newer recording', await evalJs(
+      `${input}.value === "Explore" && !!document.querySelector(${q(cancel)})`));
+    await pressEscape();
+    check('Escape cancels the current request', await cancelled(1));
+    await transcript(1, 'obsolete words');
+    check('a late transcript after Escape leaves the draft intact', await evalJs(`${input}.value === "Explore"`));
+
+    await start(2);
+    await evalJs('window.__dictationTest.requests[2].reject("Microphone access denied.")');
+    await waitFor(`!!document.querySelector(${q(mic)}) && document.querySelector(".voice-status")?.textContent.includes("Microphone access denied")`,
+      { label: 'visible dictation error and retry button' });
+    check('recognition errors leave the draft editable', await evalJs(`${input}.value === "Explore" && !${input}.disabled`));
+
+    await start(3);
+    await evalJs("window.__TAURI__.event.emit('dictation-ready', window.__dictationTest.requests[0].id)");
+    check('a stale microphone event cannot mark a new recording ready',
+      await evalJs("!!document.querySelector('.voice-status[data-ready=false]')"));
+    await evalJs("window.__TAURI__.event.emit('dictation-ready', window.__dictationTest.requests[3].id)");
+    await waitFor("!!document.querySelector('.voice-status[data-ready=true]')", { label: 'ready microphone indicator' });
+    const focusEnd = `((el) => { el.focus(); el.setSelectionRange(el.value.length, el.value.length); })(${input})`;
+    await evalJs(focusEnd);
+    await cdp.send('Input.insertText', { text: '[old]islands' });
+    await waitFor(`${input}.value === "Explore[old]islands"`, { label: 'typing during dictation' });
+    await evalJs(`${input}.setSelectionRange("Explore".length, "Explore[old]".length)`);
+    await shot('01b-director-dictation');
+    await transcript(3, 'Misty');
+    await waitFor(`!!document.querySelector(${q(mic)}) && ${send}?.disabled === false`, { label: 'manual Send available after dictation' });
+    check('dictation replaces the live selection with spaced words and preserves new typing',
+      await evalJs(`${input}.value === "Explore Misty islands"`));
+    await evalJs(focusEnd);
+    await cdp.send('Input.insertText', { text: '!' });
+    check('the transcript stays editable and requires manual Send', await evalJs(
+      `${input}.value === "Explore Misty islands!" && !document.querySelector(".dir-you, .dir-director, .build-card")`) && promptCount() === before);
+    check('every recording has a distinct request ID', await evalJs(`(() => {
+      const ids = window.__dictationTest.requests.map(r => r.id);
+      return ids.every(Boolean) && new Set(ids).size === 4;
+    })()`));
+    await clearField(directorInput);
+    await waitFor(`${input}.value === "" && ${send}.disabled`, { label: 'clean new game draft' });
+  } finally {
+    await evalJs('window.__TAURI__.core = window.__dictationTest.core; delete window.__dictationTest');
+  }
 }
 
 async function openProjectFolder() {
@@ -730,6 +885,36 @@ async function browseMotionLibrary() {
   await pressEscape();
 }
 
+async function recoverDirectorAction() {
+  // The first response ends one character short of valid JSON. Only a
+  // corrected action on a fresh turn should be allowed to change the page.
+  const from = readAgentLog().length;
+  const before = await evalJs('document.querySelectorAll(".dir-you, .dir-director").length');
+  const request = 'Open Post-processing.';
+  await typeInto(directorInput, request);
+  await pressEnter();
+  await waitFor('!!document.querySelector(".post-studio, .director-compose [role=alert]")',
+    { label: 'automatic recovery from an incomplete Studio action' });
+  const traffic = readAgentLog().slice(from);
+  const prompts = traffic.filter(e => e.method === 'session/prompt').map(e => e.params.prompt[0].text);
+  const [initial, repair] = prompts.map(p => JSON.parse(p.match(/Tool context (\{"turn":"[^"]+","plan":\d+\})/)?.[1] || 'null'));
+  check('the Director repairs a malformed action once in the same session with fresh context',
+    prompts.length === 2 && prompts[0].includes(request) && prompts[1].includes('Repair the previous Studio response') &&
+    initial && repair && initial.turn !== repair.turn && initial.plan === repair.plan &&
+    !traffic.some(e => e.method === 'session/new'));
+  check('the repaired action opens Post-processing without a manual retry',
+    await evalJs('!!document.querySelector(".post-studio") && document.querySelector(".nav-selected")?.dataset.page === "post"'));
+  await click('[data-page="director"]');
+  await waitFor(`document.querySelector(${q(directorInput)})?.disabled === false`, { label: 'Director available after repair' });
+  check('one clean exchange remains in chat with no action error or build', await evalJs(`(() => {
+    const lines = Array.from(document.querySelectorAll(".dir-you, .dir-director")).slice(${before});
+    return lines.length === 2 && lines[0].matches(".dir-you") && lines[0].textContent.includes(${q(request)}) &&
+      lines[1].matches(".dir-director") && lines[1].textContent.includes("Opened Post-processing") &&
+      !lines[1].textContent.includes("<<<STUDIO>>>") && !document.querySelector(".director-error, .build-card, .director-choice") &&
+      document.querySelector(${q(directorInput)}).value === "";
+  })()`));
+}
+
 async function reviseLiveBuild() {
   // An Animator returns while an independent Sound designer stays at a
   // permission prompt. Gameplay can start as soon as motion.ts is available.
@@ -1019,6 +1204,58 @@ async function compareAssets(choose) {
   }
 }
 
+async function nativeDirectorTools() {
+  // A project switch disconnects the text-only provider. Only this new
+  // conversation advertises MCP and launches the desktop's stdio helper.
+  const root = join(artifacts, 'Studio tools');
+  const script = 'export const mistOpacity = 0.34;\n';
+  mkdirSync(root);
+  writeFileSync(join(root, 'LighthouseMist.ts'), script);
+  await newGame();
+  await openProjectFolder();
+  await typeInto('.modal [data-field="folder"]', root);
+  await clickText('.modalactions .btn', 'Create project');
+  await waitFor(`document.querySelector(".projcard.active .projname")?.textContent === "Studio tools" &&
+    !!document.querySelector('.director-intro[data-existing="true"]')`, {label:'isolated project indexed for Director MCP'});
+
+  const original = readFileSync(agentConfig, 'utf8');
+  const from = readAgentLog().length;
+  const request = 'Check the project files for a mist script and open Post-processing.';
+  const reply = 'I found LighthouseMist.ts in this project.';
+  try {
+    writeFileSync(agentConfig, JSON.stringify({log:agentLog, httpMcp:true, studioMcp:true, permission:false, reply}));
+    await typeInto(directorInput, request);
+    await pressEnter();
+    await waitFor('!!document.querySelector(".post-studio, .director-compose [role=alert]")',
+      {label:'native Director inspection and navigation', timeout:30000});
+    const traffic = readAgentLog().slice(from);
+    const sessions = traffic.filter(e => e.method === 'session/new');
+    const prompts = traffic.filter(e => e.method === 'session/prompt').map(e => e.params.prompt[0].text);
+    check('only the isolated Director session starts with a redacted Studio server descriptor',
+      sessions.length === 1 && JSON.stringify(sessions[0].params.mcpServers) === '[{"name":"ultra_studio"}]' &&
+      /^ideas[\\/]\d+$/.test(relative(dataDir, sessions[0].params.cwd)) &&
+      !readAgentLog().slice(0, from).some(e => e.params?.mcpServers?.some(s => s.name === 'ultra_studio')));
+    check('one native turn uses registered tools without a textual action or repair prompt',
+      prompts.length === 1 && prompts[0].includes(request) && prompts[0].includes('studio_inspect') &&
+      prompts[0].includes('studio_open') && !/<<<STUDIO>>>|Tool context /.test(prompts[0]));
+    check('stdio tools inspect the fixture and open Post-processing exactly once',
+      traffic.filter(e => e.kind === 'studio-mcp').map(e => e.tool).join(',') === 'studio_inspect,studio_open' &&
+      await evalJs('!!document.querySelector(".post-studio") && document.querySelector(".nav-selected")?.dataset.page === "post"'));
+    await click('[data-page="director"]');
+    await waitFor(`document.querySelector(${q(directorInput)})?.disabled === false`, {label:'Director available after MCP turn'});
+    const answer = await textOf('.dir-director');
+    check('the Director keeps one natural reply with a single action receipt and no job or file edits',
+      answer?.includes(reply) && answer.split('Opened Post-processing.').length === 2 &&
+      !answer.includes('<<<STUDIO>>>') && await evalJs(`document.querySelectorAll(".dir-you").length === 1 &&
+        document.querySelectorAll(".dir-director").length === 1 && !document.querySelector(".director-error, .build-card, .director-choice") &&
+        document.querySelector(${q(directorInput)}).value === ""`) &&
+      readFileSync(join(root, 'LighthouseMist.ts'), 'utf8') === script);
+    await shot('17d-director-tools');
+  } finally {
+    writeFileSync(agentConfig, original);
+  }
+}
+
 async function recoverUnrealHud(choose,engine,mode,openEngineControls) {
   // Only a mock module in this run's isolated folder. No .uproject or editor.
   const root=join(artifacts,'HUD recovery');
@@ -1049,11 +1286,20 @@ async function recoverUnrealHud(choose,engine,mode,openEngineControls) {
       '!!document.querySelector('+q(step+' .edit-step:enabled')+') && '+
       'document.querySelector('+q(step+' .step-info')+')?.textContent.match(/Task #([0-9]+)/)?.[1] !== '+q(previous),
       {label:'blocked Unreal interface task'});
+    if(!previous){
+      await click('.build-jump[data-kind="attention"]');
+      await waitFor('document.activeElement.matches(".step-toggle[aria-expanded=true]")',{label:'jump to blocked assignment'});
+      check('the blocked task shortcut focuses the task needing attention',
+        await evalJs('document.activeElement.closest(".build-step").dataset.slot==="0"'));
+    }
     await click(step+' .edit-step');
     await waitFor('!!document.querySelector('+q(grant)+')',{label:'optional module edit for existing Sky module'});
     const id=(await textOf('.step-feedback .retry-context b')).match(/#(\d+)/)[1];
     check('task #'+id+' asks before expanding the UI scope',await textOf('.step-feedback .module-edit code')===modulePath &&
       await evalJs('!document.querySelector('+q(grant)+').checked'));
+    check('the permission control is visible and reachable above the focused editor',
+      await evalJs('(()=>{const el=document.querySelector('+q(grant)+'),r=el.getBoundingClientRect();'+
+        'return document.activeElement.matches(".step-feedback textarea") && document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===el})()'));
     return id;
   };
   try {
@@ -1108,6 +1354,7 @@ const run = async () => {
       UGDS_AGENT_CMD: 'node "' + fakeAgent + '" --config "' + agentConfig + '"',
       // A probe is a real headless turn against a real agent: never from a test run.
       UGDS_DISABLE_PROBE: '1',
+      UGDS_TEST_STUDIO_EXE: realpathSync.native(exe),
       UGDS_WEBVIEW_DATA_DIR: webviewDir,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
         '--remote-debugging-port=' + port + ' --remote-allow-origins=*',
@@ -1145,6 +1392,7 @@ const run = async () => {
   await waitFor('!!document.querySelector(".provider-dialog[open]")',{label:'first-run provider setup'});
   const setupText=await textOf('.provider-dialog');
   check('all provider options on first run',['Codex','Claude Code','MiniMax','Grok','Gemini','DeepSeek','Ollama'].every(name=>setupText.includes(name)));
+  await shot('00-providers');
   // The harness explicitly disables probes. A native rejection proves that the
   // catalog is registered and the browser preview did not replace the bridge.
   const catalogResult=await evalJs("window.__TAURI__.core.invoke('provider_catalog',{id:'codex',automatic:false}).then(()=>false,e=>String(e))");
@@ -1152,6 +1400,12 @@ const run = async () => {
   await click('.provider-dialog header button');
   check('Director opens with editable game details',await evalJs('!!document.querySelector(".game-details textarea") && document.querySelector(".nav-selected").dataset.page==="director"'));
   await shot('00-director');
+  await workspaceControls();
+  await click('.open-github');
+  await waitFor('!!document.querySelector(".github-panel .github-disabled")', {label:'disabled GitHub integration'});
+  check('GitHub import stays offline in the isolated harness', !!await textOf('.github-panel .github-disabled'));
+  await click('[aria-label="Close import"]');
+  await waitFor('!document.querySelector(".github-panel")', {label:'GitHub import closed'});
   // Exercise demo viewers before a project is selected.
   const tabs = await evalJs('Array.from(document.querySelectorAll("nav [data-page]")).map((e) => e.textContent.trim())');
   check('the stage offers the preview tabs', tabs.join('|') === 'Director|Game pieces|Test lab|Command deck|Game map|Playtests|Direct chat|Prompt library|3D models|Rig & animation|Sprite sheets|Shader lab|Post-processing|Code', tabs.join(', '));
@@ -1170,6 +1424,8 @@ const run = async () => {
   );
   const badge = await textOf('.previewhead .chip.warn');
   check('the preview is labelled as a sample', /sample/i.test(badge || ''), badge);
+  await waitFor('document.querySelector(".blender-check")?.textContent.includes("Blender checks off")', {label:'disabled Blender probe'});
+  check('Blender stays offline in the isolated harness', (await textOf('.blender-check')).includes('Blender checks off'));
   await shot('07-preview-model');
 
   await click('[data-page="rig"]');
@@ -1229,9 +1485,11 @@ const run = async () => {
   const agentNames = await evalJs('Array.from(document.querySelectorAll(".agentname")).map((e) => e.textContent.trim())');
   check('the app lists the detected agents', agentNames.length >= 3, agentNames.join(', '));
   const versionLabel = await textOf('.ver');
+  const expectedLocal = process.env.UGDS_EXE && process.env.UGDS_EXPECT_LOCAL_REVISION;
   check(
-    'the window shows the build version',
-    /^\d+\.\d+\.\d+$/.test(String(versionLabel || '').replace(/^v/, '')),
+    expectedLocal ? 'the window identifies this local build' : 'the window shows the build version',
+    expectedLocal ? versionLabel === 'Local' && await evalJs('document.querySelector(".ver").title') === expectedLocal :
+      /^\d+\.\d+\.\d+$/.test(String(versionLabel || '').replace(/^v/, '')),
     versionLabel
   );
 
@@ -1291,6 +1549,7 @@ const run = async () => {
   await waitFor('document.querySelector(".new-game-welcome").getAnimations().every(a => a.playState === "finished")',
     { label: 'new game welcome animation settled' });
   await shot('01a-new-game');
+  await directorDictation();
   await openProjectFolder();
   check('the folder field is focused when creating the project',
     await evalJs('document.activeElement.getAttribute("data-field") === "folder"'));
@@ -1555,7 +1814,8 @@ const run = async () => {
   await typeInto('.game-details input[aria-label="Game title"]','Harbor Rush');
   const directorSettings=readFileSync(agentConfig,'utf8');
   writeFileSync(agentConfig,JSON.stringify({...JSON.parse(directorSettings),turnReplies:[
-    null,null,{tool:'build'},{tool:'build'},
+    null,null,{tool:'open',page:'post',truncate:true},{tool:'open',page:'post'},
+    {tool:'build'},{tool:'build'},
     {tool:'edit',roles:['audio'],brief:'Use a soft chime.'},
     {tool:'edit',roles:['animation'],brief:'Improve the walk cycle. Verify at quarter speed.'},
     {tool:'inspect',source:'jobs',query:'animation'},'I checked the walk cycle handoff.',
@@ -1573,7 +1833,18 @@ const run = async () => {
   await pressEnter();
   await waitFor('document.querySelectorAll(".dir-director").length===2&&!document.querySelector(".director-box textarea").disabled',{label:'same Director conversation'});
   check('Director reuses the session',readAgentLog().filter(e=>e.method==='session/new').length===beforeFollowup);
+  await studioKey('f','KeyF',70,2);
+  await waitFor('document.activeElement.matches(".conversation-find input")',{label:'search inside the active chat'});
+  await typeInto('.conversation-find input','no changes needed');
+  await waitFor('document.querySelector(".conversation-find [role=status]")?.textContent==="1 of 2"');
+  await pressEnter();
+  await waitFor('document.querySelector(".conversation-find [role=status]")?.textContent==="2 of 2"');
+  await shot('05b-find-in-chat');
+  await pressEscape();
+  check('conversation search steps through replies and returns focus to the draft',
+    await evalJs('document.activeElement.matches(".director-box textarea")&&!document.querySelector(".conversation-find")'));
   check('Director has saved details and receives the question',readAgentLog().some(e=>e.method==='session/prompt'&&e.params.prompt[0].text.includes('Harbor Rush')&&e.params.prompt[0].text.includes('multiplayer?')));
+  await recoverDirectorAction();
   await typeInto('.director-box textarea','Build a POC. Skip the questions.');
   await pressEnter();
   await waitFor('!!document.querySelector(".build-card .permcard")',{label:'inline planning approval',timeout:30000});
@@ -1621,6 +1892,16 @@ const run = async () => {
   const crumb = await textOf('.crumb');
   check('creating a project selects it', /Second Project/.test(crumb || ''), crumb);
   check('project creation carries over the design chat, game details and pending draft', await evalJs(designRestored));
+  await click('.projects-trigger');
+  await waitFor('!!document.querySelector(".project-library[open]")');
+  await typeInto('.project-library input','Harness Project');
+  await waitFor('document.querySelector(".library-open strong")?.textContent==="Harness Project"',{label:'an exact game name outranks overlapping folder paths'});
+  await click('.library-pin');
+  check('a game can be pinned without switching the active project or dropping its draft',
+    await evalJs('document.querySelector(".library-pin")?.getAttribute("aria-pressed")==="true"')&&await evalJs(designRestored));
+  await waitFor('document.querySelector(".project-library").getAnimations().every(a=>a.playState==="finished")');
+  await shot('06-project-library');
+  await pressEscape();
   await click('.costpill');
   await waitFor('!!document.querySelector(".usagepop")', { label: 'usage popover again' });
   const secondUsage = await textOf('.usagepop');
@@ -1876,6 +2157,9 @@ const run = async () => {
 
   // 17. Compare generated meshes in isolation, then import one and rig it.
   await compareAssets(choose);
+
+  // 17d. Run a real local MCP exchange with the isolated fake provider.
+  await nativeDirectorTools();
 
   // 18. Recover a blocked native HUD in a disposable, files-only project.
   await recoverUnrealHud(choose,engine,mode,openEngineControls);

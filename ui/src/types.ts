@@ -30,6 +30,7 @@ export function choiceValues(choices:ConfigChoice[]=[]):string[]{
   return Array.from(new Set(choices.flatMap(c=>c.options?choiceValues(c.options):[c.value??c.id??'']).filter(Boolean)));
 }
 export type ConnectInfo = {
+  studio_tools?: boolean;
   agent: string;
   session_id: string;
   agent_info: any;

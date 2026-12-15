@@ -28,10 +28,16 @@ import {rigExample} from './rig-fixture.mjs';
 
 const render=renderToStaticMarkup;
 const discovered=Object.entries(builtinNames).map(([id,name])=>({id,name,installed:id!=='deepseek',auth:'unknown'}));
-const welcome=render(<Connections setup={{open:true,agents:discovered,links:{},automatic:true}}
+const welcome=render(<Connections setup={{open:true,agents:discovered,links:{},details:'deepseek',automatic:true}}
   catalogs={{grok:{models:['test']}}} first current="grok"/>);
 for(const label of ['Connect your AI','1 ready','Codex','Claude Code','MiniMax','DeepSeek','Grok','Gemini','Ollama',
-  'Add server','>Choose<','>Connect<','Install OpenCode','Automatically connect configured providers'])assert.ok(welcome.includes(label),label);
+  'Add server','aria-label="Model Grok"','>Connect<','Install OpenCode','Automatically connect configured providers'])assert.ok(welcome.includes(label),label);
+const otherReady=render(<Connections setup={{open:true,agents:discovered,links:{},automatic:true}}
+  catalogs={{grok:{models:['test']}}} first current="codex"/>);
+assert.ok(otherReady.includes('aria-label="Choose Grok"'));
+const currentModel=render(<Connections setup={{open:true,agents:discovered,links:{},details:'grok',automatic:true}}
+  catalogs={{grok:{models:['first','selected']}}} first current="grok" currentModel="selected"/>);
+assert.ok(currentModel.includes('value="selected" selected=""'),'reopening provider settings retains the chosen Director model');
 assert.equal(hostTool('gemini'),'Antigravity CLI');
 assert.equal(loginCommand('gemini',{acp:'gemini --acp'}),'gemini');
 for(const [auth,expected] of [['signed out',false],['unknown',false],['signed in',true],['configured',true]]){
@@ -153,7 +159,7 @@ assert.ok(!render(<TestChat project={null} index={null}/>).includes('1 pinned re
 storage.delete('provided-14');
 assert.ok(home.includes('Add a level')&&home.includes('Polish gameplay')&&home.includes('Playtest gallery')&&!home.includes('Surprise me'));
 const newGameChat=render(<TestChat project={null} index={null}/>);
-assert.ok(newGameChat.includes('What should players do in your game?')&&newGameChat.includes('Guide me'));
+assert.ok(newGameChat.includes('What game should we make?')&&newGameChat.includes('Guide me'));
 assert.ok(newGameChat.includes('Choose folder')&&!newGameChat.includes('Create project'));
 storage.set('director-draft-14','Fix the landing animation');
 const composer=render(<TestChat project={project} index={index}/>);

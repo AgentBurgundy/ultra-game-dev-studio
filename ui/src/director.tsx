@@ -3,7 +3,8 @@ import {layoutIssue,planEngine,recoveryDraft} from './buildReadiness';
 import {reviewFacts} from './quality';
 import {providedPrefix} from './attachments';
 import {conceptLabel} from './conceptArt';
-import {useRef,useState} from 'react';
+import {useCallback,useId,useRef,useState} from 'react';
+import {Icon,ICONS,short} from './kit';
 import {modelStatus,roleKey} from './modelRouting';
 import {CopyText} from './CopyText';
 import {fixRequest} from './iteration';
@@ -20,6 +21,7 @@ import {hudModule,nativeHudRevision,type ModuleEdit} from './hudRecovery';
 import {unrealSourceWork,unrealHandoff} from './unrealDelivery';
 import {ActivityDetails} from './AgentActivity';
 import './production.css';
+import './build-progress.css';
 
 type Patch={patch:string;tree:string;applied:boolean};
 export function ChangeReview({job,refresh}:{job:Job;refresh:()=>void}){
@@ -90,7 +92,14 @@ export function ConceptReview({job,builds}:{job:Job;builds:Builds}){
  </section>;
 }
 
-export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect}:{job:Job;builds:Builds;inChat?:boolean;prepare?:(text:string)=>void;showFrames?:(task:number,plan:number)=>void;inspect?:(id:number)=>void}){
+type PlanProps={job:Job;builds:Builds;inChat?:boolean;prepare?:(text:string)=>void;showFrames?:(task:number,plan:number)=>void;inspect?:(id:number)=>void};
+
+export function DirectorPlan(props:PlanProps){
+ // A new plan can reuse the same slot numbers. Keep open rows and drafts local to this plan.
+ return <PlanCard key={props.job.id} {...props}/>;
+}
+
+function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps){
  const {board}=builds;
  const run=builds.get(job);
  const planning=isActive(job);
@@ -107,7 +116,23 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
  const running=planning?[job]:tasks.filter((j):j is Job=>!!j&&isActive(j));
  const live=running[0];
  const pending=running.some(j=>j.approvals.length);
- const done=tasks.filter(finished).length;
+ const completed=tasks.map((t,i)=>finished(t)&&!(reviewing&&items[i].role==='concept'));
+ const rows=items.map((item,i)=>{
+   const t=tasks[i];
+   const artDecision=item.role==='concept'&&run.review;
+   const waiting=item.dependsOn.filter(n=>items[n-1]&&!completed[n-1]);
+   const reason=t?.status==='review'&&!completed[i]?blockedReason(t):'';
+   const missing=t&&run.missing?.[t.id];
+   const label=artDecision?(reviewing?'Review art':'Approved'):!t?(run.stopped?'Stopped':run.planOnly?'Planned':waiting.length||reviewing?'Waiting':'Queued'):
+     missing?'Missing output':jobLabel(t);
+   const problem=missing||reason||(t&&['failed','interrupted'].includes(t.status)?t.activity:'');
+   const kind=t?.approvals.length||artDecision&&reviewing?'approval':t&&isActive(t)?'live':completed[i]?'done':
+     t&&!run.stopped&&!artDecision?'attention':'queued';
+   return {item,i,waiting,label,problem,reason,kind};
+ });
+ const done=completed.filter(Boolean).length;
+ const activeRows=rows.filter(r=>r.kind==='live');
+ const problems=rows.filter(r=>r.kind==='attention');
  const complete=!reviewing&&!!items.length&&done===items.length&&!run.issue&&!run.active&&!run.stopped&&!run.changing;
  const interrupted=tasks.find((t,i)=>interruptedRig(t,items[i]));
  const saved=interrupted&&builds.index?
@@ -121,26 +146,79 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
  const issue=rigIssue||run.issue||(!complete&&layout)||(!planning&&!items.length?(job.status==='review'?'The Director returned an incomplete plan. No tasks were started.':job.activity):'');
  const [err,setErr]=useState('');
  const [notice,setNotice]=useState('');
- const [editing,setEditing]=useState<{plan:number;slot:number;text:string;grant?:ModuleEdit}>();
+ const [editing,setEditing]=useState<{slot:number;text:string;grant?:ModuleEdit}>();
+ // Keep unsent wording when switching rows, never carry a scope grant across edits.
+ const [drafts,setDrafts]=useState<Partial<Record<number,string>>>({});
  const [saving,setSaving]=useState(false);
  const [showTasks,setShowTasks]=useState<boolean>();
  const [full,setFull]=useState(false);
+ const card=useRef<HTMLElement>(null);
+ const listId=useId();
+ const [opened,setOpened]=useState<Record<number,boolean>>({});
+ const [lastJump,setLastJump]=useState<number>();
+ // Place the whole editor before the first paint, including any permission
+ // above the text field. A deferred scroll can move a control mid-click.
+ const focusEditor=useCallback((form:HTMLFormElement|null)=>{
+   const field=form?.querySelector('textarea');
+   if(!form||!field)return;
+   field.focus({preventScroll:true});
+   form.scrollIntoView({block:'center'});
+   field.scrollIntoView({block:'nearest'});
+ },[]);
+ function focusStep(slot:number,selector='.step-toggle',ifUnfocused=false){
+   requestAnimationFrame(()=>{
+     if(ifUnfocused&&document.activeElement!==document.body)return;
+     const target=card.current?.querySelector<HTMLElement>('.build-step[data-slot="'+slot+'"] '+selector);
+     if(!target)return;
+     target.focus({preventScroll:true});
+     target.scrollIntoView({block:'center'});
+   });
+ }
+ function visit(slot:number){
+   setShowTasks(true);
+   setOpened(prev=>({...prev,[slot]:true}));
+   setLastJump(slot);
+   focusStep(slot);
+ }
+ function discard(slot:number){
+   setDrafts(notes=>({...notes,[slot]:undefined}));
+   setEditing(undefined);setErr('');
+   focusStep(slot,'.edit-step');
+ }
+ function jumpLink(targets:typeof rows,kind:'attention'|'active'){
+   if(!targets.length)return null;
+   const next=targets[(targets.findIndex(r=>r.item.slot===lastJump)+1)%targets.length];
+   const label=kind==='attention'?(targets.length===1?'Review issue':targets.length+' issues'):targets.length+' active';
+   const title='Go to step '+(next.i+1)+' · '+stepName(next.item)+' · '+next.label;
+   return <button type="button" className="build-jump" data-kind={kind} title={title} aria-label={label+'. '+title}
+     onClick={()=>visit(next.item.slot)}>
+     <Icon d={kind==='attention'?ICONS.warn:'M4 12h4l3-7 4 14 2-7h3'} size={14}/>{label}
+     <Icon d="M9 6l6 6-6 6" size={12}/>
+   </button>;
+ }
  const expanded=showTasks??(!inChat||!complete);
  const busy=saving||run.changing||run.deciding;
  const otherBuild=[builds.active,builds.pending].some(b=>b&&b.id!==job.id);
  const canEdit=!layout&&!otherBuild&&!run.testOnly&&job.spec.agent!=='imported'&&
    [builds.active,builds.pending,builds.lastBuild].some(b=>b?.id===job.id);
  const preparations=canEdit&&!run.active&&!editing?tasks.flatMap((t,i)=>{
-   if(t?.status!=='review'||t.spec.engine!=='Unreal'||t.spec.role!=='code'||!blockedReason(t))return [];
+   if(t?.status!=='review'||t.spec.engine!=='Unreal'||t.spec.role!=='code'||!rows[i].reason)return [];
    const slot=items[i].slot;
    const offer=builds.preparationOffer(job,slot,t.id);
    return offer?[{slot,id:t.id,scope:offer.scope}]:[];
  }):[];
  const canStop=run.active||live||reviewing||(!run.planOnly&&!run.stopped&&!complete&&!run.complete&&items.length>0);
- async function change(action:()=>Promise<string>){
+ async function change(action:()=>Promise<string>,changedSlot?:number){
    if(busy)return;
    setSaving(true);setErr('');setNotice('');
-   try{setNotice(await action());setEditing(undefined)}
+   try{
+     setNotice(await action());
+     if(changedSlot!==undefined)setDrafts(notes=>({...notes,[changedSlot]:undefined}));
+     if(changedSlot===undefined||changedSlot===editing?.slot){
+       setEditing(undefined);
+       if(changedSlot!==undefined)focusStep(changedSlot,'.edit-step',true);
+     }
+   }
    catch(e){setErr(e instanceof Error?e.message:String(e))}
    finally{setSaving(false)}
  }
@@ -151,8 +229,8 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
  const facts=verdict&&last?reviewFacts(report,last):undefined;
  const summary=facts?.pass&&facts.nativeIssue?facts.nativeIssue.check+(facts.nativeIssue.status==='Failed'?' failed.':' was skipped.')+' Studio could not confirm the Playtester’s pass.':
    facts?.pass&&verdict==='Untested'?'The Playtester reported a pass. Studio could not verify the required evidence.':brief.length>300?brief.slice(0,300)+'…':brief;
- const state=run.changing?(run.stopped?'Cancelling build…':'Updating tasks…'):reviewing?'Review concept art':pending?'Needs approval':run.stopped?'Stopped':planning?'Planning':issue?'Paused':complete?(verdict??'Team finished'):run.active?(running.length>1?running.length+' specialists active':live?stepName(items[tasks.indexOf(live)])+' working':'Checking files'):run.planOnly?'Plan ready':'Ready to continue';
- return <section className="build-card" data-verdict={verdict} data-plan={job.id} aria-label="Director progress">
+ const state=run.changing?(run.stopped?'Cancelling build…':'Updating tasks…'):builds.preparingUnity?.(run)?'Preparing Unity project…':reviewing?'Review concept art':pending?'Needs approval':run.stopped?'Stopped':planning?'Planning':issue?'Paused':complete?(verdict??'Team finished'):run.active?(running.length>1?running.length+' specialists active':live?stepName(items[tasks.indexOf(live)])+' working':'Checking files'):run.planOnly?'Plan ready':'Ready to continue';
+ return <section ref={card} className="build-card" data-verdict={verdict} data-plan={job.id} aria-label="Director progress">
    <div className="build-head">
      <div><small className={pending||issue||verdict==='Needs fixes'||verdict==='Untested'?'attention':run.active||planning?'pulse':''} role="status">{state}</small>
        <strong>{taskTitle(job)}</strong><small className="model-caption">{job.spec.agent} · {modelStatus(job).model} · {job.spec.engine}</small></div>
@@ -167,23 +245,34 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
      catch(e){setErr(String(e))}
    }}>Build when ready</button>}
    {running.length>1&&running.some(j=>!j.approvals.length)&&<p className="build-note" role="status">Working now · {running.filter(j=>!j.approvals.length).map(j=>stepName(items[tasks.indexOf(j)])).join(', ')}</p>}
-   {planning?(inChat?<p className="build-note">{activity(job).summary}</p>:<ActivityDetails job={job}/>):
-     !!items.length&&<div className="step-meter" aria-label={done+' of '+items.length+' tasks finished'}>{tasks.map((t,i)=><i key={i} className={finished(t)?'done':t&&isActive(t)?'live':''}/>)}</div>}
+   {planning&&(inChat?<p className="build-note">{activity(job).summary}</p>:<ActivityDetails job={job}/>)}
    {board.error&&live&&<p className="build-issue">{board.error}</p>}
-   {!!items.length&&<button className="team-toggle" aria-expanded={expanded} onClick={()=>setShowTasks(!expanded)}>
-     <span>{expanded?'Hide assignments':'Show assignments'}</span>
-     <span>{run.planOnly?items.length+' planned':done+' of '+items.length+' tasks finished'}</span>
-   </button>}
+   {!!items.length&&<div className="build-overview">
+     <div className="step-meter" role="progressbar" aria-label="Finished assignments" aria-valuenow={done} aria-valuemin={0} aria-valuemax={items.length}
+       aria-valuetext={done+' of '+items.length+' tasks finished'}>
+       {rows.map(({item,i,kind,label})=><i key={item.slot} className={kind} title={(i+1)+'. '+stepName(item)+' · '+label}/>)}
+     </div>
+     <div className="build-controls">
+       <button type="button" className="team-toggle" aria-expanded={expanded} aria-controls={listId} onClick={()=>setShowTasks(!expanded)}>
+         <span>{expanded?'Hide assignments':'Show assignments'}</span>
+         <span>{run.planOnly?items.length+' planned':done+' / '+items.length+' finished'}</span>
+       </button>
+       {jumpLink(activeRows,'active')}
+       {jumpLink(problems,'attention')}
+     </div>
+   </div>}
+   <div id={listId} hidden={!expanded}>
    {expanded&&items.map((item,i)=>{
      const t=tasks[i];
      const planned=builds.route(roleKey(item),run.agent?{agent:run.agent,model:run.model??null}:job.spec);
      const model=t?modelStatus(t):null;
      const checking=t&&run.rigChecks?.[t.id];
-     const waiting=item.dependsOn.filter(n=>!finished(tasks[n-1]));
+     const {waiting,label,problem,reason,kind}=rows[i];
+     const open=!!opened[item.slot];
+     const rowId=listId+'-'+item.slot;
      const editable=canEdit&&item.role!=='concept'&&(!t?.tree||t.applied);
-     const draft=editable&&editing?.plan===job.id&&editing.slot===item.slot?editing:undefined;
+     const draft=editable&&editing?.slot===item.slot?editing:undefined;
      const feedback=run.revisions?.[item.slot];
-     const reason=t?.status==='review'?blockedReason(t):'';
      const handoff=reason&&t&&builds.index&&unrealSourceWork(t.spec.engine,item.role,item.scope)?
        unrealHandoff(item.scope,builds.index.entries):[];
      const hud=reason&&t?.spec.engine==='Unreal'&&item.role==='interface'&&item.scope.split(',').some(p=>/^Source[\\/]/i.test(p.trim()));
@@ -191,40 +280,64 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
      const staleGrant=draft?.grant&&(draft.grant.job!==t?.id||draft.grant.path!==moduleFile);
      const saveOnly=reviewing||!!run.planOnly;
      const needsFeedback=saveOnly||!t;
-     const editLabel=t&&!saveOnly?'Edit & retry':'Edit task';
+     const editLabel=draft&&open?'Editing':draft||drafts[item.slot]!==undefined?'Resume edit':t&&!saveOnly?'Edit & retry':'Edit task';
      const applyLabel=saveOnly?'Save changes':!run.active?(t?'Retry & resume':'Save & resume'):!t?'Update task':isActive(t)?'Stop & retry':'Retry task';
-     const label=item.role==='concept'&&run.review?(reviewing?'Review art':'Approved'):!t?(run.stopped?'Stopped':run.planOnly?'Planned':waiting.length||reviewing?'Waiting':'Queued'):
-       run.missing?.[t.id]?'Missing output':jobLabel(t);
+     const name=stepName(item);
+     const summary=taskSummary(item);
+     const modelLine=t?'Task #'+t.id+' · '+t.spec.agent+' · '+model!.label+' '+model!.model+
+       (model!.requested!==model!.model?' · Requested '+model!.requested:'')+' · Effort '+t.spec.effort:
+       'Planned · '+planned.agent+' · '+(planned.blocked?'Selection unavailable':planned.model||'Provider default');
      return <div key={item.slot}>
-       <details className="build-step" data-slot={item.slot}>
-         <summary><Portrait role={item.role} size={30}/>
-           <span><b>{i+1}. {stepName(item)}{item.scope.startsWith('Art/UI/')?' · HUD only':item.role==='textures'&&items.some(t=>t.role==='model-3d')?' · Effects':''}</b><small>{checking&&t&&isActive(t)?'Checking saved rigs from task #'+checking+' and finishing the handoff.':taskSummary(item)}</small>
-            <small className="model-caption" title={t?'Requested '+model!.requested:planned.reason}>{t?model!.label:'Planned'} · {t?t.spec.agent:planned.agent} · {t?model!.model:planned.blocked?'Selection unavailable':planned.model||'Provider default'}</small>
-            {t&&isActive(t)&&<small className="step-update">{activity(t).summary}</small>}
-             {reason&&<small className="step-update">{reason.slice(0,250)}</small>}
-            {feedback&&<small className="step-update">Updated · {feedback.slice(0,180)}</small>}
-            {!t&&waiting.length>0&&!run.stopped&&!run.planOnly&&<small className="needs-steps">Waiting for {waiting.length>3?waiting.length+' tasks':waiting.map(n=>stepName(items[n-1])).join(', ')}</small>}</span>
-           <span className="step-state"><em data-state={label}>{label}</em>
-             {editable&&<button type="button" className="deck-btn edit-step" disabled={busy} aria-label={editLabel+' · '+stepName(item)+' · Step '+(i+1)}
-               onClick={e=>{
-                 e.preventDefault();
-                 const details=e.currentTarget.closest('details')!;
-                 details.open=true;
-                 if(draft)details.querySelector('textarea')?.focus();
-                 else setEditing({plan:job.id,slot:item.slot,text:feedback||''});
-                 setErr('');setNotice('');
-               }}>{editLabel}</button>}
-           </span>
-         </summary>
-         <div className="step-info">
-           {draft?<form className="step-feedback" onSubmit={e=>{
+       <div className="build-step" data-slot={item.slot} data-kind={kind}>
+         <div className="step-row">
+           <button type="button" className="step-toggle" aria-expanded={open} aria-controls={rowId}
+             onClick={()=>setOpened(prev=>({...prev,[item.slot]:!open}))}>
+             <Portrait role={item.role} size={28}/>
+             <span className="step-copy"><b>{i+1}. {name}{item.scope.startsWith('Art/UI/')?' · HUD only':item.role==='textures'&&items.some(t=>t.role==='model-3d')?' · Effects':''}</b>
+               <small>{checking&&t&&isActive(t)?'Checking the saved rigs from task #'+checking+'.':summary}</small>
+               {!t&&planned.blocked&&<small className="step-problem">{planned.reason}</small>}
+               {t&&isActive(t)&&!t.approvals.length&&<small className="step-update">{activity(t).summary}</small>}
+               {problem&&!open&&<small className="step-problem">{short(problem,160)}</small>}
+               {feedback&&!open&&<small className="step-update">Updated · {short(feedback,120)}</small>}
+               {!t&&waiting.length>0&&!run.stopped&&!run.planOnly&&<small className="needs-steps">Waiting for {waiting.length>3?waiting.length+' tasks':waiting.map(n=>stepName(items[n-1])).join(', ')}</small>}
+             </span>
+             <em className="step-state" data-state={label}>
+               {kind==='attention'||kind==='approval'?<Icon d={kind==='approval'?ICONS.shield:ICONS.warn} size={13}/>:
+                 kind==='done'&&<Icon d={label==='Needs fixes'||label==='Untested'?ICONS.warn:ICONS.check} size={13}/>}
+               {label}
+             </em>
+             <Icon d={open?'M6 15l6-6 6 6':'M6 9l6 6 6-6'} size={15}/>
+           </button>
+           {editable&&<button type="button" className="deck-btn edit-step" disabled={busy} aria-label={editLabel+' · '+name+' · Step '+(i+1)}
+             onClick={e=>{
+               if(draft&&open){
+                 focusEditor(e.currentTarget.closest('.build-step')?.querySelector('form')??null);
+                 return;
+               }
+               setShowTasks(true);
+               setOpened(prev=>({...prev,[item.slot]:true}));
+               if(!draft){
+                 if(editing)setDrafts(notes=>({...notes,[editing.slot]:editing.text!==(run.revisions?.[editing.slot]||'')?editing.text:undefined}));
+                 setEditing({slot:item.slot,text:drafts[item.slot]??feedback??''});
+               }
+               setErr('');setNotice('');
+             }}>{editLabel}</button>}
+         </div>
+         <div className="step-info" hidden={!open} id={rowId}>
+           {draft&&open?<form ref={focusEditor} className="step-feedback" onSubmit={e=>{
              e.preventDefault();
-             if(needsFeedback&&!draft.text.trim())return;
-             if(!staleGrant)void change(()=>builds.revise(job,item.slot,draft.text.trim(),draft.grant));
-           }} onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(!busy)setEditing(undefined)}}}>
+             if(busy||needsFeedback&&!draft.text.trim())return;
+             if(!staleGrant)void change(()=>builds.revise(job,item.slot,draft.text.trim(),draft.grant),item.slot);
+           }} onKeyDown={e=>{
+             if(e.nativeEvent.isComposing)return;
+             if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(!busy)discard(item.slot)}
+             if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&e.target instanceof HTMLTextAreaElement){
+               e.preventDefault();e.stopPropagation();if(!busy)e.currentTarget.requestSubmit();
+             }
+           }}>
              {reason&&<div className="retry-context">
                <b>Blocked on task #{t!.id}</b>
-               <p>{reason.slice(0,550)}</p>
+               <p>{short(reason,550)}</p>
                {item.scope&&<small>Assigned files and folders · {item.scope}</small>}
                {!!handoff.length&&<p>Found {handoff.length} source or tool files. Retry checks this work in place. Integration handles shared imports and playback.</p>}
                {hud&&<div className="hud-options">
@@ -239,7 +352,7 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
                </label>}
              </div>}
              <label>Changes for {stepName(item)}
-               <textarea autoFocus rows={3} maxLength={2000} disabled={busy} value={draft.text}
+               <textarea rows={3} maxLength={2000} disabled={busy} value={draft.text}
                  placeholder={needsFeedback?'What should the specialist do differently?':'Describe changes or leave blank to retry the same task.'}
                  onChange={e=>setEditing({...draft,text:e.target.value})}/>
              </label>
@@ -249,29 +362,46 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
              {staleGrant&&<p role="alert">The task or module file changed. Discard this edit and reopen the assignment.</p>}
              {err&&<p role="alert">{err}</p>}
              <footer>
-               <button type="button" className="deck-btn discard-revision" disabled={busy} onClick={()=>setEditing(undefined)}>Discard</button>
-               <button type="submit" className="launch apply-revision" disabled={busy||!!staleGrant||needsFeedback&&!draft.text.trim()}>{applyLabel}</button>
+               <button type="button" className="deck-btn discard-revision" disabled={busy} onClick={()=>discard(item.slot)}>Discard</button>
+               <button type="submit" className="launch apply-revision" title={applyLabel+' (Ctrl or ⌘ + Enter)'} disabled={busy||!!staleGrant||needsFeedback&&!draft.text.trim()}>{applyLabel}</button>
              </footer>
            </form>:feedback&&<p className="step-revision"><b>Requested changes</b> {feedback}</p>}
-           {t&&inspect&&(isActive(t)||!!t.progress?.updated)&&<button className="deck-btn" onClick={()=>inspect(t.id)}>{isActive(t)?'View live activity':'View activity'}</button>}
-           {t&&!inspect&&isActive(t)&&<ActivityDetails key={t.id} job={t}/>}
-           <Markdown text={item.goal}/>
-           {t?.spec.prompt&&<details className="assignment-brief"><summary>Agent instructions</summary>
-             <CopyText value={t.spec.prompt} label="Copy brief"/><pre>{t.spec.prompt}</pre>
-           </details>}
-           {t&&run.missing?.[t.id]&&<p className="build-issue">{run.missing[t.id]}</p>}
-           {item.role!=='concept'&&!item.prepareAssets&&!finished(t)&&!run.complete&&!draft&&<button className="deck-btn remove-step" disabled={busy}
-             onClick={()=>void change(()=>builds.remove(job,item.slot))}>{t&&isActive(t)?'Stop and remove task':'Remove task'}</button>}
-           {(item.scope||waiting.length>0)&&<small>{t?.spec.scope||item.scope}{waiting.length?' · Waiting for '+waiting.map(n=>stepName(items[n-1])).join(', '):''}</small>}
-           {t?<small>Task #{t.id} · Requested {model!.requested} · {model!.label} {model!.model} · Effort {t.spec.effort}</small>:<small>{planned.reason} · Change in Team models</small>}
+           {open&&<>
+             {problem&&!(reason&&draft)&&<p className="build-issue">{problem}</p>}
+             {!!waiting.length&&!run.stopped&&<div className="step-dependencies">Waiting for
+               {waiting.map(n=><button type="button" key={n} onClick={()=>visit(items[n-1].slot)}>
+                 {n}. {stepName(items[n-1])}<Icon d="M9 6h9v9M18 6L6 18" size={12}/>
+               </button>)}
+             </div>}
+             {t&&!inspect&&isActive(t)&&<ActivityDetails key={t.id} job={t}/>}
+             {item.goal!==summary&&(item.goal.length>280?
+               <details className="assignment-brief"><summary>Assignment details</summary><Markdown text={item.goal}/></details>:
+               <Markdown text={item.goal}/>)}
+             {t?.spec.prompt&&<details className="assignment-brief"><summary>Agent instructions</summary>
+               <CopyText value={t.spec.prompt} label="Copy brief"/><pre>{t.spec.prompt}</pre>
+             </details>}
+             {t&&!isActive(t)&&t.reply&&<details className="assignment-brief" key={t.id}>
+               <summary>Specialist report</summary>
+               <CopyText value={t.reply} label="Copy report"/>
+               <div className="step-report"><Markdown text={t.reply}/></div>
+             </details>}
+             {(t?.spec.scope||item.scope)&&!(reason&&draft)&&<small className="step-scope">Assigned files and folders · {t?.spec.scope||item.scope}</small>}
+           </>}
+           <small className="model-caption">{modelLine}</small>
+           {!t&&<small>{planned.reason} · Change in Team models</small>}
            {t?.auto_review&&<small>Claude Auto review · Change in Team models</small>}
            {t?.warnings.map(w=><p key={w}>{jobWarning(w)}</p>)}
-           {t&&!isActive(t)&&t.reply&&<div className="step-report"><Markdown text={t.reply}/></div>}
+           {open&&<div className="step-actions">
+             {t&&inspect&&(isActive(t)||!!t.progress?.updated)&&<button className="deck-btn" onClick={()=>inspect(t.id)}>{isActive(t)?'View live activity':'View activity'}</button>}
+             {item.role!=='concept'&&!item.prepareAssets&&!finished(t)&&!run.complete&&!draft&&<button className="deck-btn remove-step" disabled={busy}
+               onClick={()=>void change(()=>builds.remove(job,item.slot),item.slot)}>{t&&isActive(t)?'Stop and remove task':'Remove task'}</button>}
+           </div>}
          </div>
-       </details>
+       </div>
        {item.role==='concept'&&run.review==='approved'&&run.references.map(path=><details className="sheet-preview" key={path}><summary>{path}</summary><Picture id={run.project} path={path}/></details>)}
      </div>
    })}
+   </div>
    {reviewing&&!inChat&&<ConceptReview job={job} builds={builds}/>}
    {running.filter(j=>j.approvals.length).map(j=><fieldset className="build-permissions" key={j.id} disabled={busy}>
      <p className="build-note">{roleOf(j.spec.role).name} needs permission</p>
@@ -280,7 +410,7 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
    {job.spec.inputs?.some(p=>p.startsWith(providedPrefix))&&<p className="build-note">Using your concept art</p>}
    {run.entry&&<p className="build-note">{verdict==='Untested'?'Unverified build':/\.(?:uproject|umap|unity)$/i.test(run.entry)?'Project source':'Game found'} · <code>{run.entry}</code></p>}
    {run.recovered&&<p className="build-note">Recovered plan #{job.id} with {items.length} assignments. Continue to start the team.</p>}
-   {err&&(!editing||!expanded||!canEdit)?<p className="build-issue" role="alert">{err}</p>:
+   {err&&(!editing||!opened[editing.slot]||!expanded||!canEdit)?<p className="build-issue" role="alert">{err}</p>:
      issue&&issue!==err&&<p className="build-issue" role="alert">{issue}</p>}
    {preparations.map(({slot,id,scope})=><div key={slot} className="prepare-assets">
      <b>Need imported assets for Gameplay #{id}?</b>

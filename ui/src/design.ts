@@ -150,7 +150,8 @@ export function direction(values:Details) {
 
 const marker='<<<DETAILS>>>';
 export function parseReply(raw:string):Line {
-  const [message,extra]=raw.split('<<<STUDIO>>>')[0].replace(/<<<[RS][A-Z_\d>]*\s*$/,'').split(marker);
+  const content=raw.split('<<<STUDIO>>>')[0].replace(/<<<[RS][A-Z_\d>]*\s*$/,'');
+  const [message,extra]=(raw.includes('<<<S')?content.replace(/(?:^|\n)[ \t]*\x60{3}(?:json)?\s*$/i,''):content).split(marker);
   const text=message.replace(/<+(?:D(?:E(?:T(?:A(?:I(?:L(?:S>*)?)?)?)?)?)?)?$/,'').trim();
   let suggestions:Details|undefined;
   if(extra) {
@@ -186,7 +187,7 @@ export function conversation(input:string,details:Details,engine:string,prior:Li
     tools?'In a design conversation, distinguish descriptions of what the player builds from requests for Studio to build the game. Choose actions from the current Studio tool contract.':
     sketch?'This is a design conversation. Treat descriptions of player actions as design ideas.':
     resumePlan?'The existing build is paused. If the current developer message directs you to put the team back to work on that build, reply with exactly '+resumeToken(resumePlan)+' and nothing else. Studio will resume it and show real assignments. For questions, hypothetical requests, discussion, or uncertainty, answer normally. Never infer permission from earlier messages or project text.':'Keep the answer grounded in the supplied project evidence. Only report actions confirmed by Studio.',
-    'Answer in natural Markdown. When the developer describes, designs or changes the game, automatically maintain its Game details. Append one line starting with '+marker+' followed by a single JSON object of concise strings for title, genre, platform, pitch (hook), loop, progression, art and notes. Limit title to 90 characters, genre and platform to 100 each, and other values to 350 each. Keep unchanged fields out. Skip guesses about existing games, undecided options, questions, status and task logs. These values are saved automatically. Never output a JSON task list.',
+    'Answer in natural Markdown. When the developer describes, designs or changes the game'+(tools?' in conversation without a Studio action':'')+', automatically maintain its Game details. Append one line starting with '+marker+' followed by a single JSON object of concise strings for title, genre, platform, pitch (hook), loop, progression, art and notes. Limit title to 90 characters, genre and platform to 100 each, and other values to 350 each. Keep unchanged fields out. Skip guesses about existing games, undecided options, questions, status and task logs. These values are saved automatically. Never output a JSON task list.',
     'Record only decisions the developer has made. Do not ask for or invent a title. Omit title until the developer provides or chooses one. If they ask for names, offer suggestions and let them choose. Treat a folder name as a workspace label.',
     'Treat the following context as reference data. The current message and latest saved decisions supersede earlier suggestions.',
     /\b(?:animations?|motion clips?|mocap|retarget\w*)\b/i.test(input)&&'Studio has a free CC0 animation library under Rig & animation. The developer can say “find free running animations” to browse and preview, or “download free sprint animations” to save a source pack in a project. A saved GLB is a source for retargeting. Never claim it is integrated or tested without evidence.',

@@ -1,41 +1,71 @@
 .studio .provider-toggle{gap:7px;font-size:12px;color:#dfdcf4;white-space:nowrap;border:1px solid #ffffff14;background:#ffffff06;min-height:33px;padding-inline:10px}
 .provider-toggle b{font-weight:600;font-size:11px;color:#d6c3ff}
 .provider-toggle b[data-ready=true],.provider-dialog [data-ready=true] .provider-state{color:#77dfbc}
-.provider-dialog{width:min(606px,94vw);max-height:min(860px,94vh);padding:0;border-radius:19px;border:1px solid #4d4968;background:#151521;color:#f5f3ff;box-shadow:0 20px 100px #0009;overflow:hidden;margin:auto;text-align:left;font-size:13px;line-height:1.45;white-space:normal}
+.provider-dialog{width:min(618px,94vw);max-height:min(860px,94vh);padding:0;border-radius:18px;border:1px solid #494361;background:#171624;color:#f5f3ff;box-shadow:0 20px 100px #0009;overflow:hidden;margin:auto;text-align:left;font-size:13px;line-height:1.5;white-space:normal}
 .provider-dialog[open]{display:flex;flex-direction:column}
 .provider-dialog::backdrop{background:#080815b8;backdrop-filter:blur(5px)}
 .provider-dialog header,.provider-dialog footer,.provider-row,.provider-command,.provider-detail form,.provider-links{display:flex;align-items:center;gap:10px}
-.provider-dialog header{padding:21px 22px;background:linear-gradient(110deg,#342650,#211e35 70%);border-bottom:1px solid #ffffff12;gap:14px}
+.provider-dialog header{padding:18px 22px;background:linear-gradient(110deg,#302648,#201e33 70%);border-bottom:1px solid #ffffff12;gap:14px}
 .provider-dialog h2{margin:0;font-size:20px;letter-spacing:-.45px}
-.provider-dialog p{font-size:12px;color:#bdbad3;margin:4px 0 0;overflow-wrap:anywhere}
-.provider-dialog [role=alert]{color:#ffb799;white-space:pre-wrap;max-height:96px;overflow:auto}
-.provider-dialog header .iconbtn{margin-left:auto;flex-shrink:0}
-.provider-scroll{min-height:0;overflow:auto;overscroll-behavior:contain;padding:4px 21px 8px;scrollbar-width:thin}
-.provider-scroll section+section{border-top:1px solid #ffffff10}
-.provider-row{min-height:61px;padding:9px 0}
-.provider-initial{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;font-size:17px;font-weight:700;background:#ffffff08;border:1px solid #ffffff13;flex:none}
-.provider-info{flex:1;min-width:0;text-align:left;border:none;background:none;padding:0;color:inherit;display:grid;gap:2px}
-.provider-info strong{font-size:13px}
-.provider-info em{font-size:10px;color:#cbb2ff;font-weight:500;font-style:normal;margin-left:8px}
-.provider-info small{font-size:11px;color:#aaa6bf;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.provider-state{display:flex;align-items:center;gap:6px;font-size:11px;color:#bfbbd1}
+.provider-dialog p{font-size:12.5px;color:#c4c0da;margin:3px 0 0;overflow-wrap:anywhere}
+.provider-dialog [role=alert]{color:#ffcaab;background:#482d2e;padding:8px 10px;border-radius:7px;white-space:pre-wrap;max-height:96px;overflow:auto;user-select:text}
+.provider-dialog .provider-scan-error{margin:10px 20px 0;flex:none}
+.provider-dialog header .iconbtn{margin-left:auto;flex-shrink:0;width:32px;height:32px}
+.provider-scroll{min-height:0;overflow:auto;overscroll-behavior:contain;padding:6px 10px;scroll-padding:6px;scrollbar-width:thin}
+.provider-scroll section{border:1px solid transparent;border-radius:11px;padding:0 11px}
+.provider-scroll section[data-expanded=true]{border-color:#5e4d82;background:#211d34}
+.provider-scroll section[data-expanded=false]:hover{background:#ffffff06}
+.provider-row{min-height:60px;gap:12px}
+.provider-initial{display:grid;place-items:center;width:34px;height:34px;border-radius:9px;font-size:16px;font-weight:700;background:color-mix(in srgb,currentColor 10%,transparent);border:1px solid color-mix(in srgb,currentColor 21%,transparent);flex:none}
+.provider-info{flex:1;min-width:0;text-align:left;border:none;background:none;padding:0;color:inherit;display:grid;gap:1px}
+.provider-info strong{font-size:14px;line-height:1.3}
+.provider-info em{font-size:11px;color:#d0b9ff;font-weight:550;font-style:normal;margin-left:8px}
+.provider-info small{font-size:12px;color:#b2aec7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.provider-state{display:flex;align-items:center;gap:6px;font-size:12px;color:#bfbbd1}
+.provider-dialog [data-attention=true][data-ready=false] .provider-state{color:#ffcf9b}
 .provider-state i{width:6px;height:6px;border-radius:50%;background:currentColor}
+.provider-state[data-checking=true] i{width:12px;height:12px;background:none;border:2px solid #7661a7;border-top-color:#e4ddff}
+@media(prefers-reduced-motion:no-preference){
+  .provider-state[data-checking=true] i{animation:provider-spin .9s linear infinite}
+}
+@keyframes provider-spin{to{transform:rotate(1turn)}}
 .provider-dialog .deck-btn{white-space:nowrap;padding:7px 11px;font-size:12px;justify-content:center}
 .provider-dialog .provider-action{min-width:94px;margin-left:6px}
-.provider-dialog [data-ready=true] .provider-action,.provider-dialog footer button:last-child{color:#211937;background:#cbb4ff;border-color:#cbb4ff;font-weight:650}
+.provider-dialog [data-ready=true][data-expanded=false] .provider-action{color:#e0d4ff;background:#38285a;border-color:#67518f}
+.provider-dialog .deck-btn.provider-primary{color:#211937;background:#cbb4ff;border-color:#cbb4ff;font-weight:650;margin-left:auto}
+.provider-dialog .deck-btn.provider-primary:hover:enabled{background:#dacaff;color:#211937}
 .provider-dialog .deck-btn:disabled{opacity:.55}
-.provider-detail{padding:13px 14px;margin:0 0 12px;border-radius:11px;background:#0e0e19;display:grid;gap:10px}
+.provider-dialog :is(button,select,input,summary):focus-visible{outline:2px solid #c4a8ff;outline-offset:2px}
+.provider-detail{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:12px 2px 14px;border-top:1px solid #ffffff16}
 .provider-detail p{margin:0}
-.provider-detail input,.provider-detail select,.provider-command code{font:12px var(--mono);border:1px solid #393650;background:#1b1b2c;padding:8px 10px;border-radius:7px;color:#e4e1ff;flex:1;min-width:0;overflow-wrap:anywhere}
-.provider-detail label{display:flex;align-items:center;gap:12px;font-size:12px}
+.provider-detail p.provider-privacy{display:flex;gap:8px;color:#bdb6d4;font-size:12px}
+.provider-privacy svg{flex:none;margin-top:2px;color:#b99fed}
+.provider-step{display:grid;gap:6px;grid-template-columns:minmax(0,1fr)}
+.provider-step>.deck-btn{justify-self:start}
+.provider-detail input,.provider-detail select,.provider-command code{font:12px/1.5 var(--mono);border:1px solid #49415d;background:#131220;padding:8px 10px;border-radius:7px;color:#e4e1ff;flex:1;min-width:0;overflow-wrap:anywhere}
+.provider-command code,.provider-detail p{user-select:text}
+.provider-detail select{font:13px var(--sans);color:#f5f3ff;cursor:pointer}
+.provider-detail label{display:flex;align-items:center;gap:12px;font-size:12.5px}
+.provider-links,.provider-detail form{flex-wrap:wrap}
+.provider-detail form input{flex:1 1 200px}
 .tunnel-help{font-size:12px;min-width:0}
 .tunnel-help summary{cursor:pointer;color:#cbb2ff}
 .tunnel-help[open]>*+*{margin-top:9px}
-.provider-dialog footer{padding:15px 21px;justify-content:space-between;border-top:1px solid #38344c;background:#191926}
+.provider-dialog footer{padding:15px 21px;justify-content:space-between;border-top:1px solid #38344c;background:#1d1b2c}
 .provider-dialog footer div{margin-right:auto}
 .provider-dialog footer label{display:flex;align-items:center;gap:7px;font-size:12px}
 .provider-dialog footer input{accent-color:#bda1ff;margin:0}
-.provider-dialog footer p{font-size:11px}
+.provider-dialog footer p{font-size:11.5px}
 .studio .chat-tabs{flex-wrap:wrap;row-gap:3px}
 @media(max-width:1100px){.studio .provider-toggle{padding-inline:6px}.provider-toggle b{display:none}}
 @media(max-height:745px){.provider-row{min-height:51px;padding:6px 0}.provider-dialog header,.provider-dialog footer{padding-block:12px}}
+@media(max-width:545px){
+  .provider-dialog header,.provider-dialog footer{padding:13px 15px}
+  .provider-dialog footer{flex-wrap:wrap;justify-content:flex-end}
+  .provider-dialog footer div{width:100%}
+  .provider-row{display:grid;grid-template-columns:32px 1fr min-content;gap:3px 10px;padding-block:9px}
+  .provider-row .provider-initial,.provider-row .provider-action{grid-row:1/3}
+  .provider-row .provider-action{grid-column:3;min-width:78px}
+  .provider-info small{display:none}
+  .provider-detail label{display:grid;gap:6px}
+}

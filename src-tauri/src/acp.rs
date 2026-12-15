@@ -11,6 +11,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot, Mutex};
 
+mod provider_history;
+pub use provider_history::provider_history_entry;
+
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 type PermPending = Arc<Mutex<HashMap<u64, oneshot::Sender<String>>>>;
 
@@ -35,12 +38,14 @@ pub struct ConnectOptions {
 /// instead of AppHandle so it can be exercised headlessly by the test harness.
 pub trait EventSink: Send + Sync + 'static {
     fn emit(&self, event: &str, payload: Value);
+    fn director(&self) -> bool { false }
     fn decline_request(&self, _params: &Value) -> bool { false }
     fn isolated_session(&self) -> Option<&str> { None }
 }
 
 pub struct ProviderSink(pub AppHandle,pub String,pub i64);
 impl EventSink for ProviderSink {
+    fn director(&self) -> bool { self.1 == "director" }
     fn emit(&self,event:&str,mut payload:Value){
         payload["agentId"]=json!(self.1);
         payload["projectId"]=json!(self.2);
@@ -291,6 +296,7 @@ mod tests {
 
 #[derive(Serialize, Clone, Debug)]
 pub struct ConnectInfo {
+    pub studio_tools: bool,
     pub agent: String,
     pub session_id: String,
     pub agent_info: Value,
@@ -340,6 +346,7 @@ impl PermissionPolicy {
 }
 
 struct Conn {
+    studio: Option<crate::director_mcp::Bridge>,
     pinned_models: Option<Vec<String>>,
     child: tokio::process::Child,
     _tree: crate::process_tree::ProcessTree,
@@ -515,6 +522,13 @@ impl AcpManager {
         self.conn.lock().await.as_ref().is_some_and(|c|c.project_id==project && c.alive.load(Ordering::SeqCst))
     }
 
+    pub(crate) async fn tool_reply(&self, project:i64, session:&str, request:&str, result:String, error:bool)->Result<(),String>{
+        let guard=self.conn.lock().await;
+        let bridge=guard.as_ref().filter(|c| c.project_id==project && c.client_session_id==session && c.alive.load(Ordering::SeqCst))
+            .and_then(|c|c.studio.as_ref()).ok_or("The Director session changed.")?;
+        bridge.reply(request,result,error)
+    }
+
     async fn begin(conn: &mut Conn, method: &str, params: Value) -> Result<oneshot::Receiver<Value>, String> {
         // Register under the same lock used when a pipe closes. A lost
         // connection must never leave a request parked after the final drain.
@@ -598,6 +612,10 @@ impl AcpManager {
             crate::spawn::hide_window_async(&mut direct);
             direct
         } else { agent_command(&cmd, &args) };
+        let builtin_adapter=opts.command_override.is_none()&&std::env::var_os("UGDS_AGENT_CMD").is_none_or(|s|s.is_empty());
+        if builtin_adapter&&opts.agent_id=="codex" {
+            provider_history::configure_codex(&mut command,&args);
+        }
         let opencode=matches!(opts.agent_id.as_str(),"deepseek"|"ollama");
         if sink.isolated_session().is_some() ||
             (opts.command_override.is_none() && (opencode||matches!(opts.agent_id.as_str(),"grok"|"gemini")) && std::path::Path::new(&opts.cwd).is_dir()) {
@@ -734,6 +752,7 @@ impl AcpManager {
         let mut conn = Conn {
             editor:None,
             pinned_models:None,
+            studio:None,
             child,
             _tree: tree,
             in_turn: Arc::new(AtomicBool::new(false)),
@@ -768,7 +787,25 @@ impl AcpManager {
         conn.agent_info = init.get("agentInfo").cloned().unwrap_or(Value::Null);
 
         let mut params=json!({ "cwd": opts.cwd, "mcpServers": [] });
+        if builtin_adapter&&opts.agent_id=="claude"{
+            // Claude ACP v1 passes these options to the long-lived Agent SDK query.
+            provider_history::keep_claude_in_memory(&mut params);
+        }
         let mut editor_warning=None;
+        // Only a Director conversation receives Studio tools. Ordinary ACP
+        // clients use stdio. Custom adapters opt in via their MCP capabilities.
+        if sink.director() && (builtin_adapter || init.pointer("/agentCapabilities/mcpCapabilities").is_some_and(Value::is_object)) {
+            match crate::director_mcp::Bridge::start(sink.clone(),opts.project_id,conn.in_turn.clone()).await {
+                Ok(bridge)=>{
+                    params["mcpServers"]=json!([bridge.server()]);
+                    if builtin_adapter && opts.agent_id=="claude" {
+                        params["_meta"]["claudeCode"]["options"]["allowedTools"]=json!(crate::director_mcp::claude_tools());
+                    }
+                    conn.studio=Some(bridge);
+                }
+                Err(e)=>editor_warning=Some(e)
+            }
+        }
         if let Some(request)=unreal{
             if init.pointer("/agentCapabilities/mcpCapabilities/http")==Some(&Value::Bool(true)){
                 match crate::unreal::background::acquire(request).await{
@@ -785,13 +822,26 @@ impl AcpManager {
         if opts.agent_id=="grok"{
             params["_meta"]=json!({"yoloMode":false,"autoMode":false});
         }
-        let sess = Self::call(&mut conn, "session/new", params).await?;
+        let sess = match Self::call(&mut conn, "session/new", params.clone()).await {
+            // A strict adapter may reject stdio server declarations. Only retry
+            // an explicit parameter rejection, never a timeout or a prompt.
+            Err(e) if conn.studio.is_some() && e.contains("\"code\":-32602")=>{
+                conn.studio=None;
+                params["mcpServers"]=json!([]);
+                if let Some(o)=params.pointer_mut("/_meta/claudeCode/options").and_then(Value::as_object_mut) {o.remove("allowedTools");}
+                editor_warning=Some("This provider declined Studio MCP. Using the text tool protocol.".into());
+                Self::call(&mut conn,"session/new",params).await?
+            }
+            Err(_) if conn.studio.is_some()=>return Err("The provider could not start a Director session with Studio tools. Check the adapter and sign-in.".into()),
+            response=>response?,
+        };
         conn.session_id = sess
             .get("sessionId")
             .and_then(|v| v.as_str())
             .ok_or("session/new returned no sessionId")?
             .to_string();
         conn.client_session_id = sink.isolated_session().unwrap_or(&conn.session_id).to_owned();
+        if let Some(bridge)=&conn.studio {bridge.set_session(&conn.client_session_id);}
 
         let mut settings = sess.get("configOptions").cloned().unwrap_or(json!([]));
         let mut models = Vec::new();
@@ -963,6 +1013,7 @@ impl AcpManager {
             }
         }
         Ok(ConnectInfo {
+            studio_tools:conn.studio.is_some(),
             agent: opts.agent_id.clone(),
             session_id: conn.client_session_id.clone(),
             agent_info: conn.agent_info.clone(),

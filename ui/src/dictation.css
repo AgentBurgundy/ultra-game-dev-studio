@@ -1,0 +1,16 @@
+.director-tools .voice-mic,.composerbox .voice-mic,.piece-compose .voice-mic {
+  display:grid;place-items:center;flex:none;margin:0;width:31px;height:31px;
+  border-radius:9px;color:#dfccff;background:#322944;border:1px solid #504267;
+}
+.studio .voice-mic:hover:not(:disabled){color:#fff;background:#553e79}
+.studio .voice-mic[aria-pressed=true]{color:#ffbfb5;background:#532934;border-color:#975361}
+.studio .voice-mic:disabled{opacity:.48;cursor:default}
+.director-tools select{min-width:0}
+.piece-compose footer .voice-mic{margin-left:auto}
+.voice-status{display:flex;align-items:center;gap:8px;padding:6px 10px;margin:0 0 6px;
+  font-size:12px;line-height:1.45;color:#dfd2ff;background:#332949;border-radius:9px;overflow-wrap:anywhere}
+.director-box .voice-status{margin:8px 10px 0}
+.voice-status span{flex:none;width:8px;height:8px;border-radius:50%;background:#c1a0ff}
+.voice-status[data-ready=true] span{background:#ff928c;box-shadow:0 0 0 3px #ff928c24}
+.voice-status[role=alert]{color:#ffd3bb;background:#462c33}
+.voice-status button{margin-left:auto;padding:4px;background:none;color:inherit;font-weight:600;cursor:pointer}

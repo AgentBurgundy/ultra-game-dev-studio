@@ -1,0 +1,78 @@
+/* Shared by Director, specialist reports, game pieces and direct chat. */
+.studio .md-text {
+  min-width:0;
+  max-width:100%;
+  overflow-wrap:anywhere;
+  line-height:1.6;
+  user-select:text;
+}
+.studio .md-text :is(h2,h3,h4,h5,h6) {
+  color:#f7f3ff;
+  font-weight:650;
+  line-height:1.35;
+  font-size:1.04em;
+  letter-spacing:-.012em;
+  margin:1.2em 0 .46em;
+  text-wrap:pretty;
+}
+.studio .md-text h2 {font-size:1.29em;letter-spacing:-.024em}
+.studio .md-text h3 {font-size:1.16em}
+.studio .md-text strong {font-weight:650;color:#f3edff}
+.studio .md-text :is(ul,ol) {margin:0 0 .9em;padding-left:1.7em}
+.studio .md-text ol[start]:not([start="1"]) {padding-left:2.25em}
+.studio .md-text li {padding-left:.26em;margin:.3em 0}
+.studio .md-text li :is(ul,ol) {margin:.25em 0 .5em}
+.studio .md-text li::marker {color:#c2a8fb;font-weight:600}
+.studio .md-text blockquote {
+  margin:.85em 0;padding:.55em .95em;
+  border-left:3px solid #a584da;border-radius:0 7px 7px 0;
+  background:#ad80fa0e;color:#d3c9e8;white-space:pre-line;
+}
+.studio .md-text hr {margin:1.25em 0;border:0;border-top:1px solid #403750}
+.studio .md-text a {color:#ccafff;text-underline-offset:3px;text-decoration-color:#9873c3}
+.studio .md-text a:hover {color:#f0dfff;text-decoration-color:currentColor}
+.studio .md-text :not(pre)>code {
+  background:#b691f31a;color:#e2cdff;
+  font-size:.91em;padding:.08em .32em;white-space:break-spaces;
+}
+.studio .md-text .md-table {
+  overflow:auto;max-height:min(52vh,420px);max-width:100%;
+  border:1px solid #413852;border-radius:9px;margin:1em 0;
+  scrollbar-width:thin;
+}
+.studio .md-table table {border-collapse:separate;border-spacing:0;min-width:100%;font-size:.94em;line-height:1.48}
+.studio .md-table :is(th,td) {min-width:6.5em;padding:.65em .88em;word-break:normal;font-variant-numeric:tabular-nums}
+.studio .md-table td {border-color:#383148}
+.studio .md-table th {position:sticky;top:0;background:#2c2541;color:#e9ddff;font-weight:600}
+.studio .md-table tbody tr:nth-child(even) {background:#baa9ff08}
+.studio .md-table tbody tr:hover {background:#baa9ff12}
+.studio .md-text .md-snippet {
+  max-width:100%;margin:.85em 0;overflow:hidden;
+  border-radius:10px;border:1px solid #3e3751;background:#0c0c18;
+}
+.studio .md-code-tools {
+  display:flex;align-items:center;gap:4px;flex-wrap:wrap;
+  background:#211d31;border-bottom:1px solid #363046;padding:5px 7px 5px 13px;
+  color:#c8bfda;user-select:none;
+}
+.studio .md-code-tools span {
+  min-width:0;flex:1;margin-right:auto;text-overflow:ellipsis;
+  overflow:hidden;white-space:nowrap;font:12px var(--mono);
+}
+.studio .md-code-tools button {
+  background:none;color:inherit;display:inline-flex;align-items:center;
+  border:0;border-radius:5px;padding:5px 8px;font:12px var(--sans);gap:5px;
+}
+.studio .md-code-tools button:hover {color:#fff;background:#ffffff15}
+.studio .md-code-tools button[aria-pressed=true] {color:#e8daff;background:#47345f}
+.studio .md-text .md-snippet pre.md-code {
+  margin:0;border:0;border-radius:0;padding:12px 14px;background:none;
+  white-space:pre;overflow-wrap:normal;word-break:normal;tab-size:4;
+  max-height:min(42vh,355px);overflow:auto;scrollbar-width:thin;
+  font:12.5px/1.6 var(--mono);
+}
+.studio .md-snippet .md-code code {font:inherit;color:#e1dff6;background:none;padding:0}
+.studio .md-snippet .md-code:focus-visible {outline-offset:-2px}
+.studio .md-text .md-snippet[data-wrap=true] pre.md-code {white-space:pre-wrap;overflow-wrap:anywhere}
+.studio .md-text>:first-child {margin-top:0}
+.studio .md-text>:last-child {margin-bottom:0}
