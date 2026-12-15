@@ -104,6 +104,7 @@ struct Managed{
     interactive:Option<Child>,
     generation:u64,
 }
+const BATCH_EDITOR_BUSY:&str="Unreal Editor has this project open and can lock its modules. Save your work, close this project in Unreal, then choose Continue build. Studio left your editor running.";
 impl Managed {
     fn tracked_editor(&mut self)->bool{
         if self.interactive.as_mut().is_some_and(|c|c.try_wait().is_ok_and(|s|s.is_some())){
@@ -111,9 +112,9 @@ impl Managed {
         }
         self.interactive.is_some()
     }
-    async fn check_available(&mut self,root:&Path,slot:&Slot)->Result<(),String>{
+    async fn check_available(&mut self,root:&Path,slot:&Slot,batch:bool)->Result<(),String>{
         let reason=if self.tracked_editor(){
-            "Studio already opened this project in Unreal Editor. Check the existing window before opening another."
+            if batch{BATCH_EDITOR_BUSY}else{"Studio already opened this project in Unreal Editor. Check the existing window before opening another."}
         }else{
             let mut state=project_activity(root).await;
             // A short commandlet often exits between writing its last log and
@@ -133,6 +134,7 @@ impl Managed {
                     }
                     return Ok(())
                 },
+                Activity::Editor if batch=>BATCH_EDITOR_BUSY,
                 Activity::Editor=>"An Unreal Editor process is using this project. Use the running editor or close it before opening another.",
                 Activity::Task=>"A background Unreal commandlet is using this project. Retry when the task finishes.",
                 Activity::Unknown=>"A project log is locked and Studio could not verify its owner. Retry when the background task finishes.",
@@ -300,7 +302,7 @@ pub async fn snapshot(root:&Path,mode:Mode)->Option<Value>{
 async fn launch(request:&Request,slot:&Slot,managed:&mut Managed)->Result<(u16,Value),String>{
     let project=descriptor(&request.root)?;
     let exe=editor(&project,true)?;
-    managed.check_available(&request.root,slot).await?;
+    managed.check_available(&request.root,slot,false).await?;
     if !request.current(slot){return Err("Engine settings changed before startup.".into())}
     let render=request.need==Need::Render;
     let listener=TcpListener::bind(("127.0.0.1",0)).map_err(|e|e.to_string())?;
@@ -420,15 +422,28 @@ impl Offline {
     pub fn remember_user_editor(&mut self,child:Child){self.0.interactive=Some(child)}
 }
 pub async fn offline(root:&Path)->Result<Offline,String>{
+    reserve_offline(root,false).await
+}
+pub async fn batch(root:&Path)->Result<Offline,String>{
+    reserve_offline(root,true).await
+}
+async fn reserve_offline(root:&Path,batch:bool)->Result<Offline,String>{
     let slot=slot(root);
-    let guard=slot.gate.clone().try_lock_owned().map_err(|_|"Editor is busy. Standalone launch skipped.")?;
+    let guard=slot.gate.clone().try_lock_owned().map_err(|_|if batch{
+        "Unreal is busy. Wait for the current editor task to finish, then choose Continue build."
+    }else{"Editor is busy. Standalone launch skipped."})?;
     let mut attempt=Attempt{slot:slot.clone(),root:root.to_owned(),guard:Some(guard)};
     let guard=attempt.guard.as_mut().unwrap();
     close(root,&slot,guard).await?;
-    guard.check_available(root,&slot).await?;
-    if mcp::project_open(root).await?{
+    guard.check_available(root,&slot,batch).await?;
+    if (!batch||descriptor(root).is_ok())&&mcp::project_open(root).await?{
+        if batch{
+            slot.show("occupied",BATCH_EDITOR_BUSY,None,false);
+            return Err(BATCH_EDITOR_BUSY.into())
+        }
         return Err("This project is open in Unreal. Skipped opening a second instance.".into())
     }
+    if slot.shutting_down.load(Ordering::Acquire){return Err("Studio is shutting down.".into())}
     Ok(Offline(attempt.guard.take().unwrap()))
 }
 pub async fn release_idle(root:&Path)->Result<(),String>{

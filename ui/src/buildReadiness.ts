@@ -83,9 +83,11 @@ export function blockedBuild(items:Assignment[],children:(Job|undefined)[]){
     return stepName(b.item)+' #'+b.job.id+' reported “'+summary+'”';
   };
   const source=items.some(t=>t.integration)&&blocked.some(b=>unrealSourceWork(b.job.spec.engine,b.item.role,b.item.scope));
+  const integration=blocked.length===1&&blocked[0].item.integration&&blocked[0].job.spec.engine==='Unreal';
   return [
     blocked.length===1?'One assignment is blocked.':blocked.length+' assignments are blocked.',
     ...blocked.map(describe),
+    integration?'Continue build retries integration without attaching an editor. If you have this project open in Unreal, save and close it first. Studio checks the package before playtesting.':
     source?'Continue build retries the blocked work against the saved files. Integration checks imported assets and playback before QA.':
       'Review each assignment in Edit & retry. Playtesting waits for the required work.',
   ].filter(Boolean).join(' ');

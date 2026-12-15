@@ -26,6 +26,7 @@ export function canDiscover(a:AgentStatus,server:Server|null){
 }
 export function accountLabel(agent?:AgentStatus){
   if(!agent||agent.auth==='checking')return 'Checking…';
+  if(agent.auth==='preview')return 'Demo';
   if(!agent.installed)return 'Not installed';
   if(agent.id==='ollama')return agent.auth==='configured'?'Server saved':'No server';
   if(agent.auth.startsWith('signed in'))return 'Signed in';
@@ -35,6 +36,7 @@ export function accountLabel(agent?:AgentStatus){
 }
 const autoKey='studio-discover-providers';
 export function useProviderSetup(){
+  const preview=window.__TAURI__?.preview===true;
   const [agents,setAgents]=useState<AgentStatus[]>([]);
   const [links,setLinks]=useState<Record<string,Link>>({});
   const [server,setServer]=useState<Server|null>(null);
@@ -74,7 +76,7 @@ export function useProviderSetup(){
         if(ticket!==seq.current)return;
         if(a.id==='ollama'&&saved)auth='configured';
         setAgents(old=>old.map(agent=>agent.id===a.id?{...a,auth}:agent));
-        if(auto&&canDiscover({...a,auth},saved)){
+        if(auto&&(preview||canDiscover({...a,auth},saved))){
           if(a.id==='ollama'&&saved){
             try{
               update(a.id,{busy:true});
@@ -99,6 +101,6 @@ export function useProviderSetup(){
   }
   useEffect(()=>{void scan()},[]);
   function show(id:string){setDetails(id);setOpen(true)}
-  return {agents,links,server,error,open,setOpen,details,setDetails,show,automatic,auto,scanning,configure,check,scan:()=>void scan()};
+  return {agents,links,server,error,open,setOpen,details,setDetails,show,automatic,auto,scanning,configure,check,scan:()=>void scan(),preview};
 }
 export type ProviderSetup=ReturnType<typeof useProviderSetup>;

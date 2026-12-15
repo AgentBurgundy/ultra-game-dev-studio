@@ -12,7 +12,7 @@ type Props={setup:ProviderSetup;catalogs:Record<string,ConnectInfo>;first:boolea
 const firstKey='provider-welcome-seen';
 export function Connections({setup:s,catalogs,first,busy,locked,current,choose}:Props){
   const dialog=useRef<HTMLDialogElement>(null);
-  const {details,setDetails}=s;
+  const {details,setDetails,preview}=s;
   const [url,setUrl]=useState('');
   const [sshTarget,setSshTarget]=useState('');
   const tunnel=ollamaTunnel(sshTarget);
@@ -21,7 +21,8 @@ export function Connections({setup:s,catalogs,first,busy,locked,current,choose}:
   const [copied,setCopied]=useState('');
   const [models,setModels]=useState<Record<string,string>>({});
   const waiting=useRef(false);
-  const rows=Object.entries(builtinNames).map(([id,name])=>({id,name,agent:s.agents.find(a=>a.id===id),link:s.links[id],info:catalogs[id]}));
+  const rows=Object.entries(builtinNames).map(([id,name])=>({id,name,agent:s.agents.find(a=>a.id===id),link:s.links[id],info:catalogs[id]}))
+    .filter(row=>!preview||row.agent);
   const ready=rows.filter(r=>r.info).length;
   useEffect(()=>{
     if(first&&!localStorage.getItem(firstKey)){localStorage.setItem(firstKey,'yes');s.setOpen(true)}
@@ -58,11 +59,11 @@ export function Connections({setup:s,catalogs,first,busy,locked,current,choose}:
   const scanning=s.scanning||working||Object.values(s.links).some(l=>l.busy);
   return <div className="session-summary">
     <button className="account-toggle provider-toggle" aria-label="AI providers" aria-haspopup="dialog" aria-expanded={s.open} onClick={()=>s.setOpen(true)}>
-      <Icon d={ICONS.plug} size={15}/> AI providers <b data-ready={ready>0}>{ready?ready+' ready':scanning?'Finding…':'Set up'}</b>
+      <Icon d={ICONS.plug} size={15}/> {preview?'Demo providers':'AI providers'} <b data-ready={!preview&&ready>0}>{preview?'Preview':ready?ready+' ready':scanning?'Finding…':'Set up'}</b>
     </button>
     <dialog ref={dialog} className="provider-dialog" aria-labelledby="provider-title" onClose={()=>s.setOpen(false)}>
-      <header><Portrait role="ninja" size={44}/><div><h2 id="provider-title">Connect your AI</h2>
-        <p>Choose one for the Director. Assign others in Team models.</p></div>
+      <header><Portrait role="ninja" size={44}/><div><h2 id="provider-title">{preview?'AI providers · Browser preview':'Connect your AI'}</h2>
+        <p>{preview?'Try sample models here. Open Ultra Studio on your desktop to connect Codex or another real provider.':'Choose one for the Director. Assign others in Team models.'}</p></div>
         <button className="iconbtn" aria-label="Close providers" onClick={()=>s.setOpen(false)}><Icon d={ICONS.x}/></button>
       </header>
       <div className="provider-scroll">
@@ -71,7 +72,7 @@ export function Connections({setup:s,catalogs,first,busy,locked,current,choose}:
           const ollama=id==='ollama';
           const login=loginCommand(id,agent);
           const missing=agent&&!agent.installed;
-          const status=info?'Ready':link?.busy?'Connecting…':missing?'Not installed':ollama&&!s.server?'No server':link?.error?'Check setup':accountLabel(agent);
+          const status=preview?'Demo':info?'Ready':link?.busy?'Connecting…':missing?'Not installed':ollama&&!s.server?'No server':link?.error?'Check setup':accountLabel(agent);
           const model=info?.models.includes(models[id])?models[id]:'';
           const setup=missing||ollama&&!s.server||agent?.auth==='signed out'||!!link?.error;
           const expanded=details===id;
@@ -82,12 +83,12 @@ export function Connections({setup:s,catalogs,first,busy,locked,current,choose}:
                 <strong>{name}{current===id&&info&&<em>Director</em>}</strong>
                 <small>{info?tool+' · '+info.models.length+(info.models.length===1?' model':' models'):missing?'Install '+tool:tool}</small>
               </button>
-              <span className="provider-state" role="status"><i/>{status}</span>
+              <span className="provider-state" role="status">{!preview&&<i/>}{status}</span>
               <button className="deck-btn provider-action" disabled={!agent||!!link?.busy||working||!!info&&busy}
                 onClick={()=>{
                   if(info||setup){expand(id);return}
                   setDetails(id);void s.check(id);
-                }}>{expanded?'Close':info?'Choose':ollama&&!s.server?'Add server':setup?'Set up':'Connect'}</button>
+                }}>{expanded?'Close':info?'Choose':preview?'Preview':ollama&&!s.server?'Add server':setup?'Set up':'Connect'}</button>
             </div>
             {expanded&&<div className="provider-detail">
               {info&&<label>Director model<select aria-label={name+' Director model'} value={model}
@@ -120,15 +121,15 @@ export function Connections({setup:s,catalogs,first,busy,locked,current,choose}:
                 <p>With the tunnel open, use {tunnelUrl} and select Find models.</p>
                 <button className="deck-btn" disabled={working||locked} onClick={()=>{setUrl(tunnelUrl);setError('')}}>Use tunnel address</button>
               </details>}
-              {(!info||missing)&&<>
+              {!preview&&(!info||missing)&&<>
                 {missing&&<p>Install {tool} on this computer{tool==='OpenCode'?' with npm, then refresh.':'.'}</p>}
                 {missing&&tool==='OpenCode'&&command('npm install -g @opencode/cli')}
                 {login?<><p>Run this in your terminal, finish signing in, then refresh.</p>{command(login)}</>:
                   <p>OpenCode runs the agent on this computer and connects to your Ollama server.</p>}
               </>}
               <div className="provider-links">
-                <button className="deck-btn" onClick={()=>void guide(id)}>{missing?'Installation guide':'Setup guide'} ↗</button>
-                {!missing&&!info&&(!ollama||s.server)&&<button className="deck-btn" disabled={scanning} onClick={()=>void s.check(id)}>Connect</button>}
+                {!preview&&<button className="deck-btn" onClick={()=>void guide(id)}>{missing?'Installation guide':'Setup guide'} ↗</button>}
+                {!missing&&!info&&(!ollama||s.server)&&<button className="deck-btn" disabled={scanning} onClick={()=>void s.check(id)}>{preview?'Load sample models':'Connect'}</button>}
                 {info&&<button className="deck-btn" disabled={busy} onClick={()=>void choose(id,model).then(()=>s.setOpen(false))}>Use for Director</button>}
               </div>
             </div>}
@@ -136,8 +137,8 @@ export function Connections({setup:s,catalogs,first,busy,locked,current,choose}:
         })}
         {s.error&&<p role="alert">{s.error}</p>}
       </div>
-      <footer><div><label><input type="checkbox" checked={s.automatic} disabled={scanning} onChange={e=>s.auto(e.target.checked)}/> Automatically connect configured providers</label>
-        <p>Connection checks list models without sending a prompt.</p></div>
+      <footer><div><label><input type="checkbox" checked={s.automatic} disabled={scanning} onChange={e=>s.auto(e.target.checked)}/> {preview?'Load sample models automatically':'Automatically connect configured providers'}</label>
+        <p>{preview?'The preview uses simulated responses.':'Connection checks list models without sending a prompt.'}</p></div>
         <button className="deck-btn" disabled={scanning} onClick={s.scan}>{scanning?'Checking…':'Refresh'}</button>
         <button className="deck-btn" onClick={()=>s.setOpen(false)}>{ready?'Done':'Later'}</button>
       </footer>

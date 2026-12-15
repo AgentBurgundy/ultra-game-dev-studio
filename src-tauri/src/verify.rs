@@ -25,6 +25,9 @@ impl Running {
     }
 }
 pub(crate) struct Guard{running:std::sync::Arc<Mutex<HashSet<PathBuf>>>,path:PathBuf}
+impl Guard {
+    pub(crate) fn path(&self)->&Path{&self.path}
+}
 impl Drop for Guard{
     fn drop(&mut self){if let Ok(mut s)=self.running.lock(){s.remove(&self.path);}}
 }

@@ -109,11 +109,34 @@ async fn a_locked_log_alone_is_not_an_editor_and_stale_warnings_clear(){
     assert!(!locked_log(&root));
     assert_eq!(control(&store,id,"status").await.unwrap()["editor"]["phase"],"ready");
     slot.show("checking","Waiting for a background Unreal task to finish",None,false);
-    Managed::default().check_available(&root,&slot).await.unwrap();
+    Managed::default().check_available(&root,&slot,false).await.unwrap();
     assert_eq!(slot.status.lock().unwrap()["phase"],"ready");
     slot.show("files","Unrelated connection failure",None,false);
     assert_eq!(control(&store,id,"status").await.unwrap()["editor"]["phase"],"files");
     drop(store);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn unreal_batch_leaves_user_editor_running_and_explains_how_to_retry(){
+    let root=temp_root();
+    let project=slot(&root);
+    let busy=project.gate.lock().await;
+    assert!(batch(&root).await.is_err());
+    drop(busy);
+    // A child waiting for EOF stands in for the user's Play latest window.
+    let mut cmd=Command::new("node");
+    spawn::hide_window(&mut cmd);
+    let mut child=cmd.args(["-e","process.stdin.resume()"]).stdin(Stdio::piped()).spawn().unwrap();
+    let stdin=child.stdin.take();
+    project.gate.lock().await.interactive=Some(child);
+    let reason=batch(&root).await.err().unwrap();
+    assert!(reason.contains("Continue build"),"{reason}");
+    let mut state=project.gate.try_lock().unwrap();
+    assert!(state.tracked_editor());
+    drop(stdin);
+    assert!(state.interactive.take().unwrap().wait().unwrap().success());
+    drop(state);
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -134,14 +157,52 @@ $unreal = @($unreal, @{{CommandLine='UnrealEditor.exe "F:\Sample project\Sky.upr
 }
 
 #[tokio::test]
-#[ignore = "Launches installed UE 5.9 in a disposable, content-only project"]
-async fn live_editor_lifecycle() {
+async fn unreal_batch_owns_the_editor_gate_until_dropped(){
+    let root=temp_root();
+    let guard=batch(&root).await.unwrap();
+    assert!(offline(&root).await.is_err());
+    assert!(batch(&root).await.is_err());
+    let queued=tokio::spawn(acquire(Request::new(root.clone(),Need::Edit,Mode::Auto)));
+    tokio::task::yield_now().await;
+    assert!(!queued.is_finished());
+    preference_changed(&root);
+    drop(guard);
+    assert!(queued.await.unwrap().err().unwrap().contains("settings changed"));
+    assert!(batch(&root).await.is_ok());
+    fs::remove_dir_all(root).unwrap();
+}
+
+fn disposable_project()->PathBuf {
     let root = std::env::temp_dir().join(format!("Ultra MCP {}-{}",std::process::id(),getrandom::u64().unwrap()));
     fs::create_dir(&root).unwrap();
     let root = root.canonicalize().unwrap();
     fs::create_dir(root.join("Content")).unwrap();
     fs::write(root.join("UltraSmoke.uproject"),r#"{"FileVersion":3,"EngineAssociation":"5.9"}"#).unwrap();
     println!("Disposable Unreal project at {}",root.display());
+    root
+}
+
+#[tokio::test]
+#[ignore = "Launches installed UE 5.9 in a disposable, content-only project"]
+async fn live_editor_to_batch() {
+    let root=disposable_project();
+    let editor=acquire(Request::new(root.clone(),Need::Edit,Mode::Auto)).await.unwrap();
+    assert!(editor.owned);
+    assert!(batch(&root).await.is_err());
+    drop(editor);
+    let guard=batch(&root).await.expect("a verified idle Studio editor must release the project before linking");
+    assert!(guard.0.child.is_none());
+    assert_eq!(project_activity(&root).await,Activity::Free);
+    assert!(offline(&root).await.is_err());
+    drop(guard);
+    assert_eq!(root.parent().unwrap(),std::env::temp_dir().canonicalize().unwrap());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "Launches installed UE 5.9 in a disposable, content-only project"]
+async fn live_editor_lifecycle() {
+    let root=disposable_project();
     let request = || Request::new(root.clone(), Need::Edit, Mode::Auto);
     let first = acquire(request()).await.expect("launch a verified editor");
     let pid = first.report["pid"].clone();

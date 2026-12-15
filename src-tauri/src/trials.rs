@@ -411,7 +411,7 @@ mod tests {
         let dirs=test.folders();
         dirs.prepare(ID,Kind::Character,None,None,None).unwrap();
         let hub=Hub::default();
-        let spec=Spec{project_id:test.project,agent:"codex".into(),model:None,effort:"medium".into(),
+        let spec=Spec{unreal_batch:None,project_id:test.project,agent:"codex".into(),model:None,effort:"medium".into(),
             role:"character-3d".into(),scope:"result.glb".into(),goal:"Shared test".into(),prompt:"Prompt".into(),
             engine:ENGINE.into(),inputs:vec![]};
         let start=|spec,side|hub.start_with_trial(&test.store,spec,Some(test.side(side).unwrap()));

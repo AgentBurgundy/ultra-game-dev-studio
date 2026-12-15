@@ -1145,6 +1145,10 @@ const run = async () => {
   await waitFor('!!document.querySelector(".provider-dialog[open]")',{label:'first-run provider setup'});
   const setupText=await textOf('.provider-dialog');
   check('all provider options on first run',['Codex','Claude Code','MiniMax','Grok','Gemini','DeepSeek','Ollama'].every(name=>setupText.includes(name)));
+  // The harness explicitly disables probes. A native rejection proves that the
+  // catalog is registered and the browser preview did not replace the bridge.
+  const catalogResult=await evalJs("window.__TAURI__.core.invoke('provider_catalog',{id:'codex',automatic:false}).then(()=>false,e=>String(e))");
+  check('Codex uses the desktop provider catalog',catalogResult==='Automatic provider checks are disabled.',String(catalogResult));
   await click('.provider-dialog header button');
   check('Director opens with editable game details',await evalJs('!!document.querySelector(".game-details textarea") && document.querySelector(".nav-selected").dataset.page==="director"'));
   await shot('00-director');

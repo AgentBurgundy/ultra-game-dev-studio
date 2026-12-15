@@ -1,8 +1,28 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {blockedReason,blockedReport,finished,jobLabel} from '../ui/src/workflow.ts';
+import {blockedReason,blockedReport,finished,jobLabel,readyStep} from '../ui/src/workflow.ts';
+import {blockedBuild} from '../ui/src/buildReadiness.ts';
 
 const returned=reply=>({status:'review',spec:{role:'code'},reply});
+
+test('legacy Unreal integration failures explain the offline retry without requiring an edit',()=>{
+  const step={role:'code',integration:true,scope:'Content/Maps,Source/Sky,Builds',dependsOn:[]};
+  const job={...returned('BLOCKED: The editor module is in use.'),id:152,spec:{engine:'Unreal',role:'code'}};
+  const issue=blockedBuild([step],[job]);
+  assert.match(issue,/Integration engineer #152.*Continue build.*editor/i);
+  assert.doesNotMatch(issue,/Edit & retry/);
+  assert.doesNotMatch(blockedBuild([step],[{...job,spec:{...job.spec,engine:'Unity'}}]),/Unreal/);
+});
+
+test('integration waits for unrelated active writers and reserves the project until it finishes',()=>{
+  const step={role:'code',integration:true,scope:'Content/Maps,Source/Sky,Builds',dependsOn:[]};
+  const other={role:'code',scope:'Source/Lobby',dependsOn:[]};
+  const active=spec=>({status:'running',spec});
+  assert.equal(readyStep([step],[undefined],[active(other)],true,undefined,'Unreal'),-1);
+  assert.equal(readyStep([step],[undefined],[active(other)],true,undefined,'Unity'),0);
+  assert.equal(readyStep([other],[undefined],[active({...step,unreal_batch:'integration'})],true),-1);
+  assert.equal(readyStep([other],[undefined],[active({...step,integration:false})],true),0);
+});
 
 test('a final blocker survives historical progress and Markdown with or without a line break',()=>{
   const reason='Missing runtime files.';

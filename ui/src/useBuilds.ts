@@ -640,7 +640,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
           const grant=corrections.get(step.slot)?.grant;
           return grant?{...step,scope:step.scope+','+grant.path}:step;
         });
-        const i=readyStep(reserved,children,rows,staff?.parallel,run.priority);
+        const i=readyStep(reserved,children,rows,staff?.parallel,run.priority,planEngine(parent,items,detected));
         if(failed&&i<0&&!children.some(j=>j&&isActive(j))){
           const pos=children.indexOf(failed);
           throw Error(blockedBuild(items,children)||stepName(items[pos])+' paused the build. '+(failed.tree&&!failed.applied?'Apply the reviewed changes first.':failed.activity));

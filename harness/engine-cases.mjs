@@ -9,10 +9,49 @@ import {fixRequest,playtestEvidence} from '../ui/src/iteration.ts';
 import {conversationEngine,engineBrief,layoutIssue,planEngine,recoveryDraft} from '../ui/src/buildReadiness.ts';
 import {testContext,readyStep} from '../ui/src/workflow.ts';
 import {jobWarning} from '../ui/src/activity.ts';
-import {hudModule} from '../ui/src/hudRecovery.ts';
+import {hudModule,retryBrief} from '../ui/src/hudRecovery.ts';
 import {unrealSourceWork,unrealSourceIssue} from '../ui/src/unrealDelivery.ts';
 import {blockedBuild} from '../ui/src/buildReadiness.ts';
 import {preparationFor,insertPreparation,stagedFiles} from '../ui/src/unrealPreparation.ts';
+
+test('Unreal preparation and final integration are batch assignments even after an Auto retry',()=>{
+  const index={profile:{engine:'Unreal',markers:['Demo.uproject'],checks:[]},entries:[]};
+  const code={role:'code',scope:'Source/Demo,Content/Maps,Builds',goal:'Integrate the demo.',dependsOn:[]};
+  const integration={...code,integration:true};
+  const motion={id:16,spec:{role:'animation',scope:'Source/Demo/Motion'},reply:'Native animation is ready.'};
+  for(const engine of ['Unreal','Auto']){
+    const plan={id:10,spec:{project_id:1,engine,prompt:'',role:'orchestrator',agent:'fake'}};
+    const make=(step,prior=[],checks='')=>stepSpec(plan,step,prior,'Example',index,'',[],undefined,undefined,false,checks);
+    const previous={id:22,spec:{...code,engine},reply:'BLOCKED: Live Coding lock.'};
+    const retry=retryBrief(previous,'Live Coding lock.',integration,index);
+    assert.match(retry,/Recheck.*lock/i);
+    assert.match(retry,/staged Content/);
+    for(const spec of [make(integration),make(integration,[motion],retry)]){
+      assert.equal(spec.unreal_batch,'integration');
+      assert.match(spec.prompt,/^Role - Integration engineer/);
+      assert.match(spec.prompt,/Editor target.*before.*commandlets.*packaging/);
+      assert.match(spec.prompt,/UnrealEditor-Cmd -game.*GameMode/);
+      assert.match(spec.prompt,/UnrealEditor-Cmd/);
+      assert.match(spec.prompt,/Never start or stop an interactive editor/);
+      assert.match(spec.prompt,/RunUAT BuildCookRun/);
+      assert.match(spec.prompt,/fresh.*packaged.*map.*GameMode/i);
+      assert.match(spec.prompt,/GameModeBase/);
+      assert.match(spec.prompt,/possess.*input/i);
+      assert.doesNotMatch(spec.prompt,/verified Unreal MCP|live editor write|Never launch or close an editor yourself|Check PIE and packaged playback/);
+    }
+    const prep=make({...code,scope:'Content/Demo',goal:'Stage the data.',prepareAssets:true});
+    assert.equal(prep.unreal_batch,'prepare');
+    assert.match(prep.prompt,/^Role - Unreal asset preparation/);
+    assert.doesNotMatch(prep.prompt,/RunUAT|verified Unreal MCP/);
+    const plain=make({...code,goal:'Role - Integration engineer on a game development team.'});
+    assert.equal('unreal_batch' in plain,false);
+    assert.match(plain.prompt,/verified Unreal MCP/);
+    assert.equal('unreal_batch' in make({...code,role:'interface',prepareAssets:true}),false);
+    const unity=stepSpec({...plan,spec:{...plan.spec,engine:'Unity'}},integration,[],'Example',index,'',[]);
+    assert.equal('unreal_batch' in unity,false);
+    assert.doesNotMatch(unity.prompt,/UnrealEditor-Cmd/);
+  }
+});
 
 test('asset preparation uses only downstream Content folders and keeps saved assignment IDs stable',()=>{
   const step=(slot,role,scope,dependsOn,extra={})=>({slot,role,scope,dependsOn,...extra});
@@ -252,6 +291,44 @@ test('native Playtester gets explicit launch and headless restrictions despite p
     assert.ok(spec.prompt.includes(request));
     assert.ok(!spec.prompt.includes(planned));
     if(engine==='Unreal')assert.match(spec.prompt,/screenshot alone cannot prove gameplay/i);
+  }
+});
+
+test('preview model discovery works automatically and manually without connecting a real account',async t=>{
+  const original=globalThis.window;
+  globalThis.window={};
+  t.after(()=>{if(original===undefined)delete globalThis.window;else globalThis.window=original});
+  installMock();
+  const {invoke}=window.__TAURI__.core;
+  const automatic=await invoke('provider_catalog',{id:'codex',automatic:true});
+  const manual=await invoke('provider_catalog',{id:'codex',automatic:false});
+  assert.deepEqual(automatic,manual);
+  assert.equal(manual.agent,'codex');
+  assert.equal(manual.session_id,'');
+  assert.ok(manual.models.length>0&&manual.models.every(m=>m.includes('preview')));
+  assert.ok(manual.models.includes(manual.current_model));
+  assert.deepEqual(await invoke('chat_sessions'),[]);
+  assert.equal(window.__TAURI__.preview,true);
+  assert.equal(await invoke('account_status',{id:'codex'}),'preview');
+  assert.equal(await invoke('saved_ollama'),null);
+  await assert.rejects(invoke('provider_catalog',{id:'not-a-provider'}),/desktop/i);
+  await assert.rejects(invoke('provider_guide',{id:'codex'}),/desktop/i);
+  await assert.rejects(invoke('configure_ollama',{url:'http://localhost:11434'}),/desktop/i);
+  const connected=await invoke('director_connect',{agentId:'codex',model:manual.models.at(-1)});
+  assert.deepEqual(connected.models,manual.models);
+  assert.equal(connected.current_model,manual.models.at(-1));
+  await invoke('acp_disconnect',{agentId:'director'});
+});
+
+test('the preview cannot replace a desktop bridge even while Tauri is starting',t=>{
+  const original=globalThis.window;
+  t.after(()=>{if(original===undefined)delete globalThis.window;else globalThis.window=original});
+  const real={core:{invoke:()=>42}};
+  for(const host of [{__TAURI__:real},{__TAURI_INTERNALS__:{}},{__STUDIO_OS__:'windows'}]){
+    globalThis.window=host;
+    const before=host.__TAURI__;
+    installMock();
+    assert.equal(host.__TAURI__,before);
   }
 });
 

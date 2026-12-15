@@ -172,6 +172,8 @@ For Unreal rigging and motion work assigned to `Source` and `Tools/Unreal`, **Co
 
 If Gameplay needs imported Unreal assets before Integration can start, choose **Prepare assets & retry** on the paused build. Studio offers this when the plan includes upstream import tools and a later Integration task owns the required Content folders. Check the displayed write scope first. One extra Integration assignment prepares the inputs. Studio checks that each reported file exists and has data before Gameplay retries. Completed work stays in place, and final integration, packaging and playtesting still run.
 
+If Unreal cannot link the editor module, save and close any editor you opened for this project, then choose **Continue build**. Studio reserves the project for asset preparation and final integration. It releases its own verified idle editor before starting those tasks and leaves user sessions open. Integration rebuilds the native Editor target and checks the startup map, GameMode, player control and packaged game. A stale Editor module can leave the level visible while Play falls back to a default game mode.
+
 If the plan put the game inside another project folder, use the draft button on the build card to prepare a replacement plan. Check the engine and review the draft before sending it. Drafting leaves the files and the existing job history intact.
 
 Unreal integration requires a root-level `.uproject` and a packaged game with cooked content. Studio checks local Unreal installations even in an empty project and supplies the discovered editor and packaging paths to the planner. QA receives the package path so it can check whether the player actually starts.

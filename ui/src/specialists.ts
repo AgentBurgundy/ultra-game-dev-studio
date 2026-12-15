@@ -9,7 +9,7 @@ import {animatorRule,motionPlayback} from './motionDirection.ts';
 import {conceptDirection,conceptLimit,subjectNames} from './conceptArt.ts';
 
 export type Profile = {engine:string;markers:string[];checks:string[]};
-export type Spec = {inputs?:string[]; project_id:number; role:string; agent:string; model:string|null; effort:string; goal:string; prompt:string; scope:string; engine:string};
+export type Spec = {inputs?:string[]; project_id:number; role:string; agent:string; model:string|null; effort:string; goal:string; prompt:string; scope:string; engine:string; unreal_batch?:'integration'|'prepare'};
 export type Job = {evidence?:string[];tree?:string;applied?:boolean;id:number;spec:Spec;started:number;ended:number|null;status:string;activity:string;reply:string;warnings:string[];models:string[];session_model?:string|null;model_hints?:Record<string,string>;auto_review?:boolean;
   native_checks?:{check:string;status:'Passed'|'Failed'|'Skipped';detail:string}[];
   progress?:import('./activity').Progress;
@@ -17,7 +17,7 @@ export type Job = {evidence?:string[];tree?:string;applied?:boolean;id:number;sp
 
 export const ENGINES = ['Auto', 'Roblox', 'Unity', 'Unreal', 'three.js'];
 const guidelines:Record<string,string> = {
-  'Unreal':'Keep the .uproject EngineAssociation. Inspect enabled plugins and DefaultEngine.ini. Preserve asset references. Use Unreal APIs for .uasset and .umap, never edit binary packages as text. Keep generated files out of source. Verify the actual editor instance and project before a live editor write.',
+  'Unreal':'Keep the .uproject EngineAssociation. Inspect enabled plugins and DefaultEngine.ini. Preserve asset references. Use Unreal APIs for .uasset and .umap, never edit binary packages as text. Keep generated files out of source.',
   'Auto':'Identify the existing engine and conventions from manifests before proposing changes. For a blank project state necessary assumptions.',
   'Roblox':'Use typed Luau and the existing service layout. Respect Rojo mappings or Script Sync, never both on one path. Server owns rewards and outcomes. Validate remote payloads and rate limits. Only use a Studio tool if actually connected and authorized for the right place. Never start sync or publish by default.',
   'Browser':'Deliver a working browser game. Use HTML, CSS and the existing web stack. Verify the actual game page and asset loading.',

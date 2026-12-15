@@ -527,7 +527,7 @@ async function unrealSourceRetryScenario(){
   assert.match(sent.at(-1).prompt,/attachment drift/);
 }
 
-async function unrealAssetPreparationScenario(){
+async function unrealBatchScenario(lockedDll=false){
   storage.clear();
   const demo={...project,name:'Sky',path:'/games/sky'};
   const tasks=[
@@ -544,24 +544,31 @@ async function unrealAssetPreparationScenario(){
     result(146,{...plan.spec,...tasks[1]},'Motion solver and importer ready.'),
     result(145,{...plan.spec,...tasks[0]},'Rig solver and importer ready.'),plan];
   const links={0:145,1:146,2:147};
+  if(lockedDll){
+    rows[0].reply='Runtime bindings complete.';
+    rows.unshift(result(148,{...plan.spec,...tasks[3]},'BLOCKED: UnrealEditor-Sky.dll is locked by Unreal Editor. Cannot link the module or package Sky.'));
+    links[3]=148;
+  }
   storage.set('run-plan-14-144-5',JSON.stringify({linked:true,links,staff:{automatic:false,roles:[]},ui:false,post:false}));
   const scripts=['Tools/Unreal/Import/import_skeleton.py','Source/Sky/Rigging/SkyRigSolver.cpp','Source/Sky/Rigging/SkyRigSolver.h',
     'Tools/Unreal/Motion/import_motion.py','Source/Sky/Motion/SkyMotionSolver.cpp','Source/Sky/Motion/SkyMotionSolver.h',
     'Source/Sky/Tests/Runtime/SkyRuntimeTests.cpp'];
+  if(lockedDll)scripts.push('Source/Sky/Runtime/SkyRuntime.cpp');
   const local={profile:{engine:'Unreal',markers:['Sky.uproject'],checks:[]},entries:[
     {path:'Sky.uproject',kind:'Project',bytes:680},...scripts.map(path=>({path,kind:'Script',bytes:2048,modified:15})),
   ]};
   const paths=['Content/Sky/Mesh.uasset','Content/Sky/hero.motion'];
   const target={kind:'Windows',path:'Builds/Windows/Sky.exe'};
   const sent=[],checks=[];
-  let team,allowVerify=false,verified=false;
+  let team,allowVerify=false,verified=false,packaged=false;
   const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
     sent.push(spec);
     assert.ok(sent.length<=5,'asset preparation must not loop');
     const stage=spec.prompt.startsWith('Role - Unreal asset preparation');
-    if(!stage)assert.ok(verified,'no runtime, integration or QA before native verification');
+    if(!lockedDll&&!stage)assert.ok(verified,'no runtime, integration or QA before native verification');
+    if(spec.role==='review')assert.ok(packaged,'no QA before package verification');
     if(spec.scope===tasks[2].scope)local.entries.push({path:'Source/Sky/Runtime/SkyRuntime.cpp',kind:'Script',bytes:3024,modified:15});
-    const child=result(147+sent.length,spec,stage?'Imports ready.\nSTAGED_FILES: '+JSON.stringify(paths):'Checks passed.');
+    const child=result(rows[0].id+1,spec,stage?'Imports ready.\nSTAGED_FILES: '+JSON.stringify(paths):'Checks passed.');
     rows.unshift(child);return child;
   }};
   globalThis.window={__TAURI__:{core:{invoke:async(cmd,args)=>{
@@ -573,7 +580,10 @@ async function unrealAssetPreparationScenario(){
       verified=true;
       return;
     }
-    if(cmd==='latest_build')return target;
+    if(cmd==='latest_build'){
+      assert.equal(sent.at(-1)?.scope,tasks[3].scope,'verify the package after Integration');
+      packaged=true;return target;
+    }
     throw Error(cmd);
   }}}};
   function Team(){
@@ -589,6 +599,20 @@ async function unrealAssetPreparationScenario(){
   }
   render(<Team/>);
   assert.equal(team.paused?.id,plan.id);
+  if(lockedDll){
+    assert.match(team.get(plan).issue,/UnrealEditor-Sky\.dll is locked/);
+    assert.equal(sent.length,0);
+    team.begin(plan);
+    const finished=await settled();
+    assert.equal(finished.links[2],147,'Continue preserves the completed runtime task');
+    assert.deepEqual(sent.map(s=>[s.role,s.scope,s.unreal_batch]),[
+      ['code',tasks[3].scope,'integration'],['review','',undefined],
+    ],finished.issue);
+    assert.match(sent[0].prompt,/Retry of task #148/);
+    assert.ok(sent[1].prompt.includes(target.path));
+    assert.equal(finished.complete,true,finished.issue);
+    return;
+  }
   const card=render(<DirectorPlan builds={team} job={plan}/>);
   assert.match(card,/Prepare assets &amp; retry/);
   assert.ok(card.includes('<code>Content/Sky</code>'));
@@ -615,6 +639,7 @@ async function unrealAssetPreparationScenario(){
   const finished=await settled();
   assert.deepEqual(checks,[expected,expected]);
   assert.deepEqual(sent.map(s=>s.scope),['Content/Sky','Content/Sky',tasks[2].scope,tasks[3].scope,''],finished.issue);
+  assert.deepEqual(sent.map(s=>s.unreal_batch),['prepare','prepare',undefined,'integration',undefined]);
   assert.match(sent[1].prompt,/^Role - Unreal asset preparation/);
   assert.ok(sent[2].prompt.includes('Content/Sky/hero.motion'));
   assert.ok(sent[3].prompt.includes('Content/Sky/hero.motion'));
@@ -985,7 +1010,8 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   for(const complete of [false,true])await revisionScenario(complete);
   await unrealHudRetryScenario();
   await unrealSourceRetryScenario();
-  await unrealAssetPreparationScenario();
+  await unrealBatchScenario(true);
+  await unrealBatchScenario();
   for(const recovery of ['build','resume',undefined])await readinessScenario(recovery);
   const tasks=[{role:'review',scope:'',goal:'Check the level.'}];
   const library=motionPacks[0];

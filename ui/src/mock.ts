@@ -16,7 +16,7 @@ const agents = [
     path: 'C:/Users/Developer/.minimax/bin/mcode.cmd',
     version: '0.8.8',
     acp: 'native: mcode acp',
-    auth: 'signed in',
+    auth: 'preview',
     drivable: true,
     notes: [],
   },
@@ -27,7 +27,7 @@ const agents = [
     path: 'C:/Users/Developer/.claude/local/claude.exe',
     version: '2.1.330',
     acp: 'npx @agentclientprotocol/claude-agent-acp',
-    auth: 'signed in (valid to 2027-01-12)',
+    auth: 'preview',
     drivable: true,
     notes: [],
   },
@@ -38,7 +38,7 @@ const agents = [
     path: 'C:/nvm4w/nodejs/codex.cmd',
     version: '0.177.4',
     acp: 'npx @agentclientprotocol/codex-acp',
-    auth: 'signed in',
+    auth: 'preview',
     drivable: true,
     notes: [],
   },
@@ -123,11 +123,25 @@ const REPLY =
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 import type {Job, Spec} from './specialists';
+import type {ConnectInfo} from './types';
 import {allowsCheck,policies,type Policy} from './enginePolicy.ts';
 const jobs:Job[]=[];
 const sessions = new Map<string, {model:string;effort:string;aborted:boolean}>();
 let nextJob=0;
 const decisions = new Map<string,(allowed:boolean)=>void>();
+
+// Discovery and the simulated sessions share one set of sample model IDs.
+// Looking up a catalog must never open a chat or contact the user's CLI.
+function sampleCatalog(id:string):ConnectInfo{
+  const sample=id+'-preview';
+  return {agent:id,agent_info:{name:id,version:'preview'},session_id:'',
+    models:[sample,sample+'-light'],current_model:sample,
+    settings:[{id:'effort',currentValue:'medium',options:['low','medium','high'].map(value=>({value}))}],
+    applied:[],warnings:[]};
+}
+function desktopProviders():never{
+  throw Error('Open the Ultra Studio desktop app to connect a real provider.');
+}
 
 const adapters=new Map<number,{path:string;acp:boolean}>();
 const engineModes=new Map<number,Policy>();
@@ -188,6 +202,10 @@ const handlers: Record<string, (args: any) => any> = {
   },
   detect_agents: async () => agents,
   account_status:({id})=>agents.find(a=>a.id===id)?.auth||'unknown',
+  provider_catalog:({id})=>agents.some(a=>a.id===id)?sampleCatalog(id):desktopProviders(),
+  saved_ollama:()=>null,
+  configure_ollama:desktopProviders,
+  provider_guide:desktopProviders,
   remove_projects:({ids})=>{for(const id of ids){const i=projects.findIndex(p=>p.id===id);if(i!==-1)projects.splice(i,1)}},
   probe_agent: async ({ id }: any) => ({ id, ok: true, detail: 'initialize ok (mock)' }),
   list_projects: async () => projects,
@@ -201,24 +219,16 @@ const handlers: Record<string, (args: any) => any> = {
       models:[current]};
   },
   director_connect:async({agentId,model})=>{
-    const current=model||agentId+'-preview';
+    const catalog=sampleCatalog(agentId);
+    const current=model||catalog.current_model;
     sessions.set('director',{model:current,effort:'medium',aborted:false});
-    return {agent:agentId,session_id:'director-preview',warnings:[],applied:[],settings:[],current_model:current,
-      models:[agentId+'-preview',agentId+'-preview-light']};
+    return {...catalog,session_id:'director-preview',current_model:current};
   },
   acp_connect: async ({opts})=>{
-    const model=opts.agentId+'-preview';
-    sessions.set(opts.agentId,{model,effort:'medium',aborted:false});
-    return {
-    current_model:model,
-    settings:[{id:'effort',currentValue:'medium',options:['low','medium','high'].map(value=>({value}))}],
-    agent: opts.agentId,
-    session_id: 'c0ffee12-9f3a-4b7e-8d21-mock',
-    agent_info: { name: opts.agentId, version: 'mock' },
-    models:[model,model+'-light'],
-    applied: ['permissionMode=default'],
-    warnings: [],
-  }},
+    const catalog=sampleCatalog(opts.agentId);
+    sessions.set(opts.agentId,{model:catalog.current_model!,effort:'medium',aborted:false});
+    return {...catalog,session_id:'c0ffee12-9f3a-4b7e-8d21-mock',applied:['permissionMode=default']};
+  },
   acp_prompt: async ({agentId,projectId,sessionId,text}) => {
     const session=sessions.get(agentId)!;
     if(agentId==='piece'){
@@ -293,7 +303,9 @@ const handlers: Record<string, (args: any) => any> = {
 };
 
 export function installMock() {
+  if('__TAURI__' in window||'__TAURI_INTERNALS__' in window||'__STUDIO_OS__' in window)return;
   (window as any).__TAURI__ = {
+    preview: true,
     core: {
       invoke: async (cmd: string, args: any) => {
         const h = handlers[cmd];

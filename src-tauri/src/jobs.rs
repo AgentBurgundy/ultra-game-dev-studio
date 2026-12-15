@@ -6,6 +6,12 @@ use serde_json::Value;
 use std::{collections::HashMap, path::{Path,PathBuf},sync::{Arc,Mutex}, time::{SystemTime,UNIX_EPOCH}};
 use tokio::sync::watch;
 
+// Only scheduled Unreal writers set this. Older jobs have no value and
+// scheduled retries receive the current policy when the UI rebuilds the spec.
+#[derive(Clone,Copy,Serialize,Deserialize,Debug)]
+#[serde(rename_all="lowercase")]
+pub enum UnrealBatch { Integration, Prepare }
+
 #[derive(Clone,Serialize,Deserialize,Debug)]
 pub struct Spec {
     pub project_id:i64,
@@ -17,6 +23,8 @@ pub struct Spec {
     pub prompt:String,
     pub scope:String,
     pub engine:String,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub unreal_batch:Option<UnrealBatch>,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub inputs:Vec<String>,
 }
@@ -174,10 +182,20 @@ impl Live {
         }.await;
         // Always record the worktree before honouring cancellation. Dropping a
         // spawn_blocking future would leave an untracked checkout on disk.
+        // Protect the actual checkout until the ACP process disconnects, even
+        // if cancellation drops the prompt future before the agent exits.
+        let mut batch_guards=None;
         let run=async {
             let cwd=prepared?;
             use crate::unreal::background::{self,Mode,Need};
             let native=matches!(spec.engine.as_str(),"Unity"|"Unity Web"|"Unreal"|"Roblox");
+            if spec.unreal_batch.is_some(){
+                self.activity("Checking that Unreal has released the project for batch work");
+                let reservation=checks.reserve(Path::new(&cwd))?;
+                let offline=background::batch(reservation.path()).await?;
+                batch_guards=Some((offline,reservation));
+                self.activity("Connecting without a live Unreal editor");
+            }
             let mut engine_mode=Mode::load(store,spec.project_id);
             let goal=spec.goal.to_lowercase();
             let files_only=goal.contains("files only")||goal.contains("no editor")||goal.contains("static review only");
@@ -240,7 +258,7 @@ impl Live {
                 cwd, model:spec.model.clone(),
                 effort:Some(spec.effort.clone()),permission_mode:Some(permissions.into()),context_window:None,command_override:crate::workspace::override_for(store,spec.project_id,&spec.agent)?};
             let mut unreal=None;
-            if spec.engine=="Unreal" && !isolate && !restricted && !files_only && opts.command_override.is_none()&&engine_mode!=Mode::Headless{
+            if spec.engine=="Unreal" && spec.unreal_batch.is_none() && !isolate && !restricted && !files_only && opts.command_override.is_none()&&engine_mode!=Mode::Headless{
                 let root=folder.canonicalize().map_err(|e|e.to_string())?;
                 let preferred=crate::unreal::mcp::active(&root);
                 let need=background::need(&spec.role,&spec.goal,&spec.scope);
@@ -301,6 +319,7 @@ impl Live {
             }=>unreachable!(),
         };
         let _=self.manager.disconnect().await;
+        drop(batch_guards);
         if spec.role=="review" && !isolate {
             let job=self.snapshot();
             let root=self.root.clone();
@@ -474,6 +493,9 @@ impl Hub {
         };
         let root=directory.canonicalize().map_err(|_|"Project folder is unavailable.")?;
         if spec.engine=="Auto"{spec.engine=inspect(&root).engine;}
+        if spec.unreal_batch.is_some()&&(spec.engine!="Unreal"||spec.role!="code"||trial.is_some()){
+            return Err("An Unreal batch assignment requires an Unreal code task.".into())
+        }
         let files=paths(&spec.scope)?;
         let mut active=self.0.lock().unwrap();
         store.project(spec.project_id)?;
@@ -481,6 +503,10 @@ impl Hub {
         for live in active.values(){
             let prev=live.job.lock().unwrap();
             let nested=root.starts_with(&live.root) || live.root.starts_with(&root);
+            if nested && !advisory(&prev.spec.role) && !advisory(&spec.role) &&
+                (spec.unreal_batch.is_some()||prev.spec.unreal_batch.is_some()){
+                return Err(format!("Unreal batch work needs exclusive project access. Wait for task #{} to finish, then continue the build.",prev.id));
+            }
             if nested && !advisory(&prev.spec.role) && !advisory(&spec.role)
                && (root!=live.root || overlaps(&files,&live.paths)) {
                 return Err(format!("Possible conflict with task #{}. Choose separate files or wait until it finishes.",prev.id));
@@ -637,8 +663,50 @@ pub fn inspect(root:&Path)->Profile {
 mod tests {
     use super::*;
     fn assignment()->Spec{
-        Spec{agent:"claude".into(),role:"rigging".into(),project_id:1,scope:"Art/Rigs".into(),goal:"Check poses".into(),
+        Spec{unreal_batch:None,agent:"claude".into(),role:"rigging".into(),project_id:1,scope:"Art/Rigs".into(),goal:"Check poses".into(),
             prompt:"Check the existing rigs".into(),engine:"Unity".into(),effort:"high".into(),model:Some("fable".into()),inputs:vec![]}
+    }
+    fn batch_assignment(id:i64,kind:&str)->Spec{
+        serde_json::from_value(serde_json::json!({
+            "project_id":id,"role":"code","engine":"Unreal","agent":"codex","effort":"medium",
+            "scope":"Content/Sky,Source/Sky/GameMode.cpp,Builds","goal":"Check the map and capture a screenshot",
+            "prompt":"Build and verify the current project","unreal_batch":kind
+        })).unwrap()
+    }
+    #[test]
+    fn unreal_batch_excludes_other_writers_even_with_separate_scopes(){
+        let store=Store::open(Path::new(":memory:")).unwrap();
+        let project=store.create_project("Test",env!("CARGO_MANIFEST_DIR")).unwrap();
+        let hub=Hub::default();
+        for kind in ["integration","prepare"] {
+            let batch=batch_assignment(project.id,kind);
+            let other=Spec{project_id:project.id,engine:"Unreal".into(),..assignment()};
+            let a=hub.start(&store,other.clone()).unwrap();
+            assert!(hub.start(&store,batch.clone()).is_err());
+            hub.finish(&store,&a).unwrap();
+            let b=hub.start(&store,batch).unwrap();
+            assert!(hub.start(&store,other).is_err());
+            hub.finish(&store,&b).unwrap();
+        }
+    }
+    #[tokio::test]
+    async fn unreal_batch_stops_before_connecting_while_project_check_active(){
+        let store=Store::open(Path::new(":memory:")).unwrap();
+        let project=store.create_project("Test",env!("CARGO_MANIFEST_DIR")).unwrap();
+        let hub=Hub::default();
+        let pricing=Pricing::from_json(include_str!("../pricing.json")).unwrap();
+        let checks=crate::verify::Running::default();
+        let _active=checks.reserve(Path::new(&project.path)).unwrap();
+        for kind in ["integration","prepare"] {
+            let mut spec=batch_assignment(project.id,kind);
+            // Ensure a regression can never start a real agent, even before a guard exists.
+            spec.inputs.push("../missing.png".into());
+            let run=hub.start(&store,spec).unwrap();
+            run.execute_managed(&store,&pricing,false,false,&checks).await;
+            assert_eq!(run.snapshot().status,"failed");
+            assert!(run.snapshot().activity.contains("check is already running"),"{}",run.snapshot().activity);
+            hub.finish(&store,&run).unwrap();
+        }
     }
     #[test]
     fn auto_review_is_limited_to_scoped_claude_writers(){
