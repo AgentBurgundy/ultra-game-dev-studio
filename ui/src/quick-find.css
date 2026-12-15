@@ -56,6 +56,10 @@
   padding:2px 5px;border-radius:4px;color:#dcd4ed;margin-right:2px;font:11px var(--mono);
 }
 .find-dialog footer .find-warning {color:#ffd193;margin-left:auto}
+.find-dialog .find-page {display:flex;gap:6px;margin-left:auto}
+.find-dialog .find-page button {padding:5px 9px;color:#eee9ff;background:#312943;border:1px solid #554569;border-radius:6px;font:500 12px var(--sans)}
+.find-dialog .find-page button:enabled:hover {background:#4c396c}
+.find-dialog .find-scope,.find-dialog footer {flex-wrap:wrap}
 @media(max-width:480px){
   .studio .find-dialog header {height:50px;padding:0 10px;gap:5px}
   .studio .find-dialog header input {font-size:14px}

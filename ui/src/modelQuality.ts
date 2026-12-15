@@ -5,7 +5,7 @@ const uint=(n:number)=>Number.isSafeInteger(n)&&n>=0;
 function requireData(ok:unknown,reason:string):asserts ok{
   if(!ok)throw Error(reason);
 }
-export function modelIssue(bytes:ArrayBuffer,role:string):string|undefined{
+export function modelIssue(bytes:ArrayBuffer,role:string,take?:number):string|undefined{
   try{
     const v=new DataView(bytes);
     const u32=(i:number)=>v.getUint32(i,true);
@@ -59,8 +59,12 @@ export function modelIssue(bytes:ArrayBuffer,role:string):string|undefined{
       requireData(uint(node.mesh)&&primitives?.length,'Missing mesh primitives.');
       const joints:number[]=doc.skins?.[node.skin]?.joints;
       if(skin){
-        requireData(uint(node.skin)&&Array.isArray(joints)&&joints.length&&new Set(joints).size===joints.length&&
-          joints.every(j=>nodes.has(j)),'Missing, duplicate or disconnected skin joints.');
+        requireData(uint(node.skin)&&Array.isArray(joints)&&joints.length,'No joints bound to node '+id+'.');
+        const seen=new Set<number>();
+        for(const j of joints){
+          requireData(nodes.has(j)&&!seen.has(j),'Duplicate or disconnected skin joint #'+j+'.');
+          seen.add(j);
+        }
         const inv=doc.skins[node.skin].inverseBindMatrices;
         if(inv!=null){
           const matrices=data(inv,'MAT4',[5126]);
@@ -99,8 +103,8 @@ export function modelIssue(bytes:ArrayBuffer,role:string):string|undefined{
           let sum=0;
           for(const {j,w} of sets)for(let k=0;k<4;k++){
             const joint=j.read(i,k),weight=w.read(i,k);
-            requireData(joint<joints.length,'Vertex references a joint outside its skin.');
-            requireData(weight>=0&&weight<=1,'Invalid joint weight.');
+            requireData(joint<joints.length,'Vertex '+i+' references joint '+joint+' outside its skin.');
+            requireData(weight>=0&&weight<=1,'Invalid weight for joint '+joint+' on vertex '+i+'.');
             if(weight)bound.add(joints[joint]);
             sum+=weight;
           }
@@ -115,7 +119,8 @@ export function modelIssue(bytes:ArrayBuffer,role:string):string|undefined{
     for(const id of nodes)for(const c of doc.nodes[id].children??[])parents.set(c,id);
     for(const id of bound)if(parents.has(id))bound.add(parents.get(id)!);
     let movement=false;
-    for(const clip of doc.animations??[]){
+    if(take!==undefined)requireData(doc.animations?.[take],'Missing deformation test clip.');
+    for(const clip of take===undefined?doc.animations??[]:[doc.animations[take]]){
       const targets=new Set<string>();
       for(const track of clip.channels??[]){
         const {node,path}=track.target;

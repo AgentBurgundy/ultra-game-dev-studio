@@ -1,7 +1,7 @@
 import type {Line} from './design.ts';
 import type {Assignment} from './staffing.ts';
 import type {Job} from './specialists.ts';
-import {requestedEngine,unityEngine} from './planning.ts';
+import {explicitSwitch,requestedEngine,unityEngine} from './planning.ts';
 import {blockedReason,stepName,unityPlanIssue} from './workflow.ts';
 import {unrealSourceWork} from './unrealDelivery.ts';
 
@@ -10,16 +10,21 @@ export type UnrealInstall={version:string;editor:string;uat?:string};
 // The developer's engine choice can precede "build it" by several turns.
 // Never infer it from a Director suggestion, a file path or an old plan.
 export function conversationEngine(input:string,history:Line[]){
-  const current=requestedEngine(input);
+  const current=explicitSwitch(input)?.engine||requestedEngine(input);
   if(current)return current;
   for(const line of history.slice().reverse()){
     if(line.planId)break;
     if(line.who==='you'){
-      const engine=requestedEngine(line.text);
+      const engine=explicitSwitch(line.text)?.engine||requestedEngine(line.text);
       if(engine)return engine;
     }
     if(line.newConcept)break;
   }
+}
+
+export function migrationSource(to:string,...choices:(string|undefined)[]){
+  const normal=(value?:string)=>value==='Unity Web'?'Unity':value;
+  return choices.map(normal).find(value=>value&&value!=='Auto'&&value!=='Browser'&&value!==normal(to));
 }
 
 export function engineBrief(engine:string,installations:UnrealInstall[]){

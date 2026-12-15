@@ -145,7 +145,7 @@ function desktopProviders():never{
 
 const adapters=new Map<number,{path:string;acp:boolean}>();
 const engineModes=new Map<number,Policy>();
-const autoApproval=new Set<number>();
+const autoApproval=new Map<number,number|null>();
 const modeFor=(id:number)=>engineModes.get(id)??'auto';
 const handlers: Record<string, (args: any) => any> = {
   check_studio_update: async () => null,
@@ -185,10 +185,26 @@ const handlers: Record<string, (args: any) => any> = {
   launch_latest:()=>true,
   open_game_folder:()=>true,
   list_jobs:({projectId})=>structuredClone(jobs.filter(j=>j.spec.project_id===projectId)),
+  save_build_state:({projectId,planId,expected,state})=>{
+    const job=jobs.find(j=>j.id===planId&&j.spec.project_id===projectId);
+    if(!job||((job as any).run_state?.revision??0)!==expected)throw Error('Plan changed.');
+    (job as any).run_state={revision:expected+1,state};
+    return expected+1;
+  },
+  godot_pilot:()=>{throw Error('The Godot pilot requires the desktop app.')},
+  package_unreal:()=>{throw Error('Unreal packaging requires the desktop app.')},
+  cancel_package:()=>false,
+  export_shader:()=>['example.glsl','example.json','README.md'],
+  project_provider_policy:()=>({allowed:null,endpoint:null,configured:null}),
+  set_project_provider_policy:({allowed,endpoint})=>({allowed,endpoint,configured:null}),
+  trial_storage:()=>[],
+  worker_approval_projects:()=>Array.from(autoApproval,([project_id,build_id])=>({project_id,build_id})),
+  stop_worker_approvals:()=>autoApproval.clear(),
+  worker_permission_history:()=>[],
   worker_auto_approve:({projectId})=>autoApproval.has(projectId),
-  set_worker_auto_approve:({projectId,enabled})=>{
+  set_worker_auto_approve:({projectId,enabled,buildId})=>{
     if(!projects.some(p=>p.id===projectId))throw Error('This project is no longer available.');
-    if(enabled)autoApproval.add(projectId);else autoApproval.delete(projectId);
+    if(enabled)autoApproval.set(projectId,buildId??null);else if(!buildId||autoApproval.get(projectId)===buildId)autoApproval.delete(projectId);
     return autoApproval.has(projectId);
   },
   background_approvals:({projectId})=>jobs.filter(j=>j.spec.project_id!==projectId&&!j.ended&&j.approvals.length)

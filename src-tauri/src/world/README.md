@@ -2,6 +2,8 @@
 
 This is a new export. Keep changes in your own project files so a later export can be compared safely. Layout coordinates are Y up in world units. A turn is 45 degrees around Y. The QA report estimates ground reachability, sight lines from the square and triangle counts. Test the integrated game on the target device.
 
+If a route was drawn, `settings.route.points` contains stable IDs and X/Z coordinates. Each edge links two point IDs. The square reserves in `settings.route.zones` have a center and side length. Generated lanes in `items` can have fractional turns. Spawn and objective IDs also appear in `markers`. Wire game events to these markers in your project. Jump arcs use a one-unit rise above the straight path between pad edges and approximate player clearance.
+
 ## Unity
 
 Select Tools → Ultra Worlds → WORLD_ID → Add to scene, then Play. The generated component reads Resources/WORLD_ID/world.json and creates native static meshes. Direct the Follow field at your player. Disable the demo camera and sun when the scene already provides them. Assign a compatible lit shader in the inspector for custom render pipelines. Pixel target draws a point-filtered render texture through OnGUI. For a production HUD, composite via your existing render pipeline.

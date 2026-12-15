@@ -1,6 +1,7 @@
 import catalog from './motion-packs.json' with {type:'json'};
 import {assetDraft,type Install} from './assetInstall.ts';
 import {commandText} from './commands.ts';
+import type {Proposal} from './retarget.ts';
 
 export const motionPacks=catalog;
 export type MotionPack=typeof motionPacks[number];
@@ -57,10 +58,11 @@ export function motionCommand(input:string){
   return {query,download:['download','fetch','get'].includes(command[1])};
 }
 
-export function motionDraft(pack:MotionPack,clip:string,path:string){
-  const placement='Retarget "'+clip+'" to my current character. Bind it to the matching gameplay state and check the transition in play.';
+export function motionDraft(pack:MotionPack,clip:string,path:string,proposal?:Proposal){
+  const placement='Retarget "'+clip+'" to '+(proposal?'the exact target using the proposed joint map and root mode below':'my current character')+'. Bind it to the matching gameplay state and check the transition in play.';
   return assetDraft({recipe:'motion-clip',source:'Project',path,placement},
     'Source rig · '+pack.rig+'\n'+pack.name+' by '+pack.author+' · '+pack.license+
+    (proposal?'\nLocal preview · links are [source joint, target joint]. Verify the mapping against both rest poses before baking.\n'+JSON.stringify(proposal):'')+
     '\nKeep the character mesh and original rig. Check root motion, scale, contacts and timing at normal and quarter speed.');
 }
 

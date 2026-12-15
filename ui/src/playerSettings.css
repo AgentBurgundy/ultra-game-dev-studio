@@ -1,0 +1,9 @@
+.player-settings{border:1px solid #ffffff20;border-radius:10px;padding:10px 12px;color:#c7c1d9;font-size:12px;line-height:1.5;margin:8px 0}
+.player-settings summary{cursor:pointer;color:#f0ebff;font-weight:600}
+.player-settings summary span{display:block;font-size:11px;color:#aba0cd;font-weight:500;margin-left:14px}
+.player-settings .deck-btn{width:100%;margin-top:7px}
+.player-settings output{display:block;margin-top:6px;color:#abdfd2}
+.player-settings .display-sizes{display:flex;gap:4px;flex-wrap:wrap}
+.player-settings .display-sizes span{padding:3px 5px;border-radius:4px;background:#a691fb16;color:#d5ccf7;font-size:10px;font-variant-numeric:tabular-nums}
+.game-details .player-settings .check-updates{display:flex;gap:8px;align-items:center;flex-direction:row}
+.player-settings .check-updates input{width:15px;height:15px;accent-color:#a596ff}

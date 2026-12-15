@@ -2,38 +2,60 @@ import {modelIssue} from './modelQuality.ts';
 import type {Entry} from './game';
 import type {Job} from './specialists';
 
-// Inspect Unity text clips independently of the game project. For serialized
-// binaries only recognize the envelope. Playback still needs an engine test.
+// Only supported, unweighted numeric Unity curves can prove movement offline.
+const engineCheck='Unsupported Unity curve encoding. Verify this clip in the Unity editor.';
+function numeric(text:string){
+  const parse=(v:string)=>/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(v)?Number(v):NaN;
+  if(!text.startsWith('{'))return [parse(text)];
+  const fields=text.slice(1,-1).split(',').map(v=>v.trim().split(/\s*:\s*/));
+  const axes='xyzw'.slice(0,fields.length).split('');
+  if(!text.endsWith('}')||fields.length<2||fields.length>4||fields.some(f=>f.length!==2))return [NaN];
+  return axes.map(axis=>parse(fields.find(([k])=>axis===k)?.[1]??''));
+}
 export function unityClipIssue(bytes:ArrayBuffer){
   if(bytes.byteLength<32)return 'Truncated Unity animation.';
   const view=new DataView(bytes);
   const version=view.getUint32(8);
-  if(version>=9&&version<=100){
-    const size=version>=22&&bytes.byteLength>=48?Number(view.getBigUint64(24)):view.getUint32(4);
-    if(size===bytes.byteLength)return;
-  }
+  if(version>=9&&version<=100)return engineCheck;
   const text=new TextDecoder().decode(bytes).split(/^\s*m_Events:/m,1)[0];
   if(!/^AnimationClip:\s*$/m.test(text)||!/^--- !u!74 /m.test(text))return 'Expected a Unity AnimationClip.';
-  if(!/^\s*m_(?:Rotation|CompressedRotation|Euler|Position|Scale|Float|PPtr)Curves:[ \t]*\r?\n[ \t]*-/m.test(text))
-    return 'No animation curves in this Unity clip.';
-  if(/^\s*(?:time|value|inSlope|outSlope):[^\n]*[ :](?:[+-]?\.?(?:nan|inf(?:inity)?))\b/im.test(text))
-    return 'Invalid number in a Unity curve.';
-  if(/^\s*m_CompressedRotationCurves:[ \t]*\r?\n[ \t]*-/m.test(text))return;
-  let previous=-1,first='',moves=false,haveKey=false;
+  if(/^\s*m_(?:CompressedRotation|PPtr)Curves:[ \t]*(?:\r?\n[ \t]*-|\[(?!\s*\])|\{)/m.test(text)||
+     /^\s*weightedMode:\s*[1-9]/m.test(text))return engineCheck;
+  if(!/^\s*m_(?:Rotation|Euler|Position|Scale|Float)Curves:[ \t]*\r?\n[ \t]*-/m.test(text))
+    return /^\s*m_\w+Curves:[ \t]*(?:\r?\n[ \t]*-|\[(?!\s*\])|\{)/m.test(text)?engineCheck:'No animation curves in this Unity clip.';
+  type Key={time:number;value?:number[];inSlope?:number[];outSlope?:number[]};
+  let current:Key|undefined,previous:Key|undefined,moves=false,curve=false;
   for(const line of text.split('\n')){
-    if(/^\s*(?:m_Curve:|- curve:)/.test(line)){previous=-1;first='';haveKey=false}
-    const item=line.match(/^\s*(?:- )?(time|value|inSlope|outSlope):\s*(.+?)\s*$/);
+    if(/^\s*m_\w+Curves:/.test(line))curve=/^\s*m_(?:Rotation|Euler|Position|Scale|Float)Curves:/.test(line);
+    if(!curve)continue;
+    if(/^\s*(?:m_Curve:|- curve:)/.test(line)){previous=current=undefined;continue}
+    const item=line.match(/^\s*(?:- )?(time|value|inSlope|outSlope):\s*(.*?)\s*$/);
     if(!item)continue;
-    const [,key,value]=item;
+    const [,key,raw]=item;
     if(key==='time'){
-      const at=Number(value);
-      if(!Number.isFinite(at)||at<0||at<=previous)return 'Non-increasing Unity key times.';
-      previous=at;haveKey=true;
-    }else if(haveKey&&key==='value'){
-      if(first&&first!==value)moves=true;
-      first=value;
-    }else if(haveKey&&/Slope$/.test(key)&&/[1-9]/.test(value))moves=true;
+      const time=numeric(raw)[0];
+      if(!raw||!Number.isFinite(time)||time<0||current&&time<=current.time)return 'Non-increasing Unity key times.';
+      previous=current;current={time};continue;
+    }
+    if(!current)return engineCheck;
+    const values=numeric(raw);
+    if(!values.every(Number.isFinite))return 'Invalid number in a Unity curve. Verify its encoding in Unity.';
+    current[key as 'value'|'inSlope'|'outSlope']=values;
+    if(!previous||!current.value)continue;
+    const a=previous.value,b=current.value;
+    if(!a||a.length!==b.length||previous.outSlope&&previous.outSlope.length!==b.length||
+        current.inSlope&&current.inSlope.length!==b.length)return engineCheck;
+    const dt=current.time-previous.time;
+    // Hermite tangents are derivatives. Only the slopes inside this interval
+    // can contribute. Two interior samples also catch equal opposing values.
+    for(let k=0;k<b.length;k++){
+      const d=b[k]-a[k],out=(previous.outSlope?.[k]??0)*dt,into=(current.inSlope?.[k]??0)*dt;
+      const eps=1e-6*Math.max(1,Math.abs(a[k]),Math.abs(b[k]));
+      const delta=(t:number)=>d*t*t*(3-2*t)+out*t*(t-1)**2+into*t*t*(t-1);
+      if(Math.abs(d)>eps||Math.abs(delta(.25))>eps||Math.abs(delta(.75))>eps)moves=true;
+    }
   }
+  if(!current?.value)return engineCheck;
   if(!moves)return 'No changing Unity curve values. Check the exported take.';
 }
 

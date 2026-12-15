@@ -42,3 +42,26 @@
 .worker-approval-confirm button{min-height:36px;padding-inline:15px}
 .worker-approval-confirm .worker-approval-enable{background:#ffce88;color:#2e1905;border-color:#ffce88}
 .worker-approval-confirm .worker-approval-enable:hover:not(:disabled){background:#ffe0b1;border-color:#ffe0b1}
+.studio .approval-strip>.worker-approval-manage,.studio .worker-policy .worker-approval-manage{
+  color:inherit;font-size:12px;background:transparent;border:1px solid #ffffff40;border-radius:8px;
+  height:29px;padding-inline:10px;cursor:pointer;
+}
+.studio .approval-strip>button+.worker-approval-manage{margin-left:0}
+.studio .worker-policy .worker-approval-manage{margin-top:7px;width:100%;height:auto;padding-block:7px}
+.studio .worker-approval-manage:hover{background:#ffffff17}
+.approval-scope{display:flex;flex-wrap:wrap;gap:7px 15px;font-size:13px;margin:14px 0 0;padding:0;border:0}
+.approval-scope legend{padding:0 0 6px;color:#cdb7ff}
+.approval-scope label{display:flex;align-items:center;gap:6px;cursor:pointer}
+.approval-scope input{accent-color:#ffce88;margin:0}
+.worker-approval-manager{width:min(540px,92vw);scrollbar-width:thin}
+.worker-approval-manager header button{margin-left:auto}
+.worker-approval-manager button{min-height:29px;font-size:12px;padding:5px 11px}
+.worker-grant,.history-select,.history-label,.permission-history li>div{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.worker-grant,.permission-history li{border-top:1px solid #ffffff20;padding:9px 0;overflow-wrap:anywhere}
+.worker-grant small,.permission-history small{display:block;color:#c3bdd6;font-size:12px}
+.worker-grant button,.worker-stop-all,.permission-history b{color:#ffce88}
+.worker-approval-manager .worker-stop-all{width:100%;margin-top:5px;color:#ffce88;background:#422c21;border-color:#90623d}
+.history-select{margin:20px 0 12px;font-size:13px}
+.history-select select{flex:1;min-width:0;font:inherit;padding:7px;border-radius:6px;background:#242235;color:inherit;border:1px solid #554769}
+.permission-history{list-style:none;padding:0;margin:10px 0 0;font-size:13px}
+.permission-history time{font-size:11px;color:#bfb8d3}

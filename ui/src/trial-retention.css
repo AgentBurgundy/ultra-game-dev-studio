@@ -1,0 +1,6 @@
+.studio .trial-retention{background:#ffffff06;border:1px solid #ffffff1c;border-radius:9px;padding:12px;line-height:1.5;font-size:13px}
+.studio .trial-retention ul{max-height:14vh;overflow:auto;list-style:none;margin:7px 0;padding:0;color:#dad3ec}
+.studio .trial-retention p{font-size:12px;margin:6px 0 0;color:#c4bdd8}
+.studio .trial-retention p button{margin-left:8px}
+.studio .remove-dialog .trial-retention label{display:flex;align-items:center;gap:9px;color:#fcd7b6;cursor:pointer}
+.studio .remove-dialog .trial-retention input{width:16px;height:16px;flex:0 0 16px;accent-color:#e9a6a4}

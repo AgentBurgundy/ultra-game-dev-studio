@@ -67,6 +67,20 @@
 .library-open[aria-current=true] em {color:#76dfc8}
 .project-library .library-pin[aria-pressed=true] {color:#d7baff;background:#4a336c}
 .project-library .library-pin[aria-pressed=true] path {fill:#b88cf622}
+.project-library .library-row:has(.pinned-resume) {flex-wrap:wrap}
+.project-library .pinned-resume {
+  flex:1 0 100%;display:flex;align-items:center;gap:7px;flex-wrap:wrap;
+  color:#c0b7db;padding:0 7px 8px 33px;font-size:12px;min-width:0
+}
+.studio .project-library .pinned-resume button {
+  display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;
+  border:0;color:#cfc5ef;background:#383051;padding:6px 9px;border-radius:6px;font:12px var(--sans)
+}
+.studio .project-library .pinned-resume .pin-latest {flex:1 0 100%;padding:3px 0;background:none;color:#d8cefc}
+.studio .project-library .pinned-resume .pin-review {color:#ffdca7;background:#443340}
+.studio .project-library .pinned-resume .pin-play {color:#96ebd7;background:#1b3b42}
+.studio .project-library .pinned-resume button:hover {text-decoration:underline}
+.project-library .pinned-resume [role=alert] {flex:1 0 100%;overflow-wrap:anywhere}
 .project-library .library-remove:hover,.studio .side .project-library .clear-projects:hover {color:#ffb7c3;background:#46283b}
 .library-empty {text-align:center;margin:12% auto;padding:0 18px;color:#e2d9f2}
 .library-empty strong {font-size:16px}

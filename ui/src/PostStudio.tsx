@@ -1,12 +1,15 @@
-import {useEffect, useRef, useState, type CSSProperties} from 'react';
+import {useEffect, useMemo, useRef, useState, type CSSProperties} from 'react';
 import {CopyText} from './CopyText';
 import {Icon,ICONS} from './kit';
 import {looks,parsePost,sections,serializePost,type Look} from './postStudioData';
 import {createPostRenderer} from './postStudioRender';
 import {renderSample} from './postStudioScene';
+import {call,type GameIndex} from './game';
+import {frames,frameGroup} from './captures';
+import {scopeImage,clipped,decodeCapture,type Capture,type Exposure} from './postScopes';
 import './postStudio.css';
 
-type Props={storageKey:string; initial?:string; onSavePiece:(name:string,content:string)=>void};
+type Props={storageKey:string;initial?:string;projectId?:number|null;game?:GameIndex|null;onSavePiece:(name:string,content:string)=>void};
 
 function openDraft(key:string,initial?:string){
   const original=initial===undefined?looks[0]:parsePost(initial);
@@ -28,7 +31,7 @@ const icons={
 };
 const label=(n:number,min:number)=>(min<0&&n>0?'+':'')+(min===-2?n.toFixed(2)+' EV':n+'%');
 
-export function PostStudio({storageKey,initial,onSavePiece}:Props){
+export function PostStudio({storageKey,initial,onSavePiece,projectId,game}:Props){
   const key='post-studio:'+storageKey;
   const [start]=useState(()=>openDraft(key,initial));
   const [look,setLook]=useState(start.look);
@@ -36,7 +39,17 @@ export function PostStudio({storageKey,initial,onSavePiece}:Props){
   const [previewError,setPreviewError]=useState('');
   const [compare,setCompare]=useState(false);
   const [divider,setDivider]=useState(48);
-  const [source,setSource]=useState<{name:string;image:HTMLCanvasElement}|null>(null);
+  const [captures,setCaptures]=useState<Capture[]>([]);
+  const [index,setIndex]=useState(0);
+  const [overlay,showOverlay]=useState(false);
+  const [scope,setScope]=useState<Exposure>();
+  type Result=Exposure|'failed';
+  const [results,setResults]=useState<Result[]>([]);
+  const [ratio,setRatio]=useState(16/9);
+  const mask=useRef<HTMLCanvasElement>(null);
+  const projectCaptures=useMemo(()=>frames(game??null).reverse().filter(f=>/\.(png|jpe?g|webp)$/i.test(f.path)),[game]);
+  const groups=[...new Set(projectCaptures.map(frameGroup))];
+  const source=captures[index];
   const [imageError,setImageError]=useState('');
   const [ready,setReady]=useState(false);
   const [storageIssue,setStorageIssue]=useState(false);
@@ -45,14 +58,19 @@ export function PostStudio({storageKey,initial,onSavePiece}:Props){
   const host=useRef<HTMLDivElement>(null);
   const thumbs=useRef<HTMLDivElement>(null);
   const renderer=useRef<ReturnType<typeof createPostRenderer>>();
-  const request=useRef(0);
+  const scanner=useRef<ReturnType<typeof createPostRenderer>>();
+  const thumbnails=useRef(new Map<Capture,HTMLCanvasElement>());
   const lastLook=useRef(look);
   lastLook.current=look;
   const preset=looks.find(l=>l.id===look.id)!;
   const serialized=serializePost(look);
   const update=(changes:Partial<Look['values']>)=>setLook(prev=>({...prev,values:{...prev.values,...changes}}));
   const v=look.values;
-  const ratio=source?source.image.width/source.image.height:16/9;
+  const statusAt=(i:number)=>i===index&&scope?scope:results[i];
+  const flagged=captures.map((_,i)=>i).filter(i=>{
+    const result=statusAt(i);
+    return result&&result!=='failed'&&clipped(result);
+  });
   const customized=Object.keys(v).some(k=>v[k as keyof typeof v]!==preset.values[k as keyof typeof v]);
 
   useEffect(()=>{
@@ -63,59 +81,80 @@ export function PostStudio({storageKey,initial,onSavePiece}:Props){
     }catch{setStorageIssue(true)}
   },[key,initial,serialized,warning]);
 
+  // Keep one visible context throughout a scrub, plus an offscreen context
+  // for the sequence. Never replace the current preview with a scan frame.
+  useEffect(()=>()=>{
+    renderer.current?.dispose();renderer.current=undefined;
+    scanner.current?.dispose();scanner.current=undefined;
+  },[]);
+  useEffect(()=>{setCaptures([]);setIndex(0)},[projectId]);
+  useEffect(()=>{thumbnails.current.clear()},[captures]);
   useEffect(()=>{
-    const frame=requestAnimationFrame(()=>{
+    let closed=false;
+    setReady(false);setScope(undefined);setPreviewError('');
+    const frame=requestAnimationFrame(async()=>{
       try{
-        const r=renderer.current=createPostRenderer(host.current!);
+        const input=source?await decodeCapture(source):null;
+        if(closed)return;
         const image=original.current!;
-        if(source){
-          image.width=source.image.width;
-          image.height=source.image.height;
-          image.getContext('2d')!.drawImage(source.image,0,0);
+        if(input){
+          image.width=input.width;image.height=input.height;
+          image.getContext('2d')!.drawImage(input,0,0);
         }else renderSample(image);
+        setRatio(image.width/image.height);
+        const r=renderer.current??=createPostRenderer(host.current!);
         r.setSource(image,looks,Array.from(thumbs.current!.querySelectorAll('canvas')));
         r.render(lastLook.current);
         setReady(true);
-      }catch{
-        setPreviewError('Preview unavailable. Enable WebGL 2 and reopen the studio to render the grade.');
+      }catch(e){
+        if(!closed)setPreviewError(source?'Could not open this capture. '+String(e):'Preview unavailable. Enable WebGL 2 and reopen the studio to render the grade.');
       }
     });
-    return ()=>{
-      cancelAnimationFrame(frame);
-      renderer.current?.dispose();
-      renderer.current=undefined;
-      setReady(false);
-    };
+    return ()=>{closed=true;cancelAnimationFrame(frame)};
   },[source]);
   useEffect(()=>{
-    const frame=requestAnimationFrame(()=>renderer.current?.render(look));
-    return ()=>cancelAnimationFrame(frame);
-  },[look]);
-  useEffect(()=>()=>{request.current++},[]);
-
-  async function openImage(file:File){
-    const ticket=++request.current;
-    setImageError('');
-    if(!/^image\/(png|jpeg|webp)$/.test(file.type)||file.size>25*1024*1024){
-      setImageError('Choose a PNG, JPEG or WebP up to 25 MB.');
-      return;
-    }
-    try{
-      const bitmap=await createImageBitmap(file);
+    const r=renderer.current;
+    if(!ready||!r)return;
+    const frame=requestAnimationFrame(()=>r.render(lastLook.current));
+    const stats=window.setTimeout(()=>{
+      try{setScope(scopeImage(r.canvas,overlay?mask.current!:undefined))}
+      catch{setImageError('Could not read the preview pixels.')}
+    },100);
+    return ()=>{cancelAnimationFrame(frame);clearTimeout(stats)};
+  },[ready,v,overlay]);
+  useEffect(()=>{
+    let closed=false,frame=0;
+    setResults([]);
+    if(captures.length<2)return;
+    async function next(i:number){
+      const capture=captures[i];
+      if(!capture||closed)return;
+      let result:Result='failed';
       try{
-        if(ticket!==request.current)return;
-        const image=document.createElement('canvas');
-        const scale=Math.min(1,2048/Math.max(bitmap.width,bitmap.height));
-        image.width=Math.max(1,Math.round(bitmap.width*scale));
-        image.height=Math.max(1,Math.round(bitmap.height*scale));
-        const ctx=image.getContext('2d')!;
-        ctx.fillStyle='#10101c';
-        ctx.fillRect(0,0,image.width,image.height);
-        ctx.drawImage(bitmap,0,0,image.width,image.height);
-        setPreviewError('');
-        setSource({name:file.name,image});
-      }finally{bitmap.close()}
-    }catch{if(ticket===request.current)setImageError('Could not open this image. Try another screenshot.')}
+        const image=thumbnails.current.get(capture)??await decodeCapture(capture,384);
+        if(closed)return;
+        if(thumbnails.current.size<64)thumbnails.current.set(capture,image);
+        const r=scanner.current??=createPostRenderer(document.createElement('div'));
+        r.setSource(image,[],[]);
+        r.render(lastLook.current);
+        result=scopeImage(r.canvas);
+      }catch{ /* The unreadable frame stays selectable and is never marked safe. */ }
+      if(closed)return;
+      setResults(old=>[...old,result]);
+      frame=requestAnimationFrame(()=>void next(i+1));
+    }
+    const timer=window.setTimeout(()=>void next(0),250);
+    return ()=>{closed=true;cancelAnimationFrame(frame);clearTimeout(timer)};
+  },[captures,v]);
+
+  function openImages(files:FileList|null){
+    if(!files?.length)return;
+    const sorted=Array.from(files).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
+    if(sorted.some(file=>!/^image\/(png|jpeg|webp)$/.test(file.type)||file.size>25*1024*1024)){
+      setImageError('Choose PNG, JPEG or WebP screenshots up to 25 MB each.');return;
+    }
+    setImageError('');setIndex(0);
+    setCaptures(sorted.map(file=>({name:file.name,load:async()=>file})));
   }
 
   return <section className="post-studio" data-look={look.id} aria-label="Post-processing studio">
@@ -132,19 +171,27 @@ export function PostStudio({storageKey,initial,onSavePiece}:Props){
     {storageIssue&&<div role="alert" className="post-alert">Draft storage is full. Copy the JSON before leaving.</div>}
     <div className="post-layout">
       <div className="post-main" onDragOver={e=>{e.preventDefault()}}
-        onDrop={e=>{e.preventDefault();const file=e.dataTransfer.files[0];if(file)void openImage(file)}}>
+        onDrop={e=>{e.preventDefault();openImages(e.dataTransfer.files)}}>
         <div className="post-tools">
-          <input type="file" hidden ref={imageInput} accept="image/png,image/jpeg,image/webp" onChange={e=>{
-            const file=e.target.files?.[0];
-            e.target.value='';
-            if(file)void openImage(file);
+          <input type="file" multiple hidden ref={imageInput} accept="image/png,image/jpeg,image/webp" onChange={e=>{
+            openImages(e.target.files);e.target.value='';
           }}/>
           <button className="deck-btn" title="Preview a local screenshot. Only the settings are saved." onClick={()=>imageInput.current?.click()}>
-            <Icon d="M3 4h18v16H3zM3 16l5-5 4 4 4-6 5 7M9 8h.1"/>Open image
+            <Icon d="M3 4h18v16H3zM3 16l5-5 4 4 4-6 5 7M9 8h.1"/>Open images
           </button>
+          {!!groups.length&&projectId!=null&&<select value="" aria-label="Open playtest captures" onChange={e=>{
+            const group=e.target.value;
+            setImageError('');setIndex(0);
+            setCaptures(projectCaptures.filter(f=>frameGroup(f)===group).map(f=>({
+              name:f.path,load:async()=>new Blob([await call<ArrayBuffer>('read_asset',{projectId,path:f.path})]),
+            })));
+          }}>
+            <option value="" disabled>Playtests</option>
+            {groups.map(group=><option key={group}>{group}</option>)}
+          </select>}
           <span title={source?.name}>{source?.name||'Sunset gate'}</span>
           {source?<button className="iconbtn" title="Return to sample" aria-label="Return to sample" onClick={()=>{
-            request.current++;setImageError('');setPreviewError('');setSource(null);
+            setImageError('');setIndex(0);setCaptures([]);
           }}><Icon d={ICONS.x}/></button>:<small>Sample scene</small>}
           <button className="deck-btn post-compare" aria-pressed={compare} disabled={!ready} onClick={()=>setCompare(!compare)}>
             <Icon d="M12 2v20M9 5H3v14h6M15 5h6v14h-6"/>Compare
@@ -152,9 +199,10 @@ export function PostStudio({storageKey,initial,onSavePiece}:Props){
         </div>
         {imageError&&<div className="post-alert" role="alert">{imageError}</div>}
         <div className="post-view">
-          <div className="post-frame" style={{'--ratio':ratio,'--cut':divider+'%'} as CSSProperties}>
+          <div className="post-frame" style={{'--ratio':ratio,'--cut':divider+'%',visibility:ready?'visible':'hidden'} as CSSProperties}>
             <canvas ref={original} className="post-original" aria-label="Original image"/>
             <div className="post-preview" ref={host} style={compare?{clipPath:'inset(0 0 0 var(--cut))'}:undefined}/>
+            <canvas ref={mask} aria-hidden style={{display:overlay&&scope?'block':'none',pointerEvents:'none',clipPath:compare?'inset(0 0 0 var(--cut))':undefined}}/>
             {ready&&compare&&<>
               <span className="post-before">Before</span><span className="post-after">After</span>
               <i className="post-handle" aria-hidden><Icon d="M9 8l-4 4 4 4M15 8l4 4-4 4"/></i>
@@ -164,6 +212,20 @@ export function PostStudio({storageKey,initial,onSavePiece}:Props){
           </div>
           {!ready&&<p role="status">{previewError||'Rendering preview…'}</p>}
         </div>
+        {captures.length>1&&<div className="post-sequence">
+          <label>Frame {index+1} / {captures.length}
+            <input type="range" aria-label="Playtest frame" min={1} max={captures.length} value={index+1} onChange={e=>setIndex(Number(e.target.value)-1)}/>
+          </label>
+          <button className="deck-btn" title="Jump to the next flagged frame. Sequence checks use reduced previews." disabled={!flagged.length}
+            onClick={()=>setIndex(flagged.find(i=>i>index)??flagged[0])}>{flagged.length} flagged{results.length<captures.length?' · Scanning…':''}</button>
+          {results.includes('failed')&&<button className="deck-btn" onClick={()=>setIndex(results.indexOf('failed'))}>Scan error</button>}
+          <div className="post-track">{captures.map((c,i)=>{
+            const s=statusAt(i);
+            const state=!s?'Pending':s==='failed'?'Unavailable':clipped(s)?'Clipped':'OK';
+            return <button key={i} title={c.name+' · '+state} aria-label={'Frame '+(i+1)+' · '+state} data-status={state}
+              aria-pressed={i===index} onClick={()=>setIndex(i)}/>;
+          })}</div>
+        </div>}
         <div className="post-presets">
           <div className="post-label"><strong>Presets</strong>
             {customized&&<small>Modified</small>}
@@ -181,6 +243,21 @@ export function PostStudio({storageKey,initial,onSavePiece}:Props){
         </div>
       </div>
       <div className="post-controls">
+        <div className="post-scope">
+          <div className="post-label"><strong>Luminance</strong>
+            <button className="post-reset" aria-pressed={overlay} onClick={()=>showOverlay(!overlay)}>{overlay?'Hide clipping':'Show clipping'}</button>
+          </div>
+          <svg viewBox="0 0 256 40" preserveAspectRatio="none" role="img" aria-label="Graded luminance histogram">
+            {scope?.bins.map((n,i)=>{
+              const h=Math.sqrt(n/Math.max(...scope.bins,1))*39;
+              return <rect key={i} x={i*4} y={40-h} width={3.6} height={h}/>;
+            })}
+          </svg>
+          <div title="A frame is flagged when at least 1% of graded pixels have luminance ≤ 2 or ≥ 253 on a scale of 0–255.">
+            <span>Shadows {scope?(scope.low*100).toFixed(1)+'%':'—'}</span>
+            <span>Highlights {scope?(scope.high*100).toFixed(1)+'%':'—'}</span>
+          </div>
+        </div>
         <div className="post-label"><strong>Adjustments</strong>
           <button className="post-reset" disabled={!customized} title="Restore this preset" onClick={()=>setLook({...look,values:preset.values})}>
             <Icon d={ICONS.refresh} size={14}/>Reset

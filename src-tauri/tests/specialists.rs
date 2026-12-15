@@ -19,7 +19,7 @@ async fn concurrent_specialists_keep_approvals_and_project_history_separate() {
     let pricing = Pricing::from_json(include_str!("../pricing.json")).unwrap();
     let hub = Hub::default();
     let task = |agent:&str,scope:&str| Spec{
-        unreal_batch:None,inputs:vec![],agent:agent.into(),project_id:project,role:"code".into(),model:None,
+        qa:None,unreal_batch:None,inputs:vec![],agent:agent.into(),project_id:project,role:"code".into(),model:None,
         effort:"medium".into(),goal:"Check jump".into(),prompt:"Check jump".into(),
         scope:scope.into(),engine:"Roblox".into()
     };

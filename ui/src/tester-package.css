@@ -1,0 +1,30 @@
+.tester-package {justify-content:center;width:100%;margin:3px 0}
+.studio[data-sidebar=rail] .tester-package span {display:none}
+.tester-dialog {
+  padding:0;width:min(560px,94vw);color:#f4f0ff;background:#171425;
+  border:1px solid #51466c;border-radius:16px;box-shadow:0 20px 90px #08051294;
+}
+.tester-dialog[open] {display:flex;flex-direction:column;max-height:90vh}
+.tester-dialog::backdrop {background:#090617b8;backdrop-filter:blur(6px)}
+.tester-dialog header,.tester-dialog footer {display:flex;gap:10px;align-items:center;padding:14px 20px}
+.tester-dialog header {border-bottom:1px solid #39304c;color:#cdbeff}
+.tester-dialog h2 {font-size:18px;color:#f6f4ff;flex:1;margin:0}
+.tester-dialog footer {flex-wrap:wrap;justify-content:flex-end;border-top:1px solid #39304c}
+.tester-dialog section {display:grid;gap:14px;padding:18px 20px;overflow:auto;font-size:13px;line-height:1.45}
+.tester-dialog p {margin:0;color:#c7bfd7}
+.tester-dialog p[role=alert] {color:#ffb5bb}
+.tester-dialog .tester-build,.tester-dialog .tester-saved {display:grid;gap:4px;min-width:0}
+.tester-dialog .tester-build {padding:12px 14px;background:#262039;border-radius:10px}
+.tester-dialog .tester-saved strong {color:#8fefd4}
+.tester-dialog small {color:#bfb3d2;margin-top:5px}
+.tester-dialog code {font-size:12px;color:#d6c9f2;overflow-wrap:anywhere}
+.tester-dialog summary {cursor:pointer;color:#d2bfff}
+.tester-dialog details p,.tester-dialog .tester-saved p {margin-top:9px}
+.tester-dialog ul {list-style:none;padding:0;max-height:180px;overflow:auto}
+.tester-dialog li {display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:3px}
+.tester-dialog li span {white-space:nowrap;font-size:12px;color:#aea4c6}
+.tester-dialog textarea,.tester-dialog input {
+  display:block;box-sizing:border-box;background:#110e1e;color:inherit;border:1px solid #4b4066;
+  padding:9px 10px;border-radius:8px;width:100%;margin-top:6px;font:inherit;resize:vertical
+}
+.tester-dialog :focus-visible {outline:2px solid #b89cf9;outline-offset:2px}

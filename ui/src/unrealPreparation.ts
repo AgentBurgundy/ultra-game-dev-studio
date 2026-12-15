@@ -2,7 +2,7 @@ import type {Assignment} from './staffing';
 import {unrealSourceWork} from './unrealDelivery.ts';
 
 export const preparationSlot=104;
-export type Preparation={consumer:number;owner:number;scope:string;job:number};
+export type Preparation={consumer:number;owner:number;scope:string;job:number;required?:string[]};
 const paths=(scope:string)=>scope.split(',').map(s=>s.trim().replace(/\\/g,'/').replace(/\/+$/,'')).filter(Boolean);
 
 function upstream(items:Assignment[],item:Assignment){
@@ -51,16 +51,60 @@ export function insertPreparation(items:Assignment[],saved:Preparation){
   return next;
 }
 
-export const stagingReceipt='End a successful handoff with a line starting STAGED_FILES: followed by a JSON array of 1–128 distinct project-relative Content file paths. Include the actual imported .uasset files and every required staged stream. No folders, temporary paths or virtual /Game paths. Confirm each file loads, give the verification results and identify what Gameplay should recheck. If any prerequisite or output is missing, report BLOCKED: with the exact cause instead.';
+export const stagingReceipt='Reopen every required mesh, rig and stream through the actual Unreal or runtime loader. Explain the check. On a successful load record the saved file length in bytes. End with two lines of JSON. LOADED_FILES: followed by an object mapping each successfully loaded Content path to that positive byte count, then STAGED_FILES: followed by an array of 1–128 distinct project-relative Content file paths. Include every required asset and stream. No folders, temporary paths or virtual /Game paths. An existence or size check alone is insufficient. If any prerequisite, output or load is missing, report BLOCKED: with the exact cause instead.';
+
+function validPaths(files:unknown):files is string[]{
+  return Array.isArray(files)&&files.length>0&&files.length<=128&&files.every(p=>
+    typeof p==='string'&&p.length<=1024&&/^Content\//.test(p)&&!/[\\:*?"<>|,\x00-\x1f]/.test(p)&&
+    p.split('/').every((s:string)=>!!s&&!/^[. ]|[. ]$/.test(s)&&s.length<=255)&&/\.[a-z0-9_]+$/i.test(p))&&
+    new Set(files.map(p=>p.toLowerCase())).size===files.length;
+}
+
+// Requirements must be known before the producer starts. A producer cannot
+// reduce them to the subset it managed to import or acquire a wider scope.
+export function declaredContent(reply:string):string[]{
+  const lines=reply.split(/\r?\n/).map(s=>s.trim()).filter(s=>s.startsWith('REQUIRED_CONTENT:'));
+  if(lines.length!==1)return [];
+  try{
+    const list:unknown=JSON.parse(lines[0].slice('REQUIRED_CONTENT:'.length));
+    return validPaths(list)?list:[];
+  }catch{return []}
+}
+export function requiredContent(declared:string[],extra:string,scope:string){
+  const list=[...new Set([...declared,...extra.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)])];
+  if(!validPaths(list)||!list.some(p=>/\.uasset$/i.test(p)))
+    throw Error('List the required Content files, including a .uasset, one project-relative path per line.');
+  const folders=paths(scope);
+  const outside=list.filter(p=>!folders.some(dir=>p===dir||p.startsWith(dir+'/')));
+  if(outside.length)throw Error('Required files outside approved scope — '+outside.join(', '));
+  return list;
+}
 
 export function stagedFiles(reply:string){
   const line=reply.trim().split(/\r?\n/).pop()?.trim();
   if(!line?.startsWith('STAGED_FILES:'))throw Error('Asset preparation needs a final STAGED_FILES list of imported assets and staged streams.');
   let files:unknown;
   try{files=JSON.parse(line.slice('STAGED_FILES:'.length))}catch{throw Error('Asset preparation returned an unreadable STAGED_FILES list.')}
-  if(!Array.isArray(files)||!files.length||files.length>128||
-    files.some(p=>typeof p!=='string'||!/^Content\//.test(p)||/[\\:*?"<>|\x00-\x1f]/.test(p)||p.split('/').some((s:string)=>!s||/[. ]$/.test(s)))||
-    new Set(files.map(p=>p.toLowerCase())).size!==files.length||!files.some(p=>/\.uasset$/i.test(p)))
+  if(!validPaths(files)||!files.some(p=>/\.uasset$/i.test(p)))
     throw Error('Expected distinct Content files including at least one saved Unreal asset.');
-  return files as string[];
+  return files;
+}
+
+export function stagingEvidence(reply:string,required:string[]|undefined){
+  if(!validPaths(required))throw Error('No consumer requirements were saved. Edit asset preparation and add REQUIRED_CONTENT: followed by a JSON array of the paths Gameplay needs.');
+  const files=stagedFiles(reply);
+  const missing=required.filter(path=>!files.includes(path));
+  if(missing.length)throw Error('Missing required outputs — '+missing.join(', '));
+  const lines=reply.trim().split(/\r?\n/);
+  const line=lines[lines.length-2]?.trim();
+  let loads:Record<string,unknown>={};
+  if(line?.startsWith('LOADED_FILES:')){
+    try{
+      const data=JSON.parse(line.slice('LOADED_FILES:'.length));
+      if(data&&typeof data==='object'&&!Array.isArray(data))loads=data;
+    }catch{/* Report the specific load results that were not confirmed. */}
+  }
+  const unverified=files.filter(p=>!Number.isSafeInteger(loads[p])||Number(loads[p])<=0);
+  if(unverified.length)throw Error('Load not confirmed — '+unverified.join(', ')+'. Reopen these files and include LOADED_FILES with their byte counts.');
+  return {paths:files,loadedBytes:files.map(p=>Number(loads[p]))};
 }

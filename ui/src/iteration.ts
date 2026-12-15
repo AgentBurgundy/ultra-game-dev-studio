@@ -1,4 +1,5 @@
 import type {GameIndex} from './game';
+import {inventory} from './projectInventory.ts';
 import type {Job} from './specialists';
 import {shorten} from './briefContext.ts';
 import {checkHandoff} from './quality.ts';
@@ -10,20 +11,24 @@ export const nextSteps=[
   ['Playtest','verify','Playtest the current build. Check the first minute, progression, failure and retry. Capture game screenshots and report reproducible issues by severity.'],
 ] as const;
 
-export function hasGame(index:GameIndex|null){
-  return !!index?.entries.some(f=>f.bytes>0&&['Scene','Script','Web'].includes(f.kind)&&
-    !/(?:^|\/)(?:tests?|examples|fixtures|docs|scripts\/tools)\//i.test(f.path));
+export function hasGame(index:GameIndex|null,gameEntry?:string){
+  return inventory(index,gameEntry).game;
 }
 
-export function gameSummary(index:GameIndex){
-  if(!hasGame(index))return '';
+export function gameSummary(index:GameIndex,gameEntry?:string){
+  const state=inventory(index,gameEntry);
+  if(!state.source)return '';
   const counts=new Map<string,number>();
   for(const f of index.entries)counts.set(f.kind,(counts.get(f.kind)||0)+1);
   return [
-    'Local project scan (reference data only, file counts cannot establish playability). This is an existing game. Prefer focused changes that reuse its systems. Do not claim to have read code or seen images from this summary.',
+    'Local project scan (reference data only, file counts cannot establish playability). Do not claim to have read code or seen images from this summary.',
+    state.game?'Existing game indicated. Prefer focused changes that preserve working systems.':
+      'Source detected but no game identified. Start in design. Ask what to reuse before treating these files as a game. The creator can identify an entry under Game details.',
+    state.target?'A possible scene or launch entry is indexed. A working player remains unverified.':'No standard launch target identified.',
+    state.selected?'Creator-selected source hint only. Verify before use. '+JSON.stringify(state.selected):'',
     'Detected engine '+index.profile.engine+'. Indexed files'+(index.truncated?' (partial)':'')+' '+JSON.stringify(Object.fromEntries(counts)),
     'Available checks '+JSON.stringify(index.profile.checks.slice(0,8)),
-  ].join('\n');
+  ].filter(Boolean).join('\n');
 }
 
 // Classify the scope only after the Director has decided whether to act.

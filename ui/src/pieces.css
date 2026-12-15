@@ -138,6 +138,15 @@
 .piece-confirm footer{justify-content:flex-end;margin-top:18px}
 .piece-confirm[open]{max-height:90vh;overflow:auto}
 .piece-confirm[open] footer{flex-wrap:wrap}
+.piece-import,.piece-package{justify-content:center;white-space:nowrap}
+.piece-transfer :is(summary,li){overflow-wrap:anywhere}
+.piece-transfer summary{cursor:pointer;color:#d7bfff;margin:8px 0}
+.piece-transfer details details{padding-left:12px}
+.piece-transfer pre{font:11px/1.5 var(--mono);max-height:145px;overflow:auto;background:#141322;border-radius:7px;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.piece-transfer li strong{color:#ffce93}
+.piece-grade-preview canvas{display:block;width:100%;margin-top:12px;border-radius:8px}
+.piece-swatches{display:flex;gap:3px;height:30px;margin-top:12px;border-radius:6px;overflow:hidden}
+.piece-swatches i{flex:1}
 @media(max-width:1240px){
  .piece-workspace{grid-template-columns:181px minmax(0,1fr) 233px}
  .piece-inspector,.piece-library,.piece-header{padding:13px}

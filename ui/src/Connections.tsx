@@ -3,19 +3,35 @@ import {Icon,ICONS,tintFor} from './kit';
 import {Portrait} from './pixel';
 import {call} from './game';
 import {accountLabel,builtinNames,hostTool,loginCommand,ollamaTunnel,tunnelUrl,type ProviderSetup} from './providerSetup';
-import type {ConnectInfo} from './types';
+import type {ConnectInfo,ProbeResult} from './types';
+import type {Job} from './specialists';
+import {providerProof} from './providerProof';
 import './providers.css';
 export {accountLabel} from './providerSetup';
 
 type Props={setup:ProviderSetup;catalogs:Record<string,ConnectInfo>;busy:boolean;locked:boolean;
+  project?:number|null;jobs?:Job[];channels?:Record<string,{turn?:string}>;
   current:string;currentModel?:string;choose:(id:string,model:string)=>Promise<void>};
-export function Connections({setup:s,catalogs,busy,locked,current,currentModel,choose}:Props){
+export function Connections({setup:s,catalogs,busy,locked,current,currentModel,choose,project=null,jobs=[],channels={}}:Props){
   const dialog=useRef<HTMLDialogElement>(null);
   const {details,setDetails,preview}=s;
   const [url,setUrl]=useState('');
   const [sshTarget,setSshTarget]=useState('');
   const tunnel=ollamaTunnel(sshTarget);
   const [working,setWorking]=useState(false);
+  const [test,setTest]=useState<{id:string;project:number|null;status:string;failed?:boolean}>();
+  const [replies,setReplies]=useState<Record<string,number>>({});
+  const previous=useRef<Record<string,{turn?:string}>>({});
+  useEffect(()=>{previous.current={};setReplies({})},[project]);
+  useEffect(()=>{
+    for(const [id,channel] of Object.entries(channels)){
+      if(channel.turn==='Replied'&&previous.current[id]?.turn!=='Replied'){
+        const now=Date.now();
+        setReplies(old=>({...old,[id]:now}));
+      }
+    }
+    previous.current=channels;
+  },[channels,project]);
   const [applying,setApplying]=useState('');
   const [error,setError]=useState('');
   const [copied,setCopied]=useState('');
@@ -23,7 +39,7 @@ export function Connections({setup:s,catalogs,busy,locked,current,currentModel,c
   const waiting=useRef(false);
   const rows=Object.entries(builtinNames).map(([id,name])=>({id,name,agent:s.agents.find(a=>a.id===id),link:s.links[id],info:catalogs[id]}))
     .filter(row=>!preview||row.agent);
-  const ready=rows.filter(r=>r.info).length;
+  const ready=rows.filter(r=>r.info?.models.length).length;
   const selected=rows.find(r=>r.id===current&&r.info);
   useEffect(()=>{
     if(!copied)return;
@@ -56,6 +72,16 @@ export function Connections({setup:s,catalogs,busy,locked,current,currentModel,c
     catch(e){setError(String(e))}finally{setWorking(false)}
   }
   function expand(id:string){setError('');setCopied('');setDetails(details===id?'':id)}
+  async function runTest(id:string){
+    if(working||busy||preview)return;
+    setWorking(true);
+    setTest({id,project,status:'Waiting for the provider…'});
+    try{
+      const result=await call<ProbeResult>('probe_agent',{id,projectId:project});
+      setTest({id,project,failed:!result.ok,status:result.ok?'Default CLI test completed. Test your chosen model in Direct chat.':'Test failed. Check sign-in and quota, then refresh.'});
+    }catch(e){setTest({id,project,failed:true,status:'Could not run the test. '+String(e)})}
+    finally{setWorking(false)}
+  }
   async function apply(id:string,model:string){
     if(applying||busy)return;
     setError('');setApplying(id);
@@ -71,12 +97,12 @@ export function Connections({setup:s,catalogs,busy,locked,current,currentModel,c
   const scanning=s.scanning||working||!!applying||Object.values(s.links).some(l=>l.busy);
   const help=preview?'Try sample models here. Connect real providers in the desktop app.':
     selected?selected.name+' is selected for the Director. Change its model or choose another provider.':
-    ready?'Choose a ready provider and model for the Director. You can assign others in Team models.':
+    ready?'Choose a provider and model for the Director. You can assign others in Team models.':
     scanning?'Checking installed tools, sign-in and available models on this computer.':
     'Connect one provider to start. Open a provider for installation and sign-in help.';
   return <div className="session-summary">
     <button className="account-toggle provider-toggle" aria-label="AI providers" aria-haspopup="dialog" aria-expanded={s.open} onClick={()=>s.setOpen(true)}>
-      <Icon d={ICONS.plug} size={15}/> {preview?'Demo providers':'AI providers'} <b data-ready={!preview&&ready>0}>{preview?'Preview':ready?ready+' ready':scanning?'Finding…':'Set up'}</b>
+      <Icon d={ICONS.plug} size={15}/> {preview?'Demo providers':'AI providers'} <b data-ready={!preview&&ready>0}>{preview?'Preview':ready?ready+' model list'+(ready===1?'':'s')+' ready':scanning?'Finding…':'Set up'}</b>
     </button>
     <dialog ref={dialog} className="provider-dialog" aria-labelledby="provider-title" aria-describedby="provider-help" onClose={()=>s.setOpen(false)}>
       <header><Portrait role="ninja" size={44}/><div><h2 id="provider-title">{preview?'AI providers · Browser preview':'Connect your AI'}</h2>
@@ -92,7 +118,10 @@ export function Connections({setup:s,catalogs,busy,locked,current,currentModel,c
           const missing=agent&&!agent.installed;
           const unavailable=!agent&&!s.scanning&&!preview;
           const checking=(!agent&&!unavailable)||agent?.auth==='checking'||!!link?.busy;
-          const status=preview?'Demo':info?'Ready':unavailable?'Unavailable':link?.busy?'Connecting…':missing?'Not installed':ollama&&!s.server?'No server':link?.error?'Check setup':accountLabel(agent);
+          const proof=providerProof(id,project,s.open?jobs:[],channels[id]?.turn,replies[id]);
+          const tested=test?.id===id&&test.project===project?test:undefined;
+          if(tested?.failed)proof.failure=tested.status;
+          const status=preview?'Demo':proof.failure?'Review turn':info?info.models.length?'Models listed':'Session open':unavailable?'Unavailable':link?.busy?'Connecting…':missing?'Not installed':ollama&&!s.server?'No server':link?.error?'Check setup':accountLabel(agent);
           const chosen=models[id]??(current===id?currentModel:'');
           const model=chosen&&info?.models.includes(chosen)?chosen:'';
           const setup=missing||unavailable||ollama&&!s.server||agent?.auth==='signed out'||!!link?.error;
@@ -103,14 +132,14 @@ export function Connections({setup:s,catalogs,busy,locked,current,currentModel,c
           const canConnect=!!agent&&!missing&&(!ollama||s.server)&&!info&&!checking;
           const showCommand=!preview&&!info&&!checking&&login&&(unavailable||missing||agent?.auth==='signed out'||!!link?.error||agent?.auth==='unknown');
           const subtitle=tool===name?'Command line':tool;
-          return <section key={id} data-ready={!!info} data-expanded={expanded} data-attention={!!link?.error||agent?.auth==='signed out'}>
+          return <section key={id} data-ready={!!info&&!proof.failure} data-expanded={expanded} data-attention={!!proof.failure||!!link?.error||agent?.auth==='signed out'}>
             <div className="provider-row">
               <span className="provider-initial" aria-hidden="true" style={{color:tintFor(id)}}>{name[0]}</span>
               <button className="provider-info" disabled={!!applying||working} onClick={()=>expand(id)} aria-expanded={expanded} aria-controls={expanded?panel:undefined}>
                 <strong>{name}{current===id&&info&&<em>Director</em>}</strong>
                 <small>{info?subtitle+' · '+info.models.length+(info.models.length===1?' model':' models'):subtitle}</small>
               </button>
-              <span className="provider-state" data-checking={checking&&!info&&!preview}>{!preview&&(info?<Icon d={ICONS.check} size={15}/>:<i/>)}{status}</span>
+              <span className="provider-state" data-checking={checking&&!info&&!preview}>{!preview&&(info&&!proof.failure?<Icon d={ICONS.check} size={15}/>:<i/>)}{status}</span>
               <button className="deck-btn provider-action" aria-label={action+' '+name} aria-expanded={expanded} aria-controls={expanded?panel:undefined}
                 disabled={working||!!applying}
                 onClick={()=>{
@@ -119,6 +148,19 @@ export function Connections({setup:s,catalogs,busy,locked,current,currentModel,c
                 }}>{action}</button>
             </div>
             {expanded&&<div className="provider-detail" id={panel}>
+              {!preview&&agent&&<div className="provider-proof">
+                <p>{agent.installed?'Installed · '+accountLabel(agent):'Not installed'} · {info?info.models.length+' models listed':'Model list unavailable'}</p>
+                <p>Last successful turn · {proof.last}</p>
+                {proof.failure&&<p role="alert">{proof.failure}</p>}
+                {info&&<details>
+                  <summary>Test a message · usage may cost money</summary>
+                  {['codex','mcode'].includes(id)?<>
+                    <p>Send “Reply with exactly OK.” using the CLI default model. This uses your account quota and may incur a charge.</p>
+                    <button className="deck-btn" disabled={scanning||busy} onClick={()=>void runTest(id)}>Send test message</button>
+                    {tested&&!tested.failed&&<p role="status">{tested.status}</p>}
+                  </>:<p>In Direct chat, choose {name} and your model, then send “Reply with exactly OK.” This uses your account quota and may incur a charge.</p>}
+                </details>}
+              </div>}
               {info&&<label>Director model<select aria-label={name+' Director model'} title={(model||info.current_model||'Provider default').replace(/^studio-ollama\//,'')} value={model} disabled={!!applying||working}
                 onChange={e=>setModels({...models,[id]:e.target.value})}>
                 <option value="">Provider default{info.current_model?' · '+info.current_model.replace(/^studio-ollama\//,''):''}</option>

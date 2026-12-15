@@ -2,11 +2,12 @@ import {bytes,shorten} from './briefContext.ts';
 import {planObject,type Job} from './specialists.ts';
 import {baselineContext,explicitBaselineId,selectBaseline} from './qaBaseline.ts';
 import {gameLandmarks} from './gameLandmarks.ts';
+import {producerContext} from './eventContracts.ts';
 import type {GameIndex} from './game';
 
 export type Beat={trigger:string;response:string;check:string};
 type Peer={role:string;scope:string;goal:string;integration?:boolean;prepareAssets?:boolean};
-export type ProductionContext={direction?:string;baseline?:Job;team?:Peer[]};
+export type ProductionContext={display?:import('./gameSettings').DisplayChecks;starter?:string;direction?:string;baseline?:Job;team?:Peer[];consumerGoal?:string;previous?:Job[]};
 
 // A plan's creative proposals are display data. Never use them to dispatch
 // tasks, change the engine, select tools or grant additional file access.
@@ -20,8 +21,8 @@ export function playBeats(reply:string):Beat[]{
   }catch{return []}
 }
 
-export function requestedBaseline(rows:Job[],project:number,engine:string,input:string,compare:boolean){
-  const id=explicitBaselineId(input);
+export function requestedBaseline(rows:Job[],project:number,engine:string,input:string,compare:boolean,attachedId?:number){
+  const id=attachedId??explicitBaselineId(input);
   if(!compare&&!id)return;
   const job=selectBaseline(rows,project,engine,id);
   if(id&&!job)throw Error('Playtest #'+id+' is unavailable for this project and engine. Choose a matching report or run a fresh playtest.');
@@ -42,6 +43,8 @@ export function withPlanningContext(prompt:string,index:GameIndex,project:number
   if(baseline&&selectBaseline([baseline],project,engine,baseline.id))
     add(baselineContext(baseline,'orchestrator',Math.min(2200,left())));
   add(directionData(direction));
+  add('For gameplay tuning, add slice.experiment with four short strings in the developer’s language (up to 160 characters each). Use quantity for one tunable with units, expected for its visible effect, failure for a near miss and compare for the exact A/B inputs. Base it on the current mechanic. Omit it for unrelated work.');
+  add('For shared events add slice.events as an array of up to eight objects with name, owner (project-relative file in the producing task), signature (with parameter names), units and consumers (role IDs). Mention the exact event name in every producing and consuming goal. Reuse existing declarations.');
   add(gameLandmarks(index,engine,Math.min(left(),1400)));
   return prompt;
 }
@@ -56,18 +59,14 @@ function momentGuide(role:string,beats:Beat[]){
 }
 
 export function productionSections(plan:Job,index:GameIndex,engine:string,role:string,context:ProductionContext){
-  const {direction,baseline,team}=context;
+  const {direction,baseline,team,consumerGoal,previous}=context;
   const sections=[directionData(direction)];
   if(baseline&&selectBaseline([baseline],plan.spec.project_id,engine,baseline.id))sections.push(baselineContext(baseline,role));
   if(!['branding','import','concept','narrative','storyboard'].includes(role)){
     sections.push(momentGuide(role,playBeats(plan.reply)));
   }
   if(['interface','audio','shaders','post-process','world','animation','technical-art','netcode','performance'].includes(role)){
-    // A peer can still be in flight. Its scope is a place to look for the
-    // producer, never evidence that a file exists or permission to edit it.
-    const producers=team?.filter(t=>t.role==='code'&&!t.integration&&!t.prepareAssets&&t.scope)
-      .map(t=>({scope:t.scope,goal:shorten(t.goal,150)})).filter(t=>bytes(JSON.stringify(t))<=490).slice(0,3);
-    if(producers?.length)sections.push('Planned gameplay producers (read-only context, may still be in progress). Check existing events first. If missing, use the agreed contract and give integration an exact binding.\n'+JSON.stringify(producers));
+    sections.push(producerContext(plan,role,consumerGoal,team,previous));
   }
   if(['code','world','technical-art','interface','integration','review'].includes(role))sections.push(gameLandmarks(index,engine,1050));
   return sections.filter(Boolean);

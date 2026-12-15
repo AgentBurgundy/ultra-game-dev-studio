@@ -12,7 +12,37 @@ import {jobWarning} from '../ui/src/activity.ts';
 import {hudModule,retryBrief} from '../ui/src/hudRecovery.ts';
 import {unrealSourceWork,unrealSourceIssue} from '../ui/src/unrealDelivery.ts';
 import {blockedBuild} from '../ui/src/buildReadiness.ts';
-import {preparationFor,insertPreparation,stagedFiles} from '../ui/src/unrealPreparation.ts';
+import {preparationFor,insertPreparation,stagedFiles,stagingEvidence,declaredContent,requiredContent} from '../ui/src/unrealPreparation.ts';
+import {checkSessionState,missingSessionTools,sessionResult} from '../ui/src/robloxSessionCheck.ts';
+
+test('Roblox local check needs one fresh server round, client receipt and reset',()=>{
+  const nonce='0123456789abcdef';
+  const prefix='ULTRA_PLAY_'+nonce+'_01234567-abcd-1234-abcd-0123456789ab_';
+  const emit=(...labels)=>labels.map(label=>prefix+label).join('\n');
+  assert.equal(sessionResult(nonce,emit('LOADED')).seen,1);
+  assert.equal(sessionResult(nonce,emit('LOADED','SPAWN','RESET')).seen,2);
+  const successful=emit('LOADED','SPAWN','RECEIPT','RESET');
+  assert.equal(sessionResult(nonce,successful).seen,4);
+  assert.equal(sessionResult(nonce,successful+'\n'+emit('LOADED').replace('abcd-','abcf-')).seen,1);
+  assert.equal(sessionResult('eeeeeeeeeeeeeeee',successful).seen,0);
+  assert.throws(()=>checkSessionState({structuredContent:{isPlaying:false}},'a'),/inactive/);
+  assert.throws(()=>checkSessionState({structuredContent:{studio_id:'x',isPlaying:true}},'a'),/differ/);
+  checkSessionState({structuredContent:{studio_id:'a',isPlaying:true}},'a');
+  assert.deepEqual(missingSessionTools([{name:'get_studio_state',inputSchema:{properties:{studio_id:{}}}}]),['get_console_output']);
+});
+
+test('Unreal preparation keeps the consumer contract independent of the producer receipt',()=>{
+  const paths=['Content/Game/A.uasset','Content/Game/B.uasset','Content/Game/Act.motion'];
+  const required=declaredContent('BLOCKED: Needs imports.\nREQUIRED_CONTENT: '+JSON.stringify(paths));
+  assert.deepEqual(requiredContent(required,'','Content/Game'),paths);
+  assert.throws(()=>requiredContent(required,'Content/Other/Test.uasset','Content/Game'),/scope/);
+  assert.throws(()=>stagingEvidence('STAGED_FILES: '+JSON.stringify([paths[0]]),required),/B\.uasset.*Act\.motion/);
+  const staged='STAGED_FILES: '+JSON.stringify(paths);
+  assert.throws(()=>stagingEvidence(staged,required),/Load not confirmed/);
+  assert.throws(()=>stagingEvidence(staged,undefined),/consumer/);
+  const receipt='LOADED_FILES: '+JSON.stringify(Object.fromEntries(paths.map((p,i)=>[p,i+10])))+'\n'+staged;
+  assert.deepEqual(stagingEvidence(receipt,required),{paths,loadedBytes:[10,11,12]});
+});
 
 test('Unreal preparation and final integration are batch assignments even after an Auto retry',()=>{
   const index={profile:{engine:'Unreal',markers:['Demo.uproject'],checks:[]},entries:[]};

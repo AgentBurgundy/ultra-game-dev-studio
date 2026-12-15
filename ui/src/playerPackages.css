@@ -1,0 +1,6 @@
+.player-packages{display:grid;gap:7px;margin:0 0 10px;font-size:12px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.player-packages output,.player-packages label{display:block;overflow-wrap:anywhere;color:#d3cbea;line-height:1.5}
+.player-packages select{display:block;width:100%;padding:5px 6px;margin-top:4px;font-size:12px}
+.player-packages summary{cursor:pointer;color:#beb5dc;padding:4px 0}
+.player-packages details[open]{display:grid;gap:7px}
+.studio[data-sidebar=rail] .player-packages{display:none}

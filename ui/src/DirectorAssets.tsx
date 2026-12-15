@@ -4,7 +4,9 @@ import {Icon,ICONS} from './kit';
 import {CopyText} from './CopyText';
 import {BlenderCheck} from './BlenderCheck';
 import {isMotionSource} from './motionLibraryData';
-import {captured,frames,frameGroup,runFrames,type Gallery} from './captures';
+import {annotationFor,captured,frames,frameGroup,frameRevision,runFrameGroups,type Gallery,type Annotation,type Mark} from './captures';
+import './qaReview.css';
+import {useFrameChecks} from './useFrameChecks';
 export {frames} from './captures';
 
 const Preview=lazy(()=>import('./assetpreview').then(m=>({default:m.AssetPreview})));
@@ -28,8 +30,9 @@ const filters={
 type Filter=keyof typeof filters;
 const fileSize=(e:Entry)=>e.bytes>=1048576?(e.bytes/1048576).toFixed(1)+' MB':Math.ceil(e.bytes/1024)+' KB';
 
-export function Picture({id,path}:{id:number;path:string}){
+export function Picture({id,path,mark}:{id:number;path:string;mark?:{point?:Mark;onChange:(point:Mark)=>void}}){
   const [url,setUrl]=useState('');
+  const [ratio,setRatio]=useState(0);
   useEffect(()=>{
     let closed=false,src='';
     call<ArrayBuffer>('read_asset',{projectId:id,path}).then(b=>{
@@ -37,7 +40,29 @@ export function Picture({id,path}:{id:number;path:string}){
     }).catch(()=>{if(!closed)setUrl('error')});
     return ()=>{closed=true;if(src)URL.revokeObjectURL(src)};
   },[id,path]);
-  return url==='error'?<small>Preview unavailable</small>:url?<img src={url} alt={name(path)} onError={()=>setUrl('error')}/>:<span>Loading…</span>;
+  if(url==='error')return <small>Preview unavailable</small>;
+  if(!url)return <span>Loading…</span>;
+  const img=<img src={url} alt={name(path)} onError={()=>setUrl('error')} onLoad={mark?e=>setRatio(e.currentTarget.naturalWidth/e.currentTarget.naturalHeight):undefined}/>;
+  if(!mark)return img;
+  const point=mark.point;
+  return <div className="qa-mark-area">
+    <button className="qa-mark-image" aria-label="Mark point on image. Use arrow keys to move." type="button"
+      style={{width:ratio?'min(100cqw, '+(ratio*100)+'cqh)':'100%',aspectRatio:ratio||undefined}}
+      onClick={e=>{
+        const r=e.currentTarget.getBoundingClientRect();
+        const percent=(n:number)=>Math.max(0,Math.min(100,Math.round(n*1000)/10));
+        mark.onChange({x:e.detail?percent((e.clientX-r.left)/r.width):50,y:e.detail?percent((e.clientY-r.top)/r.height):50,radius:point?.radius??5});
+      }} onKeyDown={e=>{
+        if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
+        e.stopPropagation();e.preventDefault();
+        const move=(n:number,d:number)=>Math.max(0,Math.min(100,n+d));
+        mark.onChange({x:move(point?.x??50,Number(e.key==='ArrowRight')-Number(e.key==='ArrowLeft')),
+          y:move(point?.y??50,Number(e.key==='ArrowDown')-Number(e.key==='ArrowUp')),radius:point?.radius??5});
+      }}>
+      {img}
+      {point&&<span style={{left:point.x+'%',top:point.y+'%',width:point.radius*2+'%'}}/>}
+    </button>
+  </div>;
 }
 function AudioPreview({id,path}:{id:number;path:string}){
   const [url,setUrl]=useState('');
@@ -174,58 +199,98 @@ export function ProjectFiles({id,index,refresh,mode,target,ask,openMotion}:Explo
 export function DirectorAssets({id,index,tests,testing,refresh,ask,gallery}:FileProps&{tests:boolean;testing:boolean;ask:(input:string)=>void;gallery?:Gallery}){
   const [selected,select]=useState<Entry>();
   const [pinned,pin]=useState<Entry>();
+  const [annotation,annotate]=useState<Annotation>();
   const [limit,expand]=useState(16);
   const [group,setGroup]=useState(gallery?'This playtest':'All screenshots');
   const dialog=useRef<HTMLDialogElement>(null);
   const all=useMemo(()=>frames(index),[index]);
+  const run=gallery&&runFrameGroups(all,gallery);
+  const {checks,recheck}=useFrameChecks(gallery?.job,run?.facts?.frames??[],tests);
   if(!tests)return <ProjectFiles id={id} index={index} refresh={refresh} ask={ask}/>;
   const groups=Array.from(new Set(all.map(frameGroup)));
-  const sequence=group==='All screenshots'?all:group==='This playtest'&&gallery?runFrames(all,gallery):all.filter(f=>frameGroup(f)===group);
+  const sequence=group==='All screenshots'?all:group==='This playtest'&&run?run.cited:
+    group==='Other captures'&&run?run.other:group==='Startup'&&run?run.startup:
+    group==='Plan captures'&&run?run.plan:all.filter(f=>frameGroup(f)===group);
   const position=sequence.findIndex(f=>f.path===selected?.path);
-  const comparing=pinned&&pinned.path!==selected?.path;
+  const changed=(path:string)=>run?.facts?.frames.includes(path)&&checks?.[path]!=='Unchanged';
+  const comparing=pinned&&selected&&pinned.path!==selected.path&&!changed(pinned.path)&&!changed(selected.path);
   function step(d:number){
-    if(sequence.length>1)select(sequence[(position+d+sequence.length)%sequence.length]);
+    if(!annotation&&sequence.length>1)select(sequence[(position+d+sequence.length)%sequence.length]);
   }
   return <div className="details-scroll production-files">
     <div className="file-count"><span>{testing?'Watching the playtest…':sequence.length+' screenshot'+(sequence.length===1?'':'s')}</span>
-      <button className="iconbtn" onClick={refresh} title="Refresh playtests" aria-label="Refresh playtests"><Icon d={ICONS.refresh}/></button>
+      <button className="iconbtn" onClick={()=>{recheck();refresh()}} title="Refresh playtests" aria-label="Refresh playtests"><Icon d={ICONS.refresh}/></button>
     </div>
     {(gallery||groups.length>1)&&<select value={group} aria-label="Filter screenshots by playtest" onChange={e=>{setGroup(e.target.value);expand(16)}}>
-      {gallery&&<option value="This playtest">Playtest #{gallery.task}</option>}
+      {gallery&&run&&<>
+        <option value="This playtest">Playtest #{gallery.task} · cited gameplay ({run.cited.length})</option>
+        <option value="Startup">Startup views ({run.startup.length})</option>
+        <option value="Other captures">Other task captures ({run.other.length})</option>
+        <option value="Plan captures">Plan #{gallery.plan} captures ({run.plan.length})</option>
+      </>}
       <option>All screenshots</option>
       {groups.map(g=><option key={g}>{g}</option>)}
     </select>}
     {pinned&&<div className="frame-pin">Pinned · {frameGroup(pinned)} / {name(pinned.path)}
       <button className="iconbtn" aria-label="Unpin screenshot" onClick={()=>pin(undefined)}><Icon d={ICONS.x}/></button>
     </div>}
-    {!sequence.length&&<p>{testing?'Waiting for the first game frame.':gallery&&group==='This playtest'?'No screenshots recorded for this playtest.':'No screenshots yet. The Playtester saves game frames here when it can run the game.'}</p>}
+    {!sequence.length&&<p>{testing?'Waiting for the first game frame.':gallery&&group==='This playtest'?'No cited gameplay frames in the current scan. Check other task captures or refresh.':'No screenshots in this group.'}</p>}
     {sequence.slice(0,limit).map(f=><button key={f.path} className="asset-link frame-link" title={f.path} onClick={()=>{select(f);dialog.current?.showModal()}}>
-      <Picture id={id} path={f.path}/><span>{name(f.path)}<small>{frameGroup(f)} · {fileSize(f)}</small></span>
+      <Picture id={id} path={f.path}/><span>{name(f.path)}<small>{frameGroup(f)} · {fileSize(f)}</small>
+        {changed(f.path)&&<small>{checks?.[f.path]||'Checking…'}</small>}
+        {run?.facts?.sequence?.phases.filter(p=>p.frame===f.path).map(p=><small key={p.name}>{p.name} · {p.time}{p.unit}</small>)}
+      </span>
     </button>)}
     {sequence.length>limit&&<button className="deck-btn" onClick={()=>expand(n=>n+16)}>Show more</button>}
-    <dialog ref={dialog} className="asset-dialog" aria-label="Playtest screenshots" onClose={()=>select(undefined)} onKeyDown={e=>{
+    <dialog ref={dialog} className="asset-dialog" aria-label="Playtest screenshots" onClose={()=>{select(undefined);annotate(undefined)}} onKeyDown={e=>{
       if(e.key==='ArrowLeft')step(-1);if(e.key==='ArrowRight')step(1);
     }}>
       {selected&&<div>
         <header><strong title={selected.path}>{selected.path}</strong>
-          {sequence.length>1&&<><span>{position+1} / {sequence.length}</span>
+          {!annotation&&sequence.length>1&&<><span>{position+1} / {sequence.length}</span>
             <button className="iconbtn" aria-label="Previous screenshot" onClick={()=>step(-1)}>‹</button>
             <button className="iconbtn" aria-label="Next screenshot" onClick={()=>step(1)}>›</button></>}
           <button className="iconbtn" aria-label="Close preview" onClick={()=>dialog.current?.close()}><Icon d={ICONS.x}/></button>
         </header>
         <div className="frame-compare">
-          {comparing&&pinned&&<figure><Picture key={pinned.path} id={id} path={pinned.path}/><figcaption>Pinned · {frameGroup(pinned)} / {name(pinned.path)}</figcaption></figure>}
-          <figure><Picture key={selected.path} id={id} path={selected.path}/><figcaption>{frameGroup(selected)} / {name(selected.path)}</figcaption></figure>
+          {!annotation&&comparing&&pinned&&<figure><Picture key={pinned.path} id={id} path={pinned.path}/><figcaption>Pinned · {frameGroup(pinned)} / {name(pinned.path)}</figcaption></figure>}
+          <figure><Picture key={selected.path} id={id} path={selected.path}
+            mark={annotation?{point:annotation.point,onChange:point=>annotate({...annotation,point})}:undefined}/><figcaption>{frameGroup(selected)} / {name(selected.path)}
+              {changed(selected.path)&&' · '+(checks?.[selected.path]||'Checking…')}</figcaption></figure>
         </div>
-        <footer className="frame-actions">
-          <button className="deck-btn" onClick={()=>pin(pinned?undefined:selected)}>{pinned?'Unpin':'Pin to compare'}</button>
+        {annotation?<form className="qa-annotation" onSubmit={e=>{
+          e.preventDefault();
+          if(!annotation.point||!annotation.issue.trim()||!annotation.expected.trim()||!annotation.view.trim()||!annotation.time.trim())return;
+          dialog.current?.close();
+          ask(frameRevision(selected.path,annotation,changed(selected.path)?undefined:gallery?.job));
+        }}>
+          <label>System<select value={annotation.system} onChange={e=>annotate({...annotation,system:e.target.value})}>
+            {['Gameplay','Animation','Rigging','UI','Camera','VFX','Environment','Audio'].map(s=><option key={s}>{s}</option>)}
+          </select></label>
+          <label>View<input value={annotation.view} required maxLength={90} onChange={e=>annotate({...annotation,view:e.target.value.replace(/\|/g,'')})}/></label>
+          <label>Time or frame<input placeholder="120 ms or frame 7" required maxLength={60} value={annotation.time} onChange={e=>annotate({...annotation,time:e.target.value.replace(/\|/g,'')})}/></label>
+          <label>Circle size<input type="range" min={1} max={25} value={annotation.point?.radius??5} disabled={!annotation.point}
+            onChange={e=>annotation.point&&annotate({...annotation,point:{...annotation.point,radius:Number(e.target.value)}})}/></label>
+          <label className="qa-wide">Problem<input required maxLength={240} placeholder="The foot slides after contact" value={annotation.issue} onChange={e=>annotate({...annotation,issue:e.target.value})}/></label>
+          <label className="qa-wide">Expected result<input required maxLength={240} placeholder="Keep the foot planted until push-off" value={annotation.expected} onChange={e=>annotate({...annotation,expected:e.target.value})}/></label>
+          <div className="quality-actions">
+            <span>{!annotation.point?'Click the frame to mark a point. ':''}Draft includes this frame path and mark. Review before sending.</span>
+            {run?.facts?.frames.includes(selected.path)&&!changed(selected.path)&&
+              <label className="qa-share"><input type="checkbox" checked={!!annotation.shareRoute}
+                onChange={e=>annotate({...annotation,shareRoute:e.target.checked})}/> Include build, take and inputs from #{gallery?.task}</label>}
+            <button type="button" className="deck-btn" onClick={()=>annotate(undefined)}>Cancel mark</button>
+            <button type="submit" className="deck-btn" disabled={!annotation.point}>Draft marked fix</button>
+          </div>
+        </form>:<footer className="frame-actions">
+          <button className="deck-btn" disabled={!pinned&&!!changed(selected.path)} onClick={()=>pin(pinned?undefined:selected)}>{pinned?'Unpin':'Pin to compare'}</button>
+          <button className="deck-btn" onClick={()=>annotate(annotationFor(selected.path,gallery?.job))}>Mark an issue</button>
           {pinned&&!comparing&&<span>Choose another frame or playtest to compare.</span>}
           <CopyText value={selected.path} label="Copy path"/>
           <button className="deck-btn" onClick={()=>{
             dialog.current?.close();
             ask('Fix the issue shown in the game capture at '+selected.path+'. '+(comparing&&pinned?'Compare it with '+pinned.path+'. ':'')+'Reproduce and verify in the running game. The issue is ');
           }}>Draft fix</button>
-        </footer>
+        </footer>}
       </div>}
     </dialog>
   </div>;

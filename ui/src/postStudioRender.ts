@@ -118,6 +118,7 @@ export function createPostRenderer(host:HTMLDivElement){
     canvas.dataset.ready='1';
   }
   return {
+    canvas,
     setSource(image:HTMLCanvasElement,choices:Look[],previews:HTMLCanvasElement[]){
       source=image;
       texture.image=image;

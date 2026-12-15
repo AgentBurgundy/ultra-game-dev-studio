@@ -1,8 +1,12 @@
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+#[path = "worker_records.rs"]
+mod worker_records;
+pub use worker_records::{Attempt, WorkerDecision};
 
 #[derive(Serialize, Clone, Debug)]
 pub struct Project {
@@ -25,6 +29,8 @@ pub struct ProjectTotal {
     pub name: String,
     pub turns: i64,
     pub cost_usd: f64,
+    pub unpriced_turns: i64,
+    pub missing_turns: i64,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -52,11 +58,14 @@ pub struct LedgerRow {
     pub cache_write_tokens: i64,
     pub cost_usd: f64,
     pub priced: bool,
+    pub unpriced_turns: i64,
+    pub missing_turns: i64,
 }
 
 #[derive(Serialize, Clone, Debug)]
 pub struct Ledger {
     pub rows: Vec<LedgerRow>,
+    pub attempts: Vec<Attempt>,
     pub total_turns: i64,
     pub total_input: i64,
     pub total_output: i64,
@@ -64,10 +73,12 @@ pub struct Ledger {
     pub total_cache_write: i64,
     pub total_cost_usd: f64,
     pub unpriced_turns: i64,
+    pub missing_turns: i64,
 }
 
+#[derive(Clone)]
 pub struct Store {
-    pub(crate) conn: Mutex<Connection>,
+    pub(crate) conn: Arc<Mutex<Connection>>,
 }
 
 fn now() -> i64 {
@@ -82,7 +93,7 @@ impl Store {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        let conn = Connection::open(path).map_err(|e| e.to_string())?;
+        let mut conn = Connection::open(path).map_err(|e| e.to_string())?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS projects (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -106,6 +117,7 @@ impl Store {
              );
              CREATE TABLE IF NOT EXISTS studio_ollama (id INTEGER PRIMARY KEY, settings TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS engine_mode (project_id INTEGER PRIMARY KEY, mode TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS studio_provider_policy (project_id INTEGER PRIMARY KEY, rules TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS studio_adapters (
                 project_id INTEGER PRIMARY KEY, path TEXT NOT NULL, acp INTEGER NOT NULL
              );
@@ -130,7 +142,8 @@ impl Store {
              CREATE INDEX IF NOT EXISTS usage_project_idx ON usage(project_id);",
         )
         .map_err(|e| e.to_string())?;
-        Ok(Self { conn: Mutex::new(conn) })
+        worker_records::initialize(&mut conn).map_err(|e|e.to_string())?;
+        Ok(Self { conn: Arc::new(Mutex::new(conn)) })
     }
 
     pub fn create_project(&self, name: &str, path: &str) -> Result<Project, String> {
@@ -200,7 +213,9 @@ impl Store {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT p.id, p.name, COUNT(u.id), COALESCE(SUM(COALESCE(u.cost_usd, 0)), 0)
+                "SELECT p.id, p.name, COUNT(u.id), COALESCE(SUM(u.cost_usd), 0),
+                        COUNT(*) FILTER (WHERE u.missing = 0 AND u.cost_usd IS NULL),
+                        COUNT(*) FILTER (WHERE u.missing = 1)
                  FROM projects p LEFT JOIN usage u ON u.project_id = p.id
                  GROUP BY p.id, p.name ORDER BY p.id DESC",
             )
@@ -212,6 +227,8 @@ impl Store {
                     name: r.get(1)?,
                     turns: r.get(2)?,
                     cost_usd: r.get(3)?,
+                    unpriced_turns: r.get(4)?,
+                    missing_turns: r.get(5)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -223,15 +240,19 @@ impl Store {
     }
 
     pub fn record_usage(&self, u: &UsageRecord) -> Result<(), String> {
+        self.record_turn(u, None, false)
+    }
+
+    pub(crate) fn record_turn(&self, u: &UsageRecord, job_id: Option<i64>, missing: bool) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
             "INSERT INTO usage (project_id, agent, model, input_tokens, output_tokens,
-                cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens, cost_usd, raw, created_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens, cost_usd, raw, created_at, job_id, missing)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
             params![
                 u.project_id, u.agent, u.model, u.input_tokens, u.output_tokens,
                 u.cache_read_tokens, u.cache_write_5m_tokens, u.cache_write_1h_tokens,
-                u.cost_usd, u.raw, now()
+                if missing { None } else { u.cost_usd }, u.raw, now(), job_id, missing
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -247,7 +268,8 @@ impl Store {
                         SUM(cache_read_tokens),
                         SUM(cache_write_5m_tokens + cache_write_1h_tokens),
                         SUM(COALESCE(cost_usd, 0)),
-                        SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END)
+                        COUNT(*) FILTER (WHERE cost_usd IS NULL AND missing = 0),
+                        COUNT(*) FILTER (WHERE missing = 1)
                  FROM usage WHERE project_id = ?1
                  GROUP BY agent, model ORDER BY SUM(COALESCE(cost_usd,0)) DESC",
             )
@@ -255,6 +277,7 @@ impl Store {
         let rows = stmt
             .query_map(params![project_id], |r| {
                 let unpriced: i64 = r.get(8)?;
+                let missing: i64 = r.get(9)?;
                 Ok(LedgerRow {
                     agent: r.get(0)?,
                     model: r.get(1)?,
@@ -264,12 +287,15 @@ impl Store {
                     cache_read_tokens: r.get(5)?,
                     cache_write_tokens: r.get(6)?,
                     cost_usd: r.get(7)?,
-                    priced: unpriced == 0,
+                    priced: unpriced == 0 && missing == 0,
+                    unpriced_turns: unpriced,
+                    missing_turns: missing,
                 })
             })
             .map_err(|e| e.to_string())?;
 
         let mut ledger = Ledger {
+            attempts: worker_records::attempts(&conn, project_id).map_err(|e|e.to_string())?,
             rows: Vec::new(),
             total_turns: 0,
             total_input: 0,
@@ -278,6 +304,7 @@ impl Store {
             total_cache_write: 0,
             total_cost_usd: 0.0,
             unpriced_turns: 0,
+            missing_turns: 0,
         };
         for r in rows {
             let row = r.map_err(|e| e.to_string())?;
@@ -287,9 +314,8 @@ impl Store {
             ledger.total_cache_read += row.cache_read_tokens;
             ledger.total_cache_write += row.cache_write_tokens;
             ledger.total_cost_usd += row.cost_usd;
-            if !row.priced {
-                ledger.unpriced_turns += row.turns;
-            }
+            ledger.unpriced_turns += row.unpriced_turns;
+            ledger.missing_turns += row.missing_turns;
             ledger.rows.push(row);
         }
         Ok(ledger)

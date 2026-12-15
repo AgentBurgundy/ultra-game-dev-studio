@@ -6,10 +6,11 @@ import {loadAsset,release} from './assets';
 import {inspectMotion,playback,type Asset,type Clip} from './kit';
 import {motionChecks} from './motion';
 import type {World} from './layout';
+import {mapTools,type MapTools,type MapState} from './mapTools';
 
 export type RigStats={clips:Clip[];bones:string[];issues:string[];mesh:number};
 type Props={world:World;assets:Map<string,Asset>;solo?:string;library?:string;clip:string;speed:number;pause:boolean;
-  skeleton:boolean;selected:string;onSelect:(key:string)=>void;onRig:(v:RigStats)=>void;onCosts:(v:Record<string,number>)=>void};
+  skeleton:boolean;tools:MapTools;onRig:(v:RigStats)=>void;onCosts:(v:Record<string,number>)=>void};
 export default function Viewport(props:Props){
   const {world,assets,solo,library,clip}=props;
   const canvas=useRef<HTMLCanvasElement>(null),current=useRef(props);
@@ -17,6 +18,8 @@ export default function Viewport(props:Props){
   const [error,setError]=useState(''),[loading,setLoading]=useState(true);
   const [home,setHome]=useState(0),[sheet,setSheet]=useState('');
   const pose=useRef<()=>void>();
+  const map=useRef<MapState>({focus:new T.Vector3(0,1,0),zoom:1});
+  const {mode,placing,view}=props.tools,walking=mode==='Checks'&&view.walk;
   useEffect(()=>{
     let closed=false,frame=0,cleanup=()=>{};
     const loaded=new Map<string,Awaited<ReturnType<typeof loadAsset>>>();
@@ -37,17 +40,16 @@ export default function Viewport(props:Props){
       const renderer=new T.WebGLRenderer({canvas:element,antialias:!world.camera.pixel,alpha:false,preserveDrawingBuffer:true});
       renderer.shadowMap.enabled=true;
       renderer.shadowMap.type=T.BasicShadowMap;
-      const scene=new T.Scene(),camera=new T.OrthographicCamera(),focus=new T.Vector3(0,1,0);
+      const scene=new T.Scene(),camera=new T.OrthographicCamera();
+      const navigation=solo?{focus:new T.Vector3(),zoom:1}:map.current;
       scene.background=new T.Color(solo?'#29233e':world.sky);
       const templates=new Map([...loaded].map(([id,g])=>[id,g.model.scene]));
       const kit=createWorld(T,solo?{...world,items:[],settings:{...world.settings,weather:'clear'},ambient:1}:world,templates,clone);
       scene.add(kit.root);
       let mixer:T.AnimationMixer|undefined,helper:T.SkeletonHelper|undefined,chosen:Clip|undefined;
-      let span=world.half*1.65,zoom=1;
-      const select=new T.Box3Helper(new T.Box3(),0xffdb7f);
-      scene.add(select);
+      let span=world.half*1.65;
       cleanup=()=>{
-        cancelAnimationFrame(frame);kit.dispose();helper?.dispose();select.dispose();renderer.dispose();pose.current=undefined;
+        cancelAnimationFrame(frame);kit.dispose();helper?.dispose();renderer.dispose();pose.current=undefined;
       };
       if(solo){
         const target=loaded.get(solo)!,lib=loaded.get(library||solo)!;
@@ -56,7 +58,7 @@ export default function Viewport(props:Props){
         scene.add(obj);
         const bounds=new T.Box3().setFromObject(obj);
         if(!bounds.isEmpty()){
-          bounds.getCenter(focus);span=Math.max(.5,bounds.getSize(new T.Vector3()).length()*1.28);
+          bounds.getCenter(navigation.focus);span=Math.max(.5,bounds.getSize(new T.Vector3()).length()*1.28);
         }
         const result=inspectMotion(assets.get(solo)!.piece,target.info,assets.get(library||solo)!.piece,lib.info);
         chosen=result.clips.find(c=>c.name===clip)??result.clips[0];
@@ -82,33 +84,10 @@ export default function Viewport(props:Props){
         if(target.info.bones.length){helper=new T.SkeletonHelper(obj);scene.add(helper)}
         current.current.onRig({clips:result.clips,bones:target.info.bones,mesh:target.info.tris,issues:result.warnings});
       }else current.current.onCosts(costs);
-      let drag:{x:number;y:number;startX:number;startY:number}|undefined;
-      const down=(e:PointerEvent)=>{element.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,startX:e.clientX,startY:e.clientY}};
-      const move=(e:PointerEvent)=>{
-        if(!drag)return;
-        const delta=span/element.clientHeight/zoom;
-        focus.addScaledVector(new T.Vector3(1,0,0).applyQuaternion(camera.quaternion),(drag.x-e.clientX)*delta);
-        focus.addScaledVector(camera.up,(e.clientY-drag.y)*delta);
-        drag.x=e.clientX;drag.y=e.clientY;
-      };
-      const up=(e:PointerEvent)=>{
-        const click=drag&&Math.hypot(drag.startX-e.clientX,drag.startY-e.clientY)<5;
-        drag=undefined;
-        if(!click||solo)return;
-        const rect=element.getBoundingClientRect(),ray=new T.Raycaster();
-        ray.setFromCamera(new T.Vector2((e.clientX-rect.left)*2/rect.width-1,1-(e.clientY-rect.top)*2/rect.height),camera);
-        for(const hit of ray.intersectObjects([...kit.nodes.values()],true)){
-          let n=hit.object;
-          while(n.parent&&n.parent!==kit.root)n=n.parent;
-          if(n.userData.placement?.kind!=='floor'){current.current.onSelect(n.name);return}
-        }
-        current.current.onSelect('');
-      };
-      const wheel=(e:WheelEvent)=>{e.preventDefault();zoom=T.MathUtils.clamp(zoom*Math.exp(-e.deltaY*.0015),.28,8)};
-      element.addEventListener('wheel',wheel,{passive:false});element.onpointerdown=down;element.onpointermove=move;element.onpointerup=up;element.onpointercancel=()=>{drag=undefined};
+      const tools=mapTools(element,scene,camera,world,kit.nodes,()=>current.current.tools,navigation,!!solo,span);
       const dispose=cleanup;
-      cleanup=()=>{dispose();element.removeEventListener('wheel',wheel);element.onpointerdown=element.onpointermove=element.onpointerup=element.onpointercancel=null};
-      let last=performance.now(),lastKey='';
+      cleanup=()=>{tools.dispose();dispose()};
+      let last=performance.now();
       function draw(now:number){
         const dt=Math.min(.08,(now-last)/1000);last=now;
         const w=Math.max(1,element.clientWidth),h=Math.max(1,element.clientHeight);
@@ -116,16 +95,13 @@ export default function Viewport(props:Props){
         if(element.width!==width||element.height!==height)renderer.setSize(width,height,false);
         const cfg=current.current;
         if(helper)helper.visible=cfg.skeleton;
-        const group=kit.nodes.get(cfg.selected);
-        select.visible=!!group;
-        if(group&&cfg.selected!==lastKey)select.box.setFromObject(group);
-        lastKey=cfg.selected;
         if(!cfg.pause){
           kit.tick(dt);
           if(mixer&&chosen)mixer.update(dt*playback(chosen,cfg.speed).rate);
         }
-        kit.frame(camera,width,height,focus,world.camera.turn,zoom*height/world.camera.ppu/span);
-        renderer.render(scene,camera);frame=requestAnimationFrame(draw);
+        const player=tools.frame(dt,w/h);
+        kit.frame(camera,width,height,navigation.focus,world.camera.turn,navigation.zoom*height/world.camera.ppu/span);
+        renderer.render(scene,player??camera);frame=requestAnimationFrame(draw);
       }
       draw(last);setLoading(false);
     }
@@ -133,10 +109,15 @@ export default function Viewport(props:Props){
     return ()=>{closed=true;cleanup();loaded.forEach(g=>release(g.model))};
   },[world,assets,solo,library,clip,home]);
   return <div className="uw-viewport">
-    <canvas ref={canvas} aria-label="3D world preview" style={{imageRendering:world.camera.pixel?'pixelated':'auto'}}/>
+    <canvas ref={canvas} tabIndex={0} aria-label="3D world preview" style={{imageRendering:world.camera.pixel?'pixelated':'auto',
+      cursor:!solo&&(mode==='Route'||placing)?'crosshair':undefined}}/>
     {error?<p className="uw-note" role="alert">{error}</p>:loading&&<p className="uw-note">Preparing the scene…</p>}
-    <div className="uw-hud"><button onClick={()=>setHome(h=>h+1)}>Recenter</button>
-      {solo&&pose.current&&<button onClick={()=>pose.current?.()}>Pose sheet</button>}<small>Drag to pan · Scroll to zoom</small></div>
+    <div className="uw-hud">{!walking&&<button onClick={()=>{
+      if(solo)setHome(h=>h+1);else{map.current.focus.set(0,1,0);map.current.zoom=1}
+    }}>Recenter</button>}
+      {solo&&pose.current&&<button onClick={()=>pose.current?.()}>Pose sheet</button>}
+      <small>{walking?'1.6 m estimate · WASD to walk · Drag to look':mode==='Route'?'Click to draw · Drag to pan':placing?'Click to place · Esc to stop':
+        solo||mode==='Checks'?'Drag to pan · Scroll to zoom':'Drag to move · Shift-click to group · Alt-drag to pan'}</small></div>
     {sheet&&<div className="uw-sheet"><img src={sheet} alt="Six poses sampled from this clip"/><a href={sheet} download="poses.png">Save PNG</a><button onClick={()=>setSheet('')}>Close</button></div>}
   </div>;
 }

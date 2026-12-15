@@ -4,7 +4,9 @@ import * as T from 'three';
 import {clone} from 'three/examples/jsm/utils/SkeletonUtils.js';
 import {createWorld,playMotion,fitGear} from '../src-tauri/src/world/three.mjs';
 import {piece} from '../ui/src/world/kit';
-import {generate,defaults} from '../ui/src/world/layout';
+import {generate,defaults,audit} from '../ui/src/world/layout';
+import {mapTools} from '../ui/src/world/mapTools';
+import {blankRoute,trace} from '../ui/src/world/route';
 import {loadAsset,release} from '../ui/src/world/assets';
 import {exportWorld} from '../ui/src/world/export';
 import {motionChecks} from '../ui/src/world/motion';
@@ -39,15 +41,45 @@ async function main(){
   const beats=[];
   const motion=playMotion(new T.AnimationMixer(actor),attack,meta,1,T,name=>beats.push(name));
   motion.update(.28);assert.equal(beats.length,0);motion.update(.02);assert.equal(beats[0],'impact');
-  const world=generate(defaults,new Map([...assets].map(([id,a])=>[id,a.piece])));
+  const start=trace(blankRoute,'path','',{x:2,z:13});
+  const goal=trace(start.route,'objective',start.cursor,{x:4,z:-11});
+  const {route}=trace(goal.route,'reserve','',{x:8,z:8},5);
+  const world=generate({...defaults,route},new Map([...assets].map(([id,a])=>[id,a.piece])));
   const scene=createWorld(T,world,templates,clone);
   assert.equal(scene.nodes.size,world.items.length);assert.deepEqual(scene.missing,[]);
   const camera=new T.OrthographicCamera();
   for(let k=0;k<8;k++){scene.frame(camera,800,480,new T.Vector3(),k);assert.ok(camera.matrixWorld.elements.every(Number.isFinite))}
+  const element={clientHeight:480,addEventListener(){},removeEventListener(){},focus(){},setPointerCapture(){},
+    getBoundingClientRect(){return {left:80,top:20,right:880,bottom:500,width:800,height:480}}};
+  const drops=[],setup={mode:'Layout',kit:new Map([...assets].map(([id,a])=>[id,a.piece])),grid:'Free',
+    placing:'',cursor:'',palette:{},survey:audit(world,{},true),selection:[],coverage:true,view:{walk:false},
+    place(id,at){drops.push(at)}};
+  const stage=new T.Scene();
+  stage.add(scene.root);
+  let tools=setup;
+  const controls=mapTools(element,stage,camera,world,scene.nodes,()=>tools,{focus:new T.Vector3(),zoom:1},false,32);
+  controls.frame(.02,800/480);
+  for(const point of [[-3,1],[4,0],[2,3]]){
+    const v=new T.Vector3(point[0],0,point[1]).project(camera);
+    setup.palette.current('crate_a',80+(v.x+1)*400,20+(1-v.y)*240,true);
+    const hit=drops.at(-1);
+    assert.ok(Math.hypot(point[0]-hit.x,point[1]-hit.z)<1e-6);
+  }
+  tools={...setup,mode:'Checks',view:{walk:true}};
+  const view=controls.frame(.03,800/480);
+  assert.equal(view.position.y,1.6);
+  const startZ=view.position.z;
+  element.onkeydown({type:'keydown',code:'KeyW',preventDefault(){},stopPropagation(){}});
+  controls.frame(.03,800/480);assert.ok(view.position.z<startZ);
+  controls.dispose();assert.equal(setup.palette.current,undefined);
   scene.dispose();
   global.window={__TAURI__:{core:{invoke(cmd,args){
     assert.equal(cmd,'export_world');
     const manifest=JSON.parse(args.world);
+    assert.deepEqual(manifest.settings.route,route);
+    assert.equal(manifest.markers[1].id,goal.cursor);
+    assert.ok(manifest.items.some(p=>p.key.startsWith('lane_')&&!Number.isInteger(p.turn)));
+    assert.equal(manifest.report.coverage,undefined);
     assert.equal(manifest.report.reachable,manifest.report.goals);
     assert.ok(manifest.report.triangles>1000);
     assert.ok(manifest.assets.find(a=>a.id===anim).clips.length>=47);

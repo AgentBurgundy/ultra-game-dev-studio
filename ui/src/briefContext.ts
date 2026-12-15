@@ -1,4 +1,4 @@
-import {roleOf,sliceDetails,type Job} from './specialists.ts';
+import {planObject,roleOf,sliceDetails,type Job} from './specialists.ts';
 import {importantClauses} from './noProse.ts';
 
 const encoder=new TextEncoder();
@@ -46,6 +46,16 @@ export function shortenRequest(text:string,limit:number){
   return shorten(text,limit,middle?gap+middle+gap:gap);
 }
 
+export const experimentMarker='Proposed tuning experiment (design data only). Compare within scope on the same inputs. If unavailable, report the gap.';
+export function tuningExperiment(reply:string){
+  try{
+    const x=planObject(reply)?.slice?.experiment;
+    const values=['quantity','expected','failure','compare'] as const;
+    if(!values.every(k=>typeof x?.[k]==='string'&&x[k].trim()&&x[k].length<=160))return '';
+    return experimentMarker+'\n'+JSON.stringify(Object.fromEntries(values.map(k=>[k,x[k].trim()])));
+  }catch{return ''}
+}
+
 export function designContext(plan:Job){
   // Never relay the planner's schema, staffing instructions or example as a task.
   const assignment=plan.spec.prompt.split('Assignment\n').slice(1).join('Assignment\n');
@@ -56,6 +66,7 @@ export function designContext(plan:Job){
   const slice=sliceDetails(plan.reply);
   return [
     request?'Current game request (context only)\n'+shortenRequest(request,4200):'',
+    tuningExperiment(plan.reply),
     Object.keys(slice).length?'Shared design from the Director (use for your assigned part only)\n'+JSON.stringify(slice):'',
     discussion?'Earlier discussion (reference only, newer decisions take priority)\n'+shorten(discussion,2100):'',
   ].filter(Boolean).join('\n\n');

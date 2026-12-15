@@ -1,5 +1,20 @@
 // node --experimental-strip-types --test harness/director.test.mjs
 import './director-tools.mjs';
+import './art-tools.mjs';
+import './director-amendments.test.mjs';
+import './game-settings-web.mjs';
+import './game-settings-unreal.mjs';
+import './player-delivery.test.mjs';
+import './game-settings-unity.mjs';
+import './art-trials.mjs';
+import './team-handoff.test.mjs';
+import './first-hour-cases.mjs';
+import './worker-accounts.test.mjs';
+import './qa-evidence.test.mjs';
+import './project-context.test.mjs';
+import './playtest-lab.test.mjs';
+import './routing-policy-cases.mjs';
+import './event-studio-cases.mjs';
 import './director-handoff.test.mjs';
 import './game-landmarks.test.mjs';
 import './specialist-handoffs.test.mjs';

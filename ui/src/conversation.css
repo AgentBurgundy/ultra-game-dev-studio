@@ -21,6 +21,9 @@
 .studio .director-name {min-width:0;flex:0 1 auto}
 .studio .director-name small {color:#bdb5d2;font-size:12px;display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 .studio .director-name small[data-state=attention] {color:#ffcf92}
+.director-room .review-pause {font:inherit;line-height:1.45;background:none;border:0;color:#ffcf92;padding:0;text-align:left;max-width:100%;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;vertical-align:middle}
+.director-room .review-pause:hover {text-decoration:underline}
+.director-room .director-foot:has(.review-pause) .line-hint {display:none}
 .studio .director-name small:is([data-state=connected],[data-state=working]) {color:#94e3ce}
 .studio .director-name small[data-state=connected]:before {
   content:'';display:inline-block;vertical-align:2px;margin-right:6px;

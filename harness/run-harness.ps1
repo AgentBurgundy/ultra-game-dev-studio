@@ -38,6 +38,10 @@ $repo = Split-Path -Parent $PSScriptRoot
 $ui = Join-Path $repo 'ui'
 $manifest = Join-Path $repo 'src-tauri\Cargo.toml'
 $exe = Join-Path $repo 'src-tauri\target\debug\ultra-game-dev-studio.exe'
+if ($env:CARGO_TARGET_DIR) {
+    $exe = Join-Path ([System.IO.Path]::GetFullPath($env:CARGO_TARGET_DIR)) 'debug\ultra-game-dev-studio.exe'
+    $env:UGDS_EXE = $exe
+}
 $guiScript = Join-Path $PSScriptRoot 'gui-e2e.mjs'
 
 $results = New-Object System.Collections.ArrayList

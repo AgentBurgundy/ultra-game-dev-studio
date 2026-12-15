@@ -1,4 +1,5 @@
-import type {Piece,Vec,Socket} from './kit.ts';
+import type {Piece,Socket} from './kit.ts';
+import {distance,reserved,segments,through,type Ground,type Route} from './route.ts';
 
 export const looks={
   'Isometric pixel':[32,34,5],'HD-2D':[26,48,8],'Retro pixel':[35,18,4],'Hand-drawn 2D':[90,32,0],
@@ -15,6 +16,7 @@ export const palettes={
 export const categories=['Building','Tree','Street lamp','Shrub','Landmark','Door prop'] as const;
 export type Category=typeof categories[number];
 export type Settings={seed:number;radius:number;theme:keyof typeof palettes;look:keyof typeof looks;turn:number;
+  route?:Route;
   replacements?:Partial<Record<Category,string>>;
   loadouts?:Record<string,string[]>;
   season:'summer'|'autumn'|'winter'|'spring';time:'day'|'sunset'|'night';weather:'clear'|'rain'|'snow';
@@ -61,13 +63,20 @@ export function generate(s:Settings,kit:Map<string,Piece>,edits:Edits={}){
   const places:Place[]=[],r=s.radius,half=r*8+4,span=half*2;
   const [,trim,,grass,road,light]=palettes[s.theme];
   const ground=s.weather==='snow'||s.season==='winter'?'#ccdbe8':s.season==='autumn'?'#c18b56':grass;
-  const floor=(key:string,x:number,z:number,w:number,d:number,y:number,color:string)=>{
-    places.push({key,kind:'floor',x,y,z,turn:0,w,h:.2,d,solid:false,id:'',parts:[box(0,-.1,0,w,.2,d,color)]});
+  const floor=(key:string,x:number,z:number,w:number,d:number,y:number,color:string,turn=0)=>{
+    places.push({key,kind:'floor',x,y,z,turn,w,h:.2,d,solid:false,id:'',parts:[box(0,-.1,0,w,.2,d,color)]});
   };
   floor('base',0,0,span,span,-.025,ground);
-  // Continuous lanes meet at the town square. Keep street geometry coplanar without overlap.
-  floor('avenue',0,0,5,span,0,road);
-  for(const i of [-1,1])floor('cross'+i,i*(half+2.5)/2,0,half-2.5,5,0,road);
+  const route=s.route,paths=route?segments(route):[];
+  if(route&&paths.length){
+    for(const {a,b} of paths){
+      const turn=Math.atan2(b.x-a.x,b.z-a.z)*4/Math.PI;
+      floor('lane_'+a.id+'_'+b.id,(a.x+b.x)/2,(a.z+b.z)/2,route.width,distance(a,b)+route.width,0,road,turn);
+    }
+  }else{
+    floor('avenue',0,0,5,span,0,road);
+    for(const i of [-1,1])floor('cross'+i,i*(half+2.5)/2,0,half-2.5,5,0,road);
+  }
   const put=(id:string,key:string,x:number,z:number,t=0,parent?:string)=>{
     const p=kit.get(id);
     if(p)places.push({...place(p,key,x,z,t),parent});
@@ -98,20 +107,36 @@ export function generate(s:Settings,kit:Map<string,Piece>,edits:Edits={}){
   if(market||s.replacements?.Landmark)put(resolve('Landmark','fountain_a'),'square',0,0);
   else places.push({key:'square',id:'',kind:'beacon',x:0,y:0,z:0,turn:0,solid:true,w:2,d:2,h:4.6,
     parts:[box(0,.25,0,2,.5,2,trim),box(0,2.2,0,.6,3.5,.6,light,true),box(0,4.2,0,1,.7,1,trim)]});
-  const all=new Map(places.map(p=>[p.key,p]));
+  // Reserve space after consuming the seed so drawing a path only changes nearby lots.
+  // Frozen groups have their own children in edits, independent of this seed's recipe.
+  const keepClear=route&&reserved(route,s.clearance);
+  const all=new Map(places.filter(p=>p.kind==='floor'||!(p.parent&&p.parent in edits)&&!keepClear?.(bounds(p))).map(p=>[p.key,p]));
   for(const [key,p] of Object.entries(edits))if(p)all.set(key,p);else all.delete(key);
-  const items=[...all.values()].filter(p=>!p.parent||all.has(p.parent)).map(p=>{
-    const parent=p.parent&&all.get(p.parent);
-    if(!parent||!p.socket)return p;
-    const sockets=parent.kind==='building'?facade:kit.get(parent.id)?.sockets;
-    const socket=sockets?.find(a=>a.name===p.socket);
-    return socket?snap(parent,socket,p):p;
-  });
+  const resolved=new Map<string,Place>();
+  const visiting=new Set<string>();
+  function resolveHost(p:Place):Place|undefined{
+    if(resolved.has(p.key))return resolved.get(p.key);
+    if(visiting.has(p.key))return;
+    visiting.add(p.key);
+    if(p.parent){
+      const raw=all.get(p.parent),parent=raw&&resolveHost(raw);
+      if(!parent)return;
+      const sockets=parent.kind==='building'?facade:kit.get(parent.id)?.sockets;
+      const socket=sockets?.find(a=>a.name===p.socket);
+      p=socket?snap(parent,socket,p):{...p,x:parent.x,y:parent.y,z:parent.z,turn:parent.turn};
+    }
+    resolved.set(p.key,p);
+    return p;
+  }
+  const items=[...all.values()].map(resolveHost).filter((p):p is Place=>!!p);
   const [elevation,ppu,steps]=looks[s.look];
   const sky=s.time==='day'?'#a5dfee':s.time==='sunset'?'#efab8b':'#232342';
   const ambient=s.time==='night'?.34:s.time==='sunset'?.77:1.05;
-  const markers=[{name:'Spawn',x:0,z:half-2},{name:'North gate',x:0,z:2-half},{name:'East gate',x:half-2,z:0},
-    {name:'West gate',x:2-half,z:0},{name:'Square',x:0,z:2}];
+  const start=route?.points.find(p=>p.kind==='spawn');
+  const markers=[{id:'spawn',name:'Spawn',x:start?.x??0,z:start?.z??half-2}];
+  if(!route?.points.length)markers.push({id:'north',name:'North gate',x:0,z:2-half},{id:'east',name:'East gate',x:half-2,z:0},
+    {id:'west',name:'West gate',x:2-half,z:0},{id:'square',name:'Square',x:0,z:2});
+  else for(const p of route.points)if(p.kind==='objective')markers.push({id:p.id,name:'Objective '+p.id.split('_').pop(),x:p.x,z:p.z});
   return {version:1,settings:s,half,sky,ambient,markers,items,camera:{elevation,ppu,steps,turn:s.turn,pixel:ppu<=48}};
 }
 
@@ -119,58 +144,100 @@ export function bounds(p:Place){
   const a=p.turn*Math.PI/4,c=Math.abs(Math.cos(a)),s=Math.abs(Math.sin(a));
   return {x:p.x,z:p.z,w:(p.w*c+p.d*s)/2,d:(p.d*c+p.w*s)/2};
 }
-export type Finding={level:'error'|'warning';message:string;key:string;x:number;z:number};
-export function audit(w:World,triangles:Record<string,number>={}){
+export type Finding=Ground&{level:'error'|'warning';message:string;key:string;from?:Ground;blocker?:string};
+export type Jump={from:Ground&{y:number};to:Ground&{y:number};gap:number;blocked:boolean};
+export function arc(j:Jump,t:number){
+  const {from:a,to:b}=j;
+  return {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t+4*t*(1-t),z:a.z+(b.z-a.z)*t};
+}
+export function audit(w:World,triangles:Record<string,number>={},showCoverage=false){
   const findings:Finding[]=[],solids=w.items.filter(p=>p.solid),boxes=solids.map(bounds),r=w.settings.clearance;
-  const add=(p:{x:number;z:number;key?:string},message:string,level:Finding['level']='error')=>
-    findings.push({message,level,key:p.key??'',x:p.x,z:p.z});
+  const add=(p:Ground&{key?:string},message:string,level:Finding['level']='error',from?:Ground,blocker?:string)=>
+    findings.push({message,level,key:blocker??p.key??'',x:p.x,z:p.z,from,blocker});
   const goals=[...w.markers];
   for(let i=0;i<solids.length;i++){
     const p=solids[i],a=boxes[i];
     if(Math.abs(a.x)+a.w>w.half||Math.abs(a.z)+a.d>w.half)add(p,'Outside the map');
-    if(p.door){const [x,z]=rotate(0,3,p.turn);goals.push({x:p.x+x,z:p.z+z,name:p.key+' door'})}
+    if(p.door){const [x,z]=rotate(0,3,p.turn);goals.push({x:p.x+x,z:p.z+z,id:p.key+'_door',name:p.key+' door'})}
     for(let j=0;j<i;j++){
       const q=solids[j],b=boxes[j];
       if(q.key===p.parent||p.key===q.parent||p.parent&&q.parent===p.parent)continue;
       if(q.y+q.h<=p.y||p.y+p.h<=q.y)continue;
-      if(Math.abs(a.x-b.x)<a.w+b.w-.02&&Math.abs(a.z-b.z)<a.d+b.d-.02)add(p,'Footprint intersects '+q.key);
+      if(Math.abs(a.x-b.x)<a.w+b.w-.02&&Math.abs(a.z-b.z)<a.d+b.d-.02)add(p,'Footprint intersects '+q.key,'error',undefined,p.key);
     }
   }
   const half=w.half*2,N=half*2+1,grid=new Uint8Array(N*N);
   // Inflate ground obstacles by the player's radius before flooding a half-unit grid.
   const ix=(x:number)=>Math.round(x*2)+half;
-  for(const [i,b] of boxes.entries()){
-    if(solids[i].y>1.8||solids[i].y+solids[i].h<=0)continue;
+  const walkers=boxes.flatMap((b,i)=>solids[i].y>1.8||solids[i].y+solids[i].h<=0?[]:[{b,p:solids[i]}]);
+  for(const {b} of walkers){
     for(let v=Math.max(1,Math.ceil((b.z-b.d-r)*2)+half);v<=Math.min(N-2,Math.floor((b.z+b.d+r)*2)+half);v++)
       for(let u=Math.max(1,Math.ceil((b.x-b.w-r)*2)+half);u<=Math.min(N-2,Math.floor((b.x+b.w+r)*2)+half);u++)grid[v*N+u]=1;
   }
-  const index=(g:{x:number;z:number})=>ix(g.x)+ix(g.z)*N;
+  const index=(g:Ground)=>ix(g.x)>0&&ix(g.x)<N-1&&ix(g.z)>0&&ix(g.z)<N-1?ix(g.x)+ix(g.z)*N:-1;
   const spawn=index(goals[0]),queue:number[]=[];
-  if(!grid[spawn]){queue.push(spawn);grid[spawn]=2}
+  if(spawn>=0&&!grid[spawn]){queue.push(spawn);grid[spawn]=2}
   for(let i=0;i<queue.length;i++)for(const d of [-1,1,-N,N]){
     const k=queue[i]+d;
     if(k<=N||k>=N*(N-1)||k%N===0||k%N===N-1||grid[k])continue;
     grid[k]=2;queue.push(k);
   }
-  for(const g of goals)if(grid[index(g)]!==2)add(g,'No walking route to '+g.name);
+  // Inspect the gap from the nearest cell the player can actually reach.
+  for(const g of goals)if(grid[index(g)]!==2){
+    let from:Ground=goals[0],best=Infinity;
+    for(const k of queue){
+      const point={x:(k%N-half)/2,z:(Math.floor(k/N)-half)/2};
+      const d=distance(point,g);
+      if(d<best){best=d;from=point}
+    }
+    let blocker,first=Infinity;
+    for(const {p,b} of walkers){
+      const hit=through(from,g,b,r);
+      if(hit&&hit.enter<first){first=hit.enter;blocker=p.key}
+    }
+    add(g,'No walking route to '+g.name,'error',from,blocker);
+  }
+  const lookout=goals.find(p=>p.id==='square')??goals.find(p=>p.id!=='spawn'&&!p.id.endsWith('_door'))??goals[0];
   const views=Array.from({length:8},(_,turn)=>{
     const [dx,dz]=rotate(0,1,turn),slope=Math.tan(w.camera.elevation*Math.PI/180);
     const blockedBy=solids.filter((p,i)=>{
-      const x=p.x,z=p.z-2,t=x*dx+z*dz;
+      const x=p.x-lookout.x,z=p.z-lookout.z,t=x*dx+z*dz;
       return t>0&&Math.abs(x*dz-z*dx)<Math.abs(dz)*boxes[i].w+Math.abs(dx)*boxes[i].d&&p.h+p.y>1.5+t*slope;
-    }).map(p=>p.key);
+    }).sort((a,b)=>(a.x-b.x)*dx+(a.z-b.z)*dz).map(p=>p.key);
     return {turn,blockedBy};
   });
-  if(views.every(v=>v.blockedBy.length))add(goals[4],'Square hidden from all eight directions','warning');
+  if(views.every(v=>v.blockedBy.length))add(lookout,lookout.name+' hidden from all eight directions','warning',undefined,views[w.settings.turn]?.blockedBy[0]);
   const tris=w.items.reduce((n,p)=>n+p.parts.length*12+(triangles[p.id]??0)+
     (w.settings.loadouts?.[p.id]??[]).reduce((sum,id)=>sum+(triangles[id]??0),0),0);
   if(tris>w.settings.budget)add(goals[0],'Scene exceeds the triangle budget','warning');
   // Ordered traversal pads are opt-in. Check edge-to-edge gaps, independently of the ground flood.
-  const pads=solids.filter(p=>p.kind==='jump');
+  const pads=solids.filter(p=>p.kind==='jump'),jumps:Jump[]=[];
   for(let i=1;i<pads.length;i++){
     const a=bounds(pads[i-1]),b=bounds(pads[i]);
     const gap=Math.hypot(Math.max(0,Math.abs(a.x-b.x)-a.w-b.w),Math.max(0,Math.abs(a.z-b.z)-a.d-b.d));
-    if(gap>w.settings.jump)add(pads[i],'Jump from '+pads[i-1].key+' spans '+round(gap)+' units');
+    const edge=(a:number,b:number,ar:number,br:number)=>{
+      if(Math.abs(a-b)>=ar+br)return a+Math.sign(b-a)*ar;
+      return (Math.max(a-ar,b-br)+Math.min(a+ar,b+br))/2;
+    };
+    const jump:Jump={gap:round(gap),blocked:gap>w.settings.jump,
+      from:{x:edge(a.x,b.x,a.w,b.w),z:edge(a.z,b.z,a.d,b.d),y:pads[i-1].y+pads[i-1].h},
+      to:{x:edge(b.x,a.x,b.w,a.w),z:edge(b.z,a.z,b.d,a.d),y:pads[i].y+pads[i].h}};
+    let blocker,first=Infinity;
+    for(const [k,p] of solids.entries()){
+      if(p===pads[i-1]||p===pads[i])continue;
+      const t=through(jump.from,jump.to,boxes[k],r);
+      if(!t||t.enter>=first)continue;
+      const y0=arc(jump,t.enter).y,y1=arc(jump,t.exit).y;
+      const peak=arc(jump,Math.max(t.enter,Math.min(t.exit,.5+(jump.to.y-jump.from.y)/8))).y;
+      if(Math.min(y0,y1)<p.y+p.h&&peak+1.8>p.y){blocker=p.key;first=t.enter}
+    }
+    if(jump.blocked||blocker){
+      jump.blocked=true;
+      add({...jump.to,key:pads[i].key},'Jump from '+pads[i-1].key+' spans '+jump.gap+' units'+(blocker?' · blocked by '+blocker:''),'error',jump.from,blocker);
+    }
+    jumps.push(jump);
   }
-  return {seed:w.settings.seed,findings,views,triangles:tris,reachable:goals.filter(g=>grid[index(g)]===2).length,goals:goals.length,walkableArea:queue.length/4};
+  return {seed:w.settings.seed,estimate:true,findings,views,lookout,jumps,triangles:tris,reachable:goals.filter(g=>grid[index(g)]===2).length,
+    goals:goals.length,walkableArea:queue.length/4,coverage:showCoverage?{grid,N}:undefined};
 }
+export type Survey=ReturnType<typeof audit>;

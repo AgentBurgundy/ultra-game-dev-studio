@@ -2,6 +2,7 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {call,type Draft} from './game';
 import {managedEngine,policies,visualQA,nativeBuild,type Policy} from './enginePolicy';
 import {UnrealTools} from './UnrealTools';
+import {GodotPilot} from './GodotPilot';
 import './unreal.css';
 
 interface State{
@@ -29,6 +30,7 @@ const help:Record<Engine,Record<Policy,string>>={
 
 type Props={projectId:number;draft:(d:Draft)=>void;ask?:(text:string)=>void;onMode?:(mode?:Policy)=>void};
 export function EngineControls({engine,...props}:Props&{engine:string}){
+  if(engine==='Godot')return <GodotPilot key={props.projectId} projectId={props.projectId} ask={props.ask}/>;
   const target=managedEngine(engine);
   return target?<Controls key={props.projectId+'-'+target} engine={target} {...props}/>:null;
 }

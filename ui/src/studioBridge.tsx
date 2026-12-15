@@ -1,5 +1,7 @@
 import {useState} from 'react';
 import {call} from './game';
+import {RobloxSession} from './RobloxSession';
+import {missingSessionTools} from './robloxSessionCheck';
 type Tool={name:string;description:string;inputSchema:{properties?:Record<string,{type:string;enum?:string[];description?:string}>;required?:string[]}};
 export function StudioBridge({projectId}:{projectId:number}){
  const [tools,setTools]=useState<Tool[]>([]);
@@ -36,5 +38,6 @@ export function StudioBridge({projectId}:{projectId:number}){
    </div>
    {selected&&tool!=='list_roblox_studios'&&<div className="asset-detail"><p>{selected.description}</p><details><summary>Live argument schema</summary><pre>{JSON.stringify(selected.inputSchema,null,2)}</pre></details><label>Additional arguments · JSON<input value={args} onChange={e=>setArgs(e.target.value)}/></label></div>}</>}
    {output&&<pre>{output}</pre>}{image&&<img src={image} alt="Studio capture" style={{maxWidth:'100%'}}/>}
+   {tools.length>0&&<RobloxSession key={projectId} projectId={projectId} missing={missingSessionTools(tools)}/>}
  </section>
 }

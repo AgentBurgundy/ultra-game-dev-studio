@@ -5,6 +5,7 @@ import {Icon,ICONS} from './kit';
 import {platform} from './platform';
 import type {Project} from './types';
 import './github.css';
+import {TeamPanel} from './TeamPanel';
 
 type Status={
   disabled:boolean;installed:boolean;git:boolean;login:string|null;
@@ -15,6 +16,7 @@ type Props={
   project?:Project|null;refresh?:()=>void;busy:boolean;error:string;clearError:()=>void;
   run:(action:()=>Promise<void>)=>Promise<void>;
   cloned:(folder:string,repo:string)=>Promise<void>;close:()=>void;
+  moved:(project:Project)=>void;
 };
 const loginCommand='gh auth login --hostname github.com --web';
 const book='M5 3h14v15H7a2 2 0 0 0 0 4h12M5 3v17M9 7h6M9 11h4';
@@ -33,7 +35,7 @@ function validRepo(name:string){
     && !/\/(?:aux|nul|prn|con|com\d|lpt\d)(?:\.|$)/i.test(name);
 }
 
-export function GitHub({project,refresh,busy,error,run,cloned,close,clearError}:Props){
+export function GitHub({project,refresh,busy,error,run,cloned,close,clearError,moved}:Props){
   const preview=window.__TAURI__?.preview||!window.__TAURI__?.core?.invoke;
   const projectId=project?.id??null;
   const [status,setStatus]=useState<Status>();
@@ -46,6 +48,7 @@ export function GitHub({project,refresh,busy,error,run,cloned,close,clearError}:
   const [note,setNote]=useState('');
   const [activity,setActivity]=useState('');
   const [revision,recheck]=useState(0);
+  const [team,setTeam]=useState(false);
   const [checking,setChecking]=useState(!preview);
   const [lookupError,setLookupError]=useState('');
   const search=useRef<HTMLInputElement>(null);
@@ -58,7 +61,7 @@ export function GitHub({project,refresh,busy,error,run,cloned,close,clearError}:
   useEffect(()=>{
     // Checking the account and fetching recent repositories are read-only.
     // Leave Close and Local folder available on slow or offline connections.
-    if(preview)return;
+    if(preview||team)return;
     let live=true;
     const load=async()=>{
       if(!live)return;
@@ -79,7 +82,7 @@ export function GitHub({project,refresh,busy,error,run,cloned,close,clearError}:
     };
     queueMicrotask(load);
     return ()=>{live=false};
-  },[projectId,preview,revision]);
+  },[projectId,preview,revision,team]);
   useEffect(()=>{
     function focus(){
       if(!returning.current)return;
@@ -137,7 +140,11 @@ export function GitHub({project,refresh,busy,error,run,cloned,close,clearError}:
   }
 
   return <div className="github-panel">
-    {disabled?<div className="github-disabled">
+    {project&&!preview&&<div className="github-mode" role="group" aria-label="Project collaboration">
+      <button disabled={busy} aria-pressed={!team} onClick={()=>{setTeam(false);clearError()}}>Repositories</button>
+      <button disabled={busy} aria-pressed={team} onClick={()=>{setTeam(true);clearError()}}>Team handoff</button>
+    </div>}
+    {team&&project?<TeamPanel key={project.id} project={project} moved={moved} refresh={refresh} run={run} busy={busy} clear={clearError}/>:disabled?<div className="github-disabled">
       <h3>GitHub is off in this {preview?'preview':'test session'}</h3>
       <p>Open the desktop app to connect your account, clone a repository or link a game.</p>
     </div>:<>
@@ -230,9 +237,9 @@ export function GitHub({project,refresh,busy,error,run,cloned,close,clearError}:
     </>}
     {error&&<div className="deck-error" role="alert">{error}</div>}
     <div className="deck-actions">
-      <small role="status">{progress}</small>
+      <small role="status">{team?busy?'Working…':'Local project controls':progress}</small>
       <button className="deck-btn" disabled={busy} onClick={close}>Close</button>
-      {!disabled&&ready&&<button className={'launch '+(linking?'github-link':'github-clone')}
+      {!team&&!disabled&&ready&&<button className={'launch '+(linking?'github-link':'github-clone')}
         disabled={busy||!valid||(linking?!confirmed:!parent)} onClick={submit}>
         {linking?'Link repository':'Clone & scan'}
       </button>}

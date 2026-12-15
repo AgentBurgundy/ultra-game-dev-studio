@@ -61,7 +61,7 @@ test('Unity takes must be current, readable and have changing curves',()=>{
   assert.match(check(curve.replace('time: 1','time: 0')),/Non-increasing/);
   assert.match(check(curve.replace('value: 1','value: .nan')),/Invalid/);
 });
-const report=['PASS: played the course','Build: Builds/Windows/Snow.exe','Inputs: W, Space','Loop: jump to the second roof, bell rings','Retry: fell and respawned at the flag','Feel: noisy cue obscures takeoff','Next: compare a softer beep','Captures: a.png b.png c.png','Motion: contact on frame 14, recovery 24','Art: blue scarf visible in silhouette'].join('\n');
+const report=['PASS: played the course','Build: Builds/Windows/Snow.exe','Inputs: W, Space','Loop: jump to the second roof, bell rings','Retry: fell and respawned at the flag','Feel: noisy cue obscures takeoff','Next: compare a softer beep','Captures: a.png b.png c.png','Motion: jump @ take-1 | load 0f a.png | contact 14f b.png | recovery 24f c.png','Normal: responded on press','Quarter: both feet landed together','Art: blue scarf visible in silhouette'].join('\n');
 const review={id:11,spec:{role:'review',prompt:motionCheck+'\n'+artCheck+'\nUnity target selected by Studio: "Builds/Windows/Snow.exe"'},evidence:['a','b','c'].map(f=>'Playtests/Captures/task-11/'+f+'.png'),reply:report,status:'review'};
 test('A pass needs an observed loop, retry, exact player, relevant checks and fresh task evidence',()=>{
   assert.equal(jobLabel(review),'QA passed');

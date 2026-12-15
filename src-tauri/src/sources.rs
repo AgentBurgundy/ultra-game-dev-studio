@@ -9,7 +9,7 @@ pub(crate) fn eligible(name: &str) -> bool {
 
 pub(crate) fn source(path: &Path) -> bool {
     matches!(path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase().as_str(),
-        "lua"|"luau"|"cs"|"js"|"jsx"|"ts"|"tsx"|"mjs"|"glsl"|"vert"|"frag"|"shader"|"hlsl"|"wgsl"|"rs"|"h"|"cpp"|"ush"|"usf")
+        "lua"|"luau"|"gd"|"cs"|"js"|"jsx"|"ts"|"tsx"|"mjs"|"glsl"|"vert"|"frag"|"shader"|"hlsl"|"wgsl"|"rs"|"h"|"cpp"|"ush"|"usf")
 }
 
 // Only the two project-relative handoffs produced by the scene team are

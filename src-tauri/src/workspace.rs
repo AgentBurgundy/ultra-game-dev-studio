@@ -37,16 +37,52 @@ fn index_kind(path:&Path)->Option<&'static str> {
 }
 
 #[derive(Serialize)]
-pub struct Entry {path:String,bytes:u64,modified:Option<u64>,kind:&'static str,links:Vec<String>}
+pub struct Entry {
+    path:String,bytes:u64,modified:Option<u64>,kind:&'static str,links:Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    test_declaration:Option<bool>,
+}
 #[derive(Serialize)]
 pub struct Index {pub profile:jobs::Profile,entries:Vec<Entry>,truncated:bool,git:bool,analysed:usize}
 
+// A best-effort map hint only. Reuse the bounded source read and return a
+// flag, never source text. A declaration does not mean a check ran or passed.
+fn declares_tests(source:&str)->bool{
+    source.lines().take(4000).any(|line|{
+        let line=line.trim_start();
+        ["#[test]","#[tokio::test]","[Test]","[UnityTest]","[TestCase(","[Fact]","[Theory]",
+         "IMPLEMENT_SIMPLE_AUTOMATION_TEST(","IMPLEMENT_COMPLEX_AUTOMATION_TEST("]
+            .iter().any(|&marker|line.starts_with(marker))||
+        ["test(","it(","describe(","Deno.test(","QUnit.test("].iter().any(|&marker|
+            line.strip_prefix(marker).is_some_and(|args|args.trim_start().starts_with(['"', '\'', '`'])))
+    })
+}
+
+#[test]
+fn declaration_hint_ignores_save_code_and_comments(){
+    for source in ["const latestSave = 1;","// test('save', fn)","const example = \"[Test]\";","test(player)"]{
+        assert!(!declares_tests(source));
+    }
+    for source in ["  it('retries', fn)","test(\"save\", fn)","[UnityTest]","IMPLEMENT_SIMPLE_AUTOMATION_TEST(Replay, ...)", "#[test]"]{
+        assert!(declares_tests(source));
+    }
+}
+
 // Deliberately conservative. Only resolve a reference when a stem is unique.
-fn references(source:&str, names:&HashMap<String,Option<usize>>, own:usize) -> BTreeSet<usize>{
+fn references(source:&str, names:&HashMap<String,Option<usize>>, scenes:&HashMap<String,Option<usize>>, own:usize) -> BTreeSet<usize>{
     let mut links=BTreeSet::new();
     for l in source.lines().take(4000) {
         let l=l.trim();
         if l.starts_with("//")||l.starts_with("--"){continue;}
+        // Only count a literal scene name on a load call. These are hints
+        // for the map and import order, never proof of a working route.
+        if !scenes.is_empty()&&["LoadScene(","LoadSceneAsync(","OpenLevel(","change_scene_to_file("].iter().any(|&call|l.contains(call)){
+            if let Some(path)=l.split('"').nth(1){
+                let name=path.rsplit('/').next().unwrap_or_default().split('.').next().unwrap_or_default();
+                if let Some(Some(other))=scenes.get(name){links.insert(*other);}
+            }
+            if links.len()>=24 {break;}
+        }
         if !(l.contains("require(")||l.contains("import ")||l.contains(" from ")||l.contains("GetComponent<")||l.contains("AddComponent<")){continue;}
         for word in l.split(|c:char|!c.is_alphanumeric()&&c!='_') {
             if let Some(Some(other))=names.get(word) {
@@ -58,20 +94,33 @@ fn references(source:&str, names:&HashMap<String,Option<usize>>, own:usize) -> B
     links
 }
 
+#[test]
+fn unique_referenced_scenes_reach_import_ranking(){
+    let scenes=HashMap::from([("Main".into(),Some(1)),("Intro".into(),None)]);
+    let script=r#"SceneManager.LoadScene("Intro");
+        UGameplayStatics::OpenLevel(GetWorld(), TEXT("/Game/Maps/Main"));"#;
+    assert_eq!(references(script,&HashMap::new(),&scenes,0),BTreeSet::from([1]));
+}
+
 pub fn index(root:&Path)->Result<Index,String>{
     if !root.is_absolute() || !root.is_dir() || root.parent().is_none(){return Err("Choose the game folder, not a drive or file.".into());}
     let (list,truncated)=sources::scan_with(root,index_kind)?;
     let mut entries:Vec<_>=list.into_iter().filter_map(|(path,bytes,modified)|{
         let kind=index_kind(Path::new(&path))?;
-        Some(Entry{path,bytes,modified,kind,links:vec![]})
+        Some(Entry{path,bytes,modified,kind,links:vec![],test_declaration:None})
     }).collect();
     let mut profile=jobs::inspect(root);
     if profile.engine=="Auto" && entries.iter().any(|e|e.path.ends_with(".rbxl")||e.path.ends_with(".rbxlx")){profile.engine="Roblox".into();}
     let mut names=HashMap::new();
-    for (i,e) in entries.iter().enumerate().filter(|(_,e)|e.kind=="Script"){
+    let mut scenes=HashMap::new();
+    for (i,e) in entries.iter().enumerate().filter(|(_,e)|matches!(e.kind,"Script"|"Scene")){
         if let Some(stem)=Path::new(&e.path).file_stem().and_then(|s|s.to_str()){
-            let name=stem.trim_end_matches(".client").trim_end_matches(".server");
-            names.entry(name.to_owned()).and_modify(|id|*id=None).or_insert(Some(i));
+            if e.kind=="Script"{
+                let name=stem.trim_end_matches(".client").trim_end_matches(".server");
+                names.entry(name.to_owned()).and_modify(|id|*id=None).or_insert(Some(i));
+            }else if matches!(e.path.rsplit('.').next(),Some("unity"|"umap"|"tscn")){
+                scenes.entry(stem.to_owned()).and_modify(|id|*id=None).or_insert(Some(i));
+            }
         }
     }
     let mut remaining=8_000_000;
@@ -83,8 +132,10 @@ pub fn index(root:&Path)->Result<Index,String>{
         if let Ok(source)=sources::read(root,&e.path){
             remaining-=e.bytes;
             analysed+=1;
-            let links=references(&source,&names,i).into_iter().map(|j|entries[j].path.clone()).collect();
+            let test_declaration=declares_tests(&source).then_some(true);
+            let links=references(&source,&names,&scenes,i).into_iter().map(|j|entries[j].path.clone()).collect();
             entries[i].links=links;
+            entries[i].test_declaration=test_declaration;
         }
     }
     Ok(Index{profile,entries,truncated,git:root.join(".git").exists(),analysed})
@@ -116,7 +167,7 @@ fn content_path(raw: &str) -> Result<String, String> {
     Ok(path)
 }
 
-fn check_content_outputs(root: &Path, scope: &str, paths: &[String]) -> Result<(), String> {
+fn check_loaded_files(root: &Path, scope: &str, paths: &[String],loaded_bytes:&[u64]) -> Result<(), String> {
     if paths.is_empty() || paths.len() > 128 || scope.len() > 1500 {
         return Err("Report 1–128 Unreal outputs within the assigned Content paths.".into());
     }
@@ -126,7 +177,11 @@ fn check_content_outputs(root: &Path, scope: &str, paths: &[String]) -> Result<(
         !root.symlink_metadata().is_ok_and(|m| m.is_dir() && sources::regular(&m)) {
         return Err("Use an ordinary project folder for Unreal asset verification.".into());
     }
-    for raw in paths {
+    if loaded_bytes.len()!=paths.len()||loaded_bytes.contains(&0){
+        return Err("A load result with file size is required for each staged output.".into());
+    }
+    let mut gaps=Vec::new();
+    for (raw,bytes) in paths.iter().zip(loaded_bytes) {
         let rel = content_path(raw)?;
         if rel == "Content" || !approved.iter().any(|base| Path::new(&rel).starts_with(base)) {
             return Err(format!("The reported file is outside the assigned Content paths: {rel}"));
@@ -134,10 +189,13 @@ fn check_content_outputs(root: &Path, scope: &str, paths: &[String]) -> Result<(
         // resolve checks every component for links and Windows reparse points.
         // Runtime streams may use custom extensions. Never open their contents.
         let verified = sources::resolve(root, &rel).is_ok_and(|file|
-            file.symlink_metadata().is_ok_and(|m| m.is_file() && sources::regular(&m) && m.len() > 0));
+            file.symlink_metadata().is_ok_and(|m| m.is_file() && sources::regular(&m) && m.len()==*bytes));
         if !verified {
-            return Err(format!("Expected a nonempty regular file in this project at {rel}."));
+            gaps.push(rel);
         }
+    }
+    if !gaps.is_empty(){
+        return Err(format!("Missing or changed since the reported load — {}.",gaps.join(", ")));
     }
     Ok(())
 }
@@ -147,10 +205,11 @@ pub(crate) async fn verify_unreal_content(
     project_id: i64,
     scope: String,
     paths: Vec<String>,
+    loaded_bytes: Vec<u64>,
     store: tauri::State<'_, Store>,
 ) -> Result<(), String> {
     let root = store.project(project_id)?.path;
-    tauri::async_runtime::spawn_blocking(move || check_content_outputs(Path::new(&root), &scope, &paths))
+    tauri::async_runtime::spawn_blocking(move || check_loaded_files(Path::new(&root), &scope, &paths,&loaded_bytes))
         .await.map_err(|e| e.to_string())?
 }
 
@@ -270,8 +329,10 @@ fn verify_unreal_content_obeys_file_and_folder_boundaries() {
     }
     fs::write(root.join("Content/Sky/empty.uasset"),[]).unwrap();
     fs::create_dir(root.join("Content/Sky/folder.uasset")).unwrap();
-    let check=|scope:&str,path:&str|check_content_outputs(&root,scope,&[path.into()]);
-    check_content_outputs(&root,scope,&[asset.into(),stream.into()]).unwrap();
+    let check=|scope:&str,path:&str|check_loaded_files(&root,scope,&[path.into()],&[2]);
+    check_loaded_files(&root,scope,&[asset.into(),stream.into()],&[2,2]).unwrap();
+    let gaps=check_loaded_files(&root,scope,&[asset.into(),"Content/Sky/Other.uasset".into(),stream.into()],&[2,3,4]).unwrap_err();
+    assert!(gaps.contains("Other.uasset")&&gaps.contains(stream)&&!gaps.contains(asset));
     check("Content",stream).unwrap();
     check(r"Content\Sky",r"Content\Sky\Hero.uasset").unwrap();
     for invalid in ["Content/Sky","Content/Sky/folder.uasset","Content/Sky/missing.uasset",
@@ -286,9 +347,9 @@ fn verify_unreal_content_obeys_file_and_folder_boundaries() {
         "Content/Sky,Content/../Other","Content/Sky,Content//Sky","Content/Sky,C:/Content"] {
         assert!(check(invalid,asset).is_err(),"{invalid}");
     }
-    assert!(check_content_outputs(&root,scope,&[]).is_err());
-    assert!(check_content_outputs(&root,scope,&[asset.into(),"Content/Sky/missing.bin".into()]).is_err());
-    assert!(check_content_outputs(&root,scope,&vec![asset.to_owned();129]).is_err());
+    assert!(check_loaded_files(&root,scope,&[],&[]).is_err());
+    assert!(check_loaded_files(&root,scope,&[asset.into(),"Content/Sky/missing.bin".into()],&[2,2]).is_err());
+    assert!(check_loaded_files(&root,scope,&vec![asset.to_owned();129],&[2;129]).is_err());
     assert!(content_path(&format!("Content/{}sample.bin","data/".repeat(205))).is_err());
     fs::remove_dir_all(root).unwrap();
 }
@@ -314,8 +375,8 @@ fn verify_unreal_content_rejects_linked_files_and_folders() {
     }
     linked.unwrap();
     symlink_file(content.join("Other/file.bin"),content.join("alias.bin")).unwrap();
-    assert!(check_content_outputs(&root,"Content/Sky",&["Content/Sky/file.bin".into()]).is_err());
-    assert!(check_content_outputs(&root,"Content",&["Content/alias.bin".into()]).is_err());
+    assert!(check_loaded_files(&root,"Content/Sky",&["Content/Sky/file.bin".into()],&[6]).is_err());
+    assert!(check_loaded_files(&root,"Content",&["Content/alias.bin".into()],&[6]).is_err());
     fs::remove_dir_all(root).unwrap();
 }
 

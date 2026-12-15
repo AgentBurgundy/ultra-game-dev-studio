@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { EditorState } from '@codemirror/state';
@@ -7,22 +7,26 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { buildSampleRig, resetPose } from './samples';
 import { glsl, studioHighlight, theme } from './cmtheme';
 import { DEFAULT_VERTEX, SHADER_TEMPLATES, lintShader, validateProgram, type Lint, type MeshKind, type ShaderIssue, type Stage } from './shaderdata';
-import { findTemplate, freshShader, loadShader, meshOptions, rates, shaderFileStem, shaderLimit, type ShaderDraft } from './shaderDraft';
+import { findTemplate, freshShader, loadShader, meshOptions, parseShader, rates, shaderFileStem, shaderLimit, type ShaderDraft } from './shaderDraft';
+import {shaderControls,bindingValues} from './shaderControls';
+import {bindModel,skinVertex} from './shaderModel';
+import {loadAsset,release} from './world/assets';
 import { Icon, ICONS, Segmented } from './kit';
 import { CopyText } from './CopyText';
-import { call } from './game';
+import { call,type GameIndex } from './game';
 import './shader-lab.css';
 
 type Checked = Pick<ShaderDraft,'vertex'|'fragment'> & {issues:ShaderIssue[];lints:Lint[]};
 type Props = {
   projectId:number|null;
   projectName:string|null;
+  game?:GameIndex|null;
   storageKey:string;
   initial?:string;
   onSavePiece:(name:string,content:string)=>void;
 };
 
-export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePiece}:Props) {
+export function ShaderPreview({projectId,projectName,game,storageKey,initial,onSavePiece}:Props) {
   const key = 'shader-lab:' + storageKey;
   const [opened] = useState(() => loadShader(key,initial));
   const [draft,setDraft] = useState(opened.draft);
@@ -35,7 +39,19 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
   const [saving,setSaving] = useState(false);
   const [reset,setReset] = useState(false);
   const [showCode,setShowCode] = useState(true);
+  const [original,setOriginal]=useState(false);
+  const [modelError,setModelError]=useState('');
+  const [textureErrors,setTextureErrors]=useState<string[]>([]);
+  const [loaded,setLoaded]=useState<ReturnType<typeof bindModel>>();
+  const modelRef=useRef<ReturnType<typeof bindModel>>();
+  const [revision,setRevision]=useState(0);
   const {template:tpl,vertex,fragment,mesh,param,colorA,colorB,speed,playing,grid,spin,name} = draft;
+  const {model,slot=0,clip=0,bindings}=draft;
+  const controls=useMemo(()=>shaderControls(vertex,fragment,bindings),[vertex,fragment,bindings]);
+  const settings=()=>JSON.stringify({...draft,name:name.trim(),bindings:bindingValues(controls)},null,2);
+  const models=useMemo(()=>game?.entries.filter(e=>e.kind==='GLB').map(e=>e.path)??[],[game]);
+  const images=useMemo(()=>game?.entries.filter(e=>e.kind==='Image'&&/\.(?:png|jpe?g|webp)$/i.test(e.path)).map(e=>e.path)??[],[game]);
+  const available=!!model&&models.includes(model);
   const template = findTemplate(tpl)!;
   const base = 'shaders/' + shaderFileStem(draft);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -53,7 +69,8 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
   live.current = draft;
 
   function patch(change:Partial<ShaderDraft>) {
-    setDraft(old => ({...old,...change}));
+    setDraft(old => ({...(change.template?{...old,bindings:undefined,model:undefined,slot:undefined,clip:undefined}:old),...change}));
+    if(change.template||'model' in change)setOriginal(false);
     setReset(false);
     setStatus('');
     setNeedsReplace(false);
@@ -92,7 +109,9 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
     floor.material.transparent = true;
     floor.material.opacity = 0.45;
     const holder = new THREE.Group();
-    scene.add(floor,holder);
+    const keyLight=new THREE.DirectionalLight(0xfff6ef,2.4);
+    keyLight.position.set(3,5,4);
+    scene.add(floor,holder,keyLight,new THREE.HemisphereLight(0xffffff,0x70648f,1.6));
     holderRef.current = holder;
 
     const material = new THREE.ShaderMaterial({
@@ -107,6 +126,7 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
       fragmentShader: SHADER_TEMPLATES[0].fragment,
       transparent:true,
     });
+    material.onBeforeCompile=program=>{program.vertexShader=skinVertex(program.vertexShader)};
     materialRef.current = material;
     const controls = new OrbitControls(camera,renderer.domElement);
     controls.enableDamping = true;
@@ -114,7 +134,7 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
     controls.maxDistance = 12;
     controls.autoRotateSpeed = 1.6;
     resetCamera.current = () => {
-      const flat = live.current.mesh === 'plane';
+      const flat = !live.current.model&&live.current.mesh === 'plane';
       camera.position.set(flat?0:1.9,flat?1:1.85,flat?3.95:3.1);
       controls.target.set(0,flat?1:0.95,0);
       controls.update();
@@ -136,6 +156,7 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
       last = now;
       const s = live.current;
       if (s.playing) material.uniforms.uTime.value += dt*s.speed;
+      if(s.playing)modelRef.current?.mixer.update(dt*s.speed);
       material.uniforms.uParam.value = s.param;
       material.uniforms.uColorA.value.set(s.colorA);
       material.uniforms.uColorB.value.set(s.colorB);
@@ -169,6 +190,9 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
     const timer = window.setTimeout(() => {
       const issues = validateProgram(gl,vertex,fragment,true);
       if (!issues.some(i=>i.blocking)) {
+        for(const c of shaderControls(vertex,fragment,live.current.bindings)){
+          material.uniforms[c.name]={value:c.kind==='texture'?null:c.kind==='color'?new THREE.Color(c.value):c.value};
+        }
         material.vertexShader = vertex;
         material.fragmentShader = fragment;
         material.needsUpdate = true;
@@ -178,6 +202,48 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
     return () => window.clearTimeout(timer);
   },[vertex,fragment]);
 
+  const valid=checked?.vertex===vertex&&checked.fragment===fragment&&!checked.issues.some(i=>i.blocking);
+  useEffect(()=>{
+    const material=materialRef.current;
+    if(!material||!valid)return;
+    for(const c of controls){
+      if(c.kind==='float')material.uniforms[c.name].value=c.value;
+      if(c.kind==='color')material.uniforms[c.name].value.set(c.value);
+    }
+  },[controls,valid]);
+
+  // Texture loading is independent of slider changes. Use only indexed project
+  // files and close decoded bitmaps when a preset, project or binding changes.
+  const textureKey=JSON.stringify(controls.filter(c=>c.kind==='texture'&&c.value).map(c=>[c.name,c.value]));
+  useEffect(()=>{
+    const material=materialRef.current;
+    if(!material||!valid)return;
+    let closed=false;
+    const textures:THREE.Texture[]=[];
+    setTextureErrors([]);
+    for(const [key,path] of JSON.parse(textureKey) as [string,string][]){
+      const uniform=material.uniforms[key];
+      void (async()=>{
+        if(!images.includes(path)||projectId===null)throw Error('Choose a texture from this project.');
+        const data=await call<ArrayBuffer>('read_asset',{projectId,path});
+        if(closed)return;
+        const bmp=await createImageBitmap(new Blob([data]));
+        if(closed){bmp.close();return}
+        const texture=new THREE.Texture(bmp);
+        textures.push(texture);
+        texture.flipY=false;
+        texture.colorSpace=THREE.SRGBColorSpace;
+        texture.needsUpdate=true;
+        uniform.value=texture;
+      })().catch(e=>{if(!closed)setTextureErrors(old=>[...old,key+' · '+String(e)])});
+    }
+    return ()=>{
+      closed=true;
+      for(const t of textures){t.dispose();(t.image as ImageBitmap).close()}
+      for(const [key] of JSON.parse(textureKey) as [string,string][])if(material.uniforms[key])material.uniforms[key].value=null;
+    };
+  },[projectId,images,textureKey,valid,checked]);
+
   // The object the shader is drawn on. Everything here is rebuilt when the
   // mesh changes; the material itself is shared, so the shader survives.
   useEffect(() => {
@@ -185,6 +251,33 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
     const material = materialRef.current;
     const host = hostRef.current;
     if (!holder || !material || !host) return;
+    setLoaded(undefined);setModelError('');
+    if(model){
+      if(!available||projectId===null){setModelError('Choose a GLB available in this project.');return}
+      let closed=false;
+      let cleanup=()=>{};
+      host.dataset.mesh='loading';
+      void (async()=>{
+        const bytes=await call<ArrayBuffer>('read_asset',{projectId,path:model});
+        if(closed)return;
+        const {model:gltf}=await loadAsset(new Blob([bytes]));
+        if(closed){release(gltf);return}
+        try{
+          const binding=bindModel(gltf.scene,gltf.animations,material);
+          holder.add(binding.holder);
+          modelRef.current=binding;
+          setLoaded(binding);
+          host.dataset.mesh='project';
+          resetCamera.current();
+          cleanup=()=>{
+            modelRef.current=undefined;
+            holder.remove(binding.holder);
+            binding.dispose();release(gltf);
+          };
+        }catch(e){release(gltf);throw e}
+      })().catch(e=>{if(!closed)setModelError(String(e))});
+      return ()=>{closed=true;cleanup()};
+    }
 
     const geometry: THREE.BufferGeometry[] = [];
     const replaced: THREE.Material[] = [];
@@ -235,7 +328,9 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
       for (const g of geometry) g.dispose();
       for (const m of replaced) m.dispose();
     };
-  }, [mesh]);
+  }, [mesh,projectId,model,available]);
+  useEffect(()=>{loaded?.select(original?null:slot)},[loaded,original,slot]);
+  useEffect(()=>{loaded?.play(clip,materialRef.current?.uniforms.uTime.value??0)},[loaded,clip]);
 
   // Keep distinct undo histories so switching stages never restores the
   // opposite stage's source into the editor.
@@ -263,7 +358,7 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
       view.destroy();
       viewRef.current = null;
     };
-  },[stage,tpl]);
+  },[stage,tpl,revision]);
 
   function goToIssue(issue:ShaderIssue) {
     if (!issue.line || issue.stage==='link') return;
@@ -292,6 +387,14 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
   async function importStage(file:File) {
     const view = viewRef.current;
     if (!view) return;
+    if(/\.shader\.json$/i.test(file.name)){
+      const before=live.current;
+      const imported=file.size<=640*1024?parseShader(await file.text().catch(()=>'')):undefined;
+      if(!imported){setStatus('Choose a valid .shader.json package up to 640 KiB.');return}
+      if(view!==viewRef.current||before!==live.current)return;
+      patch(imported);setRevision(n=>n+1);restart();
+      setStatus('Opened both stages and bindings.');return;
+    }
     if (file.size > 256*1024 || !/\.(?:glsl|vert|frag)$/i.test(file.name)) {
       setStatus('Open a .glsl, .vert or .frag text file up to 256 KiB.');
       return;
@@ -320,6 +423,7 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
   function restart() {
     const material = materialRef.current;
     if (material) material.uniforms.uTime.value = 0;
+    modelRef.current?.mixer.setTime(0);
   }
 
   const pending = checked?.vertex !== vertex || checked?.fragment !== fragment;
@@ -334,11 +438,9 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
     if (!canSave || projectId === null) return;
     setSaving(true);
     try {
-      for (const [ext,contents] of [['vert',vertex],['frag',fragment]]) {
-        await call('write_project_file',{projectId,relPath:base+'.'+ext+'.glsl',contents,overwrite});
-      }
+      await call('export_shader',{projectId,stem:shaderFileStem(draft),settings:settings(),overwrite});
       setNeedsReplace(false);
-      setStatus('Saved '+base+'.vert.glsl and '+base+'.frag.glsl.');
+      setStatus('Saved both stages and '+base+'.shader.json.');
     } catch (error) {
       setNeedsReplace(/already exists/.test(String(error)));
       setStatus(String(error));
@@ -349,7 +451,7 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
 
   function savePiece() {
     if (!canSave) return;
-    const content = JSON.stringify({...draft,name:name.trim()},null,2);
+    const content = settings();
     if (new TextEncoder().encode(content).length > shaderLimit) {
       setStatus('This piece exceeds 128 KiB. Shorten the shader or export the GLSL files.');
       return;
@@ -386,12 +488,12 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
           <Segmented label="Stage" value={stage} options={[{id:'fragment',label:'Fragment'},{id:'vertex',label:'Vertex'}]}
             onPick={v=>setStage(v as Stage)}/>
           <div className="shader-source-actions">
-            <input ref={fileInput} type="file" accept=".glsl,.vert,.frag" hidden onChange={e=>{
+            <input ref={fileInput} type="file" accept=".glsl,.vert,.frag,.shader.json" hidden onChange={e=>{
               const file=e.target.files?.[0];
               e.target.value='';
               if (file) void importStage(file);
             }}/>
-            <button className="copy-text" title={'Load a local file into the '+stage+' stage'} onClick={()=>fileInput.current?.click()}>
+            <button className="copy-text" title={'Open a .shader.json package or load a local file into the '+stage+' stage'} onClick={()=>fileInput.current?.click()}>
               <Icon d={ICONS.folder} size={13}/>Open
             </button>
             <CopyText value={draft[stage]}/>
@@ -453,7 +555,26 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
           </div>
           <p>{template.note}</p>
 
-          <Segmented label="Preview mesh" value={mesh} options={meshOptions} onPick={v=>patch({mesh:v as MeshKind})}/>
+          <Segmented label="Preview mesh" value={model?'project':mesh} options={meshOptions} onPick={v=>patch({mesh:v as MeshKind,model:undefined,slot:undefined,clip:undefined})}/>
+          {(projectId!==null||model)&&<div className="shader-model">
+            <label>Project model<select value={model??''} disabled={!models.length&&!model}
+              onChange={e=>patch({model:e.target.value||undefined,slot:0,clip:0})}>
+              <option value="">{models.length?'Use sample mesh':'No indexed GLBs'}</option>
+              {model&&!available&&<option value={model}>Missing · {model}</option>}
+              {models.map(path=><option key={path}>{path}</option>)}
+            </select></label>
+            {model&&(modelError?<small role="alert">{modelError}</small>:!loaded?<small>Loading model…</small>:<>
+              <label>Material slot<select value={slot} onChange={e=>patch({slot:Number(e.target.value)})}>
+                {!loaded.slots[slot]&&<option value={slot}>Missing slot</option>}
+                {loaded.slots.map((s,i)=><option key={i} value={i}>{i+1} · {s}</option>)}
+              </select></label>
+              {!!loaded.clips.length&&<label>Animation<select value={clip} onChange={e=>patch({clip:Number(e.target.value)})}>
+                {!loaded.clips[clip]&&<option value={clip}>Missing clip</option>}
+                {loaded.clips.map((s,i)=><option key={i} value={i}>{s}</option>)}
+              </select></label>}
+              <button className="btn" aria-pressed={original} onClick={()=>setOriginal(!original)}>{original?'Show shader':'Show original material'}</button>
+            </>)}
+          </div>}
 
           <div className="shader-parameters">
             <span className="flabel">Uniforms</span>
@@ -468,6 +589,23 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
               <label>uColorB<input type="color" value={colorB} onChange={e=>patch({colorB:e.target.value})}/></label>
             </div>
             <small>uTime runs in seconds. uResolution tracks the canvas in pixels.</small>
+            {controls.map(c=><label className="shader-custom" key={c.name}>{c.name}
+              {c.kind==='float'?<><output>{Number(c.value.toPrecision(5))}</output>
+                <input aria-label={c.name} type="range" min={c.min} max={c.max} step={c.step} value={c.value}
+                  onChange={e=>patch({bindings:{...bindings,[c.name]:Number(e.target.value)}})}/></>:
+                c.kind==='color'?<input aria-label={c.name} type="color" value={c.value}
+                  onChange={e=>patch({bindings:{...bindings,[c.name]:e.target.value}})}/>:
+                <select aria-label={c.name} value={c.value} onChange={e=>patch({bindings:{...bindings,[c.name]:e.target.value}})}>
+                  <option value="">{images.length?'Choose texture':'No indexed textures'}</option>
+                  {c.value&&!images.includes(c.value)&&<option value={c.value}>Missing · {c.value}</option>}
+                  {images.map(path=><option key={path}>{path}</option>)}
+                </select>}
+            </label>)}
+            {textureErrors.map(e=><small key={e} role="alert">{e}</small>)}
+            <details className="shader-help"><summary>Custom uniforms</summary>
+              <small>Add float, vec3 or sampler2D uniforms. The four range values set minimum, maximum, default and step.</small>
+              <code>uniform float glow; // @range(0, 4, 1, 0.1)<br/>uniform vec3 tint; // @color(#ffc090)<br/>uniform sampler2D albedo;</code>
+            </details>
           </div>
 
           {reset?<div className="shader-restore">
@@ -477,7 +615,7 @@ export function ShaderPreview({projectId,projectName,storageKey,initial,onSavePi
           </div>:<button className="btn subtle" onClick={()=>setReset(true)}><Icon d={ICONS.refresh}/>Reset preset</button>}
         </div>
         <div className="shpvfoot">
-          {projectId!==null?<><small title={base}>{base}.vert.glsl + .frag.glsl</small>
+          {projectId!==null?<><small title={base}>{base}.vert.glsl + .frag.glsl + .shader.json</small>
             <button className="btn" onClick={()=>save(false)} disabled={!canSave} title={'Export both GLSL stages to '+projectName}>
               <Icon d={ICONS.folder}/>{saving?'Saving…':'Save to project'}
             </button>

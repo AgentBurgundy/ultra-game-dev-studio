@@ -3,15 +3,18 @@ import {isArt} from './attachments';
 import {assetOrder,assetRole} from './assetInstall';
 import {useNoProse} from './NoProsePreview';
 import {useDictation} from './Dictation';
+import {PlayerSettings} from './PlayerSettings';
+import {readPinnedBaseline,writePinnedBaseline} from './reportPin';
+import {explicitBaselineId} from './qaBaseline';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {Artwork,Banner,brandDraft,type Branding} from './branding';
 import {detailsEvent,direction,fields,keys,getDetails,parseReply,saveDetails,saveInterviewDetails,type DetailChange,type Details,type Key} from './design';
-import {finished} from './workflow';
+import {finished,stepName} from './workflow';
 import {layoutIssue,planEngine,recoveryDraft} from './buildReadiness';
 import {roleNames,type Destination} from './directorTools';
 import {screens,type Screen} from './searchIndex';
 import {buildEngine,engineEvent,saveEngine,seedAnswers,readInterview,type Answers,type Interview} from './planning';
-import {hasGame,nextSteps} from './iteration';
+import {nextSteps} from './iteration';
 import {appendDraft,draftLimit} from './directorAction';
 import {TeamModels} from './TeamModels';
 import {PlanningCard} from './PlanningCard';
@@ -33,6 +36,8 @@ import {Cinematics} from './SceneRoom';
 import {EngineControls} from './EngineControls';
 import type {Policy} from './enginePolicy';
 import {EngineReadiness} from './EngineReadiness';
+import {inventory} from './projectInventory';
+import {BriefDecisions,GameSource} from './BriefDecisions';
 import {DetailsDivider} from './studioLayout';
 import {useConversationFind} from './ConversationFind';
 import './conversation.css';
@@ -86,7 +91,8 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const [quick,setQuick]=useState(false);
   const [editAsset,setEditAsset]=useState(false);
   const [notice,setNotice]=useState('');
-  const existing=useMemo(()=>hasGame(index),[index]);
+  const {source,game:existing}=useMemo(()=>inventory(index,details.gameEntry),[index,details.gameEntry]);
+  const sourceOnly=source&&!existing;
   const [pane,setPane]=useState('Details');
   const [watch,setWatch]=useState<number>();
   const showActivity=(task:number)=>{setWatch(task);setPane('Activity');toggle(true)};
@@ -117,8 +123,12 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const composer=useRef<HTMLTextAreaElement>(null);
   const stick=useRef(true);
   const {lines,draft}=d.thread;
+  const [pinnedReport,setPinnedReport]=useState(()=>readPinnedBaseline(id));
+  function pinReport(ref?:number){writePinnedBaseline(id,ref);setPinnedReport(ref)}
+  useEffect(()=>{if(!draft&&!d.busy&&pinnedReport)pinReport()},[draft,d.busy,pinnedReport]);
   const cleanup=useNoProse(id,draft,d.busy,d.draft);
   const actual=buildEngine(engine,details.planning,detected);
+  const pinnedTask=pinnedReport?builds.board.rows.find(j=>j.id===pinnedReport&&j.spec.project_id===id&&j.spec.role==='review'):undefined;
   const options=Array.from(new Set(d.session?.models??models[d.provider]?.models??[]));
   const unavailable=!!d.thread.model&&!options.includes(d.thread.model);
   const review=builds.pending;
@@ -145,6 +155,26 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const paused=builds.paused;
   const actions=[current?(paused?recoverStep:buildStep):planStep,setupStep,...(existing?nextSteps:[])];
   const oldItems=paused&&builds.steps(paused,builds.get(paused));
+  const blocker=paused&&currentRun&&!currentRun.stopped&&oldItems?.find(step=>{
+    const task=builds.board.rows.find(job=>job.id===currentRun.links[step.slot]);
+    return task&&!(step.role==='concept'&&currentRun.review)&&
+      (currentRun.missing?.[task.id]||(!finished(task)&&['review','failed','interrupted','cancelled'].includes(task.status)));
+  });
+  const pauseLabel=blocker&&currentRun?stepName(blocker)+' #'+currentRun.links[blocker.slot]+' · Build paused':'Build paused';
+  function reviewPause(){
+    if(!paused)return;
+    const card=scroll.current?.querySelector('[data-plan="'+paused.id+'"]');
+    if(!card)return;
+    const expand=card.querySelector<HTMLButtonElement>('.team-toggle[aria-expanded=false]');
+    if(blocker)expand?.click();
+    requestAnimationFrame(()=>{
+      const row=blocker?card.querySelector<HTMLButtonElement>('.build-step[data-slot="'+blocker.slot+'"] .step-toggle'):null;
+      const target=row||card.querySelector<HTMLButtonElement>('.build-jump[data-kind=attention],.resume-build');
+      if(row?.getAttribute('aria-expanded')==='false')row.click();
+      target?.focus({preventScroll:true});
+      (target??card).scrollIntoView({block:target?'center':'start'});
+    });
+  }
   const previous=paused&&oldItems&&planEngine(paused,oldItems,detected);
   const incompatible=paused&&previous&&oldItems&&(layoutIssue(previous,oldItems)||actual!=='Auto'&&previous!=='Auto'&&actual!==previous);
   const recoveryTarget=paused&&incompatible?(actual!=='Auto'?actual:recoveryDraft(paused,engine).engine):undefined;
@@ -169,6 +199,9 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
     if(asset||assetOrder(text)&&(draft.trim()||d.files.length)){setNotice('Finish the open draft before adding another request.');return}
     const combined=appendDraft(draft,text);
     if(combined===undefined){setNotice('There isn’t room in this draft. Send or shorten it first.');return}
+    const ref=explicitBaselineId(text);
+    if(ref&&pinnedReport&&ref!==pinnedReport){setNotice('Remove the current comparison first.');return}
+    if(ref)pinReport(ref);
     d.draft(combined);setQuick(false);setNotice('');composer.current?.focus();
   }
   function saveInterview(value?:Interview){
@@ -218,7 +251,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   },[focusMode,setFocusMode,voice.active,find.open,quick,confirmClear]);
   useEffect(()=>{if(review){if(!draft)composer.current?.blur();showReview();refresh()}},[review?.id,!!interview]);
   const status=d.operation|| (interview?'Planning the game':currentRun?.changing?'Updating build…':review?'Waiting for art review':d.phase==='starting'?'Starting…':builds.active?teamStatus:d.phase==='connecting'?'Connecting…':d.phase==='closing'?'Disconnecting…':d.phase==='thinking'?'Thinking…':
-    currentRun?.stopped?'Build cancelled':builds.paused?'Build paused':d.selected?d.selected.name:scanning?'Finding providers…':'Choose a provider');
+    currentRun?.stopped?'Build cancelled':paused?pauseLabel:d.selected?d.selected.name:scanning?'Finding providers…':'Choose a provider');
   useEffect(()=>{
     const el=scroll.current;
     if(!empty&&stick.current&&el&&!el.querySelector('.step-feedback'))el.scrollTop=el.scrollHeight;
@@ -292,7 +325,9 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
     <div className="director-pane">
       <header className="director-bar" data-busy={d.busy||!!specialists.length}>
         <Portrait role="orchestrator" size={34}/>
-        <div className="director-name"><strong>Director</strong><small role="status" title={status} data-state={d.busy?'working':review||paused?'attention':d.session?'connected':'idle'}>{status}</small></div>
+        <div className="director-name"><strong>Director</strong><small role="status" title={status} data-state={d.busy?'working':review||paused?'attention':d.session?'connected':'idle'}>
+          {paused&&status===pauseLabel?<button className="review-pause" onClick={reviewPause}>{status}</button>:status}
+        </small></div>
         {d.session&&<button className="iconbtn" disabled={d.busy} onClick={()=>void d.disconnect()} title="Disconnect Director" aria-label="Disconnect Director"><Icon d={ICONS.power}/></button>}
         <div className="director-actions">
           {specialists.length>1&&<div className="on-shift">
@@ -333,18 +368,19 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
         if(empty)return;
         const el=e.currentTarget;stick.current=el.scrollHeight-el.scrollTop-el.clientHeight<65;setAway(!stick.current);
       }}>
-        {empty?<div className={project?'director-intro':'director-intro new-game-welcome'} data-existing={existing}>
+        {empty?<div className={project?'director-intro':'director-intro new-game-welcome'} data-existing={existing} data-source-only={sourceOnly}>
           <div className="director-cover"><Banner art={art}/>
             <button type="button" className="tour-open" onClick={openTour} title="Take the Studio tour · F1" aria-haspopup="dialog" aria-keyshortcuts="F1">
               <Icon d="M7 4v16l12-8z" size={14}/>Studio tour
             </button>
           </div>
           <div className="director-kicker">{art.icon&&<img src={art.icon} alt=""/>}{project?title:'New game'}</div>
-          <h1>{!project?'What game should we make?':existing?'What should we improve next?':details.pitch?'Where should we take it next?':'What game do you want to make?'}</h1>
+          <h1>{!project?'What game should we make?':existing?'What should we improve next?':sourceOnly?'What should we do with these files?':details.pitch?'Where should we take it next?':'What game do you want to make?'}</h1>
           {incompleteImport&&<p role="status">Project opened. The review returned no game details. <button className="deck-btn" onClick={()=>showActivity(lastImport.id)}>View task</button></p>}
           {!project?<p>Start with a world, a feeling, or one great move. We’ll build the idea together.</p>:existing&&index?<p className="project-facts"><span>{actual==='Auto'?'Existing game':actual}</span>
             <span>{index.entries.length.toLocaleString()}{index.truncated?'+':''} files</span>
             <span>{fileCount} art assets</span><span>{index.profile.checks.length} checks found</span></p>:
+            sourceOnly?<p>I found source files here. I can inspect them, or you can choose the game entry in Game details.</p>:
             <p>Share an idea or say “build a prototype”. I’ll bring in the artists, developers and playtesters.</p>}
           {!asset&&<div className="idea-buttons">{(existing?nextSteps.map(([label,icon,text],i)=>[label,stepHints[i],icon,text]):project?starters:designStarters).map(([label,hint,icon,seed])=>
             <button key={label} className="deck-btn" aria-label={label} title={hint+' · Add to draft'} onClick={()=>{
@@ -371,7 +407,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
             </article>;
           })}
           {!d.busy&&d.proposal&&<div className="director-choice" role="group" aria-label="Proposed action">
-            <button className="launch" onClick={()=>void d.confirmAction()}>{d.proposal.action.tool==='edit'?'Apply to '+roleNames(d.proposal.action.roles):d.proposal.action.tool==='remove'?'Stop '+roleNames([d.proposal.action.role]):d.proposal.action.tool==='cancel'?'Stop build':'Launch game'}</button>
+            <button className="launch" onClick={()=>void d.confirmAction()}>{d.proposal.label??(d.proposal.action.tool==='edit'?'Apply to '+roleNames(d.proposal.action.roles):d.proposal.action.tool==='remove'?'Stop '+roleNames([d.proposal.action.role]):d.proposal.action.tool==='cancel'?'Stop build':'Launch game')}</button>
             <button className="deck-btn" onClick={d.dismissAction}>Dismiss</button>
           </div>}
           {!d.busy&&!d.proposal&&paused&&recoveryTarget&&recoveryTarget!=='Auto'&&<div className="director-choice" role="group" aria-label="Replace incompatible plan">
@@ -396,6 +432,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
         {project&&(testing||captures.length>0)&&<button className="watch-qa" onClick={()=>showFrames()}>
           <Icon d="M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6" size={15}/>{testing?'Playtesting':'Playtest gallery'} · {captures.length} screenshot{captures.length===1?'':'s'}
         </button>}
+        {pinnedReport&&<button className="deck-btn" onClick={()=>pinReport()} aria-label={'Remove comparison with playtest '+pinnedReport} title="Remove the pinned comparison">{project?.name} · {pinnedTask?.spec.engine??actual} · QA #{pinnedReport}{!pinnedTask?' unavailable':actual!=='Auto'&&pinnedTask.spec.engine!==actual?' · different engine':''} ×</button>}
         {(d.error||d.storageError)&&<div className="director-error" role="alert">
           <Icon d={ICONS.warn} size={16}/>
           <span>{(d.error||d.storageError).replace(/^Error:\s*/,'')}</span>
@@ -447,8 +484,16 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
         </div>
         <div className="director-foot">
           {cleanup.setting}
+          {d.designing&&!asset&&actual!=='Roblox'&&<label title="For new games, run two extra tasks to build and test one room with temporary art. Full production waits for your approval.">
+            <input type="checkbox" checked={d.roomFirst} disabled={d.busy||!!interview} onChange={e=>d.setRoomFirst(e.target.checked)}/>
+            Play one room first · +2 tasks
+          </label>}
           {!!d.provided.length&&<button className="pinned-link" onClick={()=>{setPane('Details');toggle(true)}} title="View concept art for new builds">{d.provided.length} pinned reference{d.provided.length===1?'':'s'}</button>}
-          <span>{cleanup.explicit?'Local preview · No agent will run.':action.motion?project&&action.motion.download?'Saves the selected pack to Art/MotionSources.':'Search the free animation library.':currentRun?.planOnly?'Draft plan · Changes are saved before work begins.':project?(actual==='Auto'?'':actual+' · ')+(builds.active?'Send feedback while the team works.':'The Director can start work.'):draft?'Choose a folder when you’re ready to build.':'You can name your game later.'}</span>
+          {paused&&status===pauseLabel&&!cleanup.explicit&&!action.motion?
+            <button className="review-pause" onClick={reviewPause} title={currentRun?.issue||pauseLabel}>
+              {blocker?'Review '+stepName(blocker)+' #'+currentRun?.links[blocker.slot]+' · '+(specialists.length?'Other work continues':'QA waits'):'Build paused · Review next step'}
+            </button>:
+            <span>{cleanup.explicit?'Local preview · No agent will run.':action.motion?project&&action.motion.download?'Saves the selected pack to Art/MotionSources.':'Search the free animation library.':currentRun?.stopped?'Build cancelled.':currentRun?.planOnly?'Draft plan · Changes are saved before work begins.':project?(actual==='Auto'?'':actual+' · ')+(review?'Review art to continue.':builds.active?'Send feedback while the team works.':paused?'Build paused.':'The Director can start work.'):draft?'Choose a folder when you’re ready to build.':'You can name your game later.'}</span>}
           {away&&!empty?<button className="deck-btn jump-live" onClick={showReview}><Icon d="M12 4v16m-6-6 6 6 6-6" size={14}/>Latest</button>:
             draft.length<=draftLimit-500&&<small className="line-hint">Shift + Enter for a new line</small>}
           {draft.length>draftLimit-500&&<span>{draft.length} / {draftLimit}</span>}
@@ -467,7 +512,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
       {pane==='Playtests'&&control}
       {pane==='Cinematics'&&project?<Cinematics key={id} id={id} index={index} refresh={refresh} ask={prepare}/>:
        pane==='Activity'?<ActivityPane key={watch} running={specialists} rows={builds.board.rows} selected={watch} choose={showActivity}/>:
-       pane==='Models'?<TeamModels id={id} connect={project?connectModels:undefined} providers={builds.catalog(d.provider)} director={{agent:d.provider,model:d.thread.model||null}}/>:project&&pane!=='Details'?<DirectorAssets key={pane+(gallery?.task??'')} gallery={gallery} id={id} index={index} tests={pane==='Playtests'} testing={testing} refresh={refresh} ask={prepare}/>:<><div className="details-scroll">
+       pane==='Models'?<TeamModels id={id} connect={project?connectModels:undefined} providers={builds.catalog(d.provider)} director={{agent:d.provider,model:d.thread.model||null}}/>:project&&pane!=='Details'?<DirectorAssets key={pane+(gallery?.task??'')} gallery={gallery&&{...gallery,job:builds.board.rows.find(j=>j.id===gallery.task)}} id={id} index={index} tests={pane==='Playtests'} testing={testing} refresh={refresh} ask={prepare}/>:<><div className="details-scroll">
         <div className="brief-section"><Glyph name="prompts" size={17}/>Game brief{brief&&<CopyText value={brief} label="Copy brief"/>}</div>
         {!project&&!brief&&<p className="brief-tip">I’ll fill this in as we talk. Edit any field to guide the design.</p>}
         {project&&edit('title')}
@@ -478,10 +523,13 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
         <label>Engine<select aria-label="Engine" value={engine} disabled={!!interview} onChange={e=>{
           const v=e.target.value;try{saveEngine(id,v);setEngine(v);setSaved(true)}catch{setSaveError('Could not save the engine.')}
         }}>{ENGINES.map(v=><option key={v} value={v}>{v==='Auto'&&actual!=='Auto'?'Auto · '+actual:v}</option>)}</select></label>
+        <PlayerSettings engine={actual} details={details} save={save} project={!!project} draft={prepare}/>
         <EngineReadiness projectId={project?.id??null} engine={actual} mode={engineMode} index={index} preparing={!!currentRun&&builds.preparingUnity(currentRun)}/>
+        {project&&index&&<GameSource index={index} details={details} save={save}/>}
         {control}
         <div className="details-pair">{edit('genre')}{edit('platform')}</div>
         <div className="brief-section"><Glyph name="pieces" size={17}/>Game design</div>
+        <BriefDecisions details={details} save={save}/>
         {project&&<>{edit('pitch')}{edit('loop')}</>}
         {edit('progression')}
         {edit('art')}

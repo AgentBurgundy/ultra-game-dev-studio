@@ -11,7 +11,8 @@ const review={
   reply:[
     'PASS: both routes completed','Build: Builds/Courier.exe','Inputs: hold W, jump at gate 1',
     'Loop: landing lit the beacon','Retry: falling reset the gate','Feel: the flash hid the platform',
-    'Next: compare a softer flash','Motion: contact at frame 13','Art: luminous red outline',
+    'Next: compare a softer flash','Motion: jump @ take-1 | load 0f jump.png | contact 13f hit.png | recovery 19f retry.png',
+    'Normal: short anticipation','Quarter: even landing','Art: luminous red outline',
     'Captures: jump.png hit.png retry.png unreal-start.png missing.png',
   ].join('\n'),
   evidence:['jump.png','hit.png','retry.png','unreal-start.png','other.png'].map(n=>folder+n),
@@ -57,7 +58,7 @@ test('prior evidence follows the route and comparison role without leaking hidde
     assert.equal(facts.Inputs,'hold W, jump at gate 1');
     assert.equal(facts.Retry,'falling reset the gate');
     assert.equal(facts.Feel,'the flash hid the platform');
-    assert.equal(facts.Motion,'contact at frame 13');
+    assert.match(facts.Motion,/contact 13f hit\.png/);
     assert.equal(facts.Art,'luminous red outline');
     assert.deepEqual(facts.priorFrames,review.evidence.slice(0,3));
   }

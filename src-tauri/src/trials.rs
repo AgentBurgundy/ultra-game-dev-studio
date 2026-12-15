@@ -7,6 +7,8 @@ use std::{fs, io::{Read, Write}, path::{Path, PathBuf}};
 
 pub(crate) const ENGINE: &str = "Asset trial";
 const LIMIT: u64 = 32 * 1024 * 1024;
+mod skin;
+pub(crate) mod cleanup;
 
 pub(crate) struct Storage(pub PathBuf);
 pub(crate) struct Folders {
@@ -109,15 +111,7 @@ fn validate(name:&str,data:&[u8],kind:Kind) -> Result<(),String> {
             let doc=crate::world::check_glb(data)?;
             // Fail before billing two animators for a source with no bound mesh.
             if kind==Kind::Animation && name=="source.glb" {
-                let bound=doc["nodes"].as_array().is_some_and(|nodes|nodes.iter().any(|node|{
-                    let (Some(mesh),Some(skin))=(node["mesh"].as_u64(),node["skin"].as_u64()) else{return false};
-                    doc["skins"][skin as usize]["joints"].as_array().is_some_and(|j|!j.is_empty()) &&
-                    doc["meshes"][mesh as usize]["primitives"].as_array().is_some_and(|items|items.iter().any(|p|{
-                        let attrs=&p["attributes"];
-                        attrs["JOINTS_0"].is_u64()&&attrs["WEIGHTS_0"].is_u64()
-                    }))
-                }));
-                if !bound{return Err("Animation tests need a skinned GLB. Run a rigging comparison first.".into())}
+                skin::validate(&doc,data)?;
             }
             Ok(())
         },
@@ -258,6 +252,9 @@ pub(crate) struct Work {
     kind: Kind,
 }
 impl Work {
+    pub(crate) fn usage_label(&self) -> String {
+        format!("{}-{}", self.trial.id, self.trial.side.name())
+    }
     pub(crate) fn check(&self,spec:&Spec)->Result<(),String> {
         if spec.project_id!=self.folders.project||spec.engine!=ENGINE||spec.role!=self.kind.role()||
             spec.scope!=self.kind.output()||!spec.inputs.is_empty() {
@@ -282,9 +279,15 @@ pub(crate) async fn prepare_trial(storage:tauri::State<'_,Storage>,store:tauri::
     tauri::async_runtime::spawn_blocking(move||folders.prepare(&id,kind,source,upload,previous)).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
-pub(crate) async fn read_trial(storage:tauri::State<'_,Storage>,store:tauri::State<'_,Store>,project_id:i64,id:String,side:Side)->Result<tauri::ipc::Response,String>{
+pub(crate) async fn read_trial(storage:tauri::State<'_,Storage>,store:tauri::State<'_,Store>,project_id:i64,id:String,side:Side,source:Option<bool>)->Result<tauri::ipc::Response,String>{
     let folders=storage.folders(&store,project_id)?;
-    let (_,data)=tauri::async_runtime::spawn_blocking(move||folders.result(&id,side)).await.map_err(|e|e.to_string())??;
+    let (_,data)=tauri::async_runtime::spawn_blocking(move||{
+        if source == Some(true) {
+            let (dir,info)=folders.manifest(&id)?;
+            return info.reference(&dir)?.ok_or_else(||"This trial has no source snapshot.".to_owned())
+        }
+        folders.result(&id,side)
+    }).await.map_err(|e|e.to_string())??;
     Ok(tauri::ipc::Response::new(data))
 }
 #[tauri::command]
@@ -411,11 +414,14 @@ mod tests {
         let dirs=test.folders();
         dirs.prepare(ID,Kind::Character,None,None,None).unwrap();
         let hub=Hub::default();
-        let spec=Spec{unreal_batch:None,project_id:test.project,agent:"codex".into(),model:None,effort:"medium".into(),
+        let spec=Spec{qa:None,unreal_batch:None,project_id:test.project,agent:"codex".into(),model:None,effort:"medium".into(),
             role:"character-3d".into(),scope:"result.glb".into(),goal:"Shared test".into(),prompt:"Prompt".into(),
             engine:ENGINE.into(),inputs:vec![]};
         let start=|spec,side|hub.start_with_trial(&test.store,spec,Some(test.side(side).unwrap()));
         assert!(hub.start(&test.store,spec.clone()).is_err());
+        let build=crate::jobs::Dispatch{build_id:Some(1),build_slot:Some(2),..Default::default()};
+        assert!(hub.start_dispatch(&test.store,spec.clone(),Some(test.side(Side::A).unwrap()),build)
+            .err().unwrap().contains("trial or new plan"));
         assert!(start(Spec{scope:"../result.glb".into(),..spec.clone()},Side::A).is_err());
         assert!(start(Spec{engine:"Unreal".into(),..spec.clone()},Side::A).is_err());
         assert!(start(Spec{role:"code".into(),..spec.clone()},Side::A).is_err());
@@ -424,6 +430,10 @@ mod tests {
         assert!(start(spec.clone(),Side::A).is_err());
         let b=start(spec.clone(),Side::B).unwrap();
         assert_ne!(a.snapshot().id,b.snapshot().id);
+        let attempts=hub.ledger(&test.store,test.project).unwrap().attempts;
+        assert!(attempts.iter().all(|a|a.build_id.is_none() && a.build_slot.is_none()));
+        assert_eq!(attempts[0].trial,Some(format!("{ID}-B")));
+        assert_eq!(attempts[1].trial,Some(format!("{ID}-A")));
         let game=hub.start(&test.store,Spec{engine:"Unity".into(),scope:String::new(),..spec}).unwrap();
         assert_eq!(hub.list(&test.store,test.project).unwrap().len(),3);
         for job in [a,b,game] {

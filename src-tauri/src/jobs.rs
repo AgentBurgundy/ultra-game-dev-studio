@@ -3,8 +3,11 @@
 use crate::{acp::{AcpManager, ConnectOptions, EventSink, PromptOutcome}, pricing::Pricing, store::{Project,Store}};
 use serde::{Deserialize,Serialize};
 use serde_json::Value;
-use std::{collections::{HashMap,HashSet}, path::{Path,PathBuf},sync::{Arc,Mutex}, time::{SystemTime,UNIX_EPOCH}};
+use std::{collections::HashMap, path::{Path,PathBuf},sync::{Arc,Mutex}, time::{SystemTime,UNIX_EPOCH}};
 use tokio::sync::watch;
+#[path="build_state.rs"]
+mod build_state;
+pub use build_state::BuildState;
 
 // Only scheduled Unreal writers set this. Older jobs have no value and
 // scheduled retries receive the current policy when the UI rebuilds the spec.
@@ -25,12 +28,17 @@ pub struct Spec {
     pub engine:String,
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub unreal_batch:Option<UnrealBatch>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub qa:Option<serde_json::Value>,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub inputs:Vec<String>,
 }
 #[derive(Clone,Serialize,Deserialize)]
 pub struct Job {
     pub id:i64,
+    // Restored on list. Writing a worker checkpoint never replaces a plan edit.
+    #[serde(skip_deserializing,skip_serializing_if="Option::is_none")]
+    pub run_state:Option<BuildState>,
     pub spec:Spec,
     pub started:u64,
     pub ended:Option<u64>,
@@ -38,6 +46,7 @@ pub struct Job {
     pub activity:String,
     #[serde(default)] pub progress:crate::progress::Progress,
     #[serde(default)] pub evidence:Vec<String>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")] pub evidence_meta:Vec<crate::evidence::Capture>,
     #[serde(default,skip_serializing_if="Vec::is_empty")] pub native_checks:Vec<crate::verify::NativeCheck>,
     pub reply:String,
     // UTF-8 byte offset in reply, so a handoff can use the last public
@@ -77,6 +86,28 @@ pub(crate) fn paths(scope:&str)->Result<Vec<String>,String> {
 fn overlaps(a:&[String],b:&[String])->bool{
     a.is_empty() || b.is_empty() || a.iter().any(|x|b.iter().any(|y| x==y || x.starts_with(&format!("{y}/")) || y.starts_with(&format!("{x}/"))))
 }
+// A migration can keep both source projects at the same root. Declaring a
+// read dependency never authorizes the destination team to edit the original.
+fn migration_guard(root:&Path,engine:&str,writes:&[String])->Result<Option<&'static str>,String>{
+    if !matches!(engine,"Unity"|"Unity Web"|"Unreal"|"Auto")||
+        !(root.join("ProjectSettings/ProjectVersion.txt").is_file()||
+          (root.join("Assets").is_dir()&&root.join("Packages/manifest.json").is_file()))||
+        crate::unreal::descriptor(root).is_err(){return Ok(None)}
+    if engine=="Auto"{return Err("Both Unreal and Unity are present. Select the destination engine in Game details before assigning a writer.".into())}
+    let unreal=engine=="Unreal";
+    for file in writes{
+        let top=file.split('/').next().unwrap_or_default();
+        if (unreal&&matches!(top,"assets"|"packages"|"projectsettings"))||
+           (!unreal&&(matches!(top,"source"|"config"|"plugins"|"content")||top.ends_with(".uproject"))){
+            return Err(format!("{file} belongs to the other engine. Keep it as a read dependency and choose a {engine} output path."))
+        }
+    }
+    Ok(Some(if unreal{
+        "Mixed root. Unity Assets, Packages and ProjectSettings are read-only migration inputs. Write only the assigned Unreal outputs."
+    }else{
+        "Mixed root. The .uproject, Source, Config, Plugins and Content are read-only migration inputs. Write only the assigned Unity outputs."
+    }))
+}
 fn advisory(id:&str)->bool{matches!(id,"orchestrator"|"review"|"import")}
 fn permission_mode(spec:&Spec,auto_review:bool)->&'static str{
     match spec.agent.as_str(){
@@ -106,13 +137,29 @@ impl CheckRequests {
 
 // This is a desktop-session choice, never project data or a job setting that
 // can be requested by a provider or replayed from history.
-type WorkerApprovals=Arc<Mutex<HashSet<i64>>>;
+// A present key with no build ID grants project-wide approval.
+type WorkerApprovals=Arc<Mutex<HashMap<i64,Option<i64>>>>;
 
-fn worker_allow_option(request:&Value)->Option<&str>{
+#[derive(Serialize,Debug,PartialEq)]
+pub struct ApprovalProject {
+    pub project_id:i64,
+    pub build_id:Option<i64>,
+}
+
+#[derive(Default,Clone,Copy)]
+pub(crate) struct Dispatch {
+    pub build_id:Option<i64>,
+    pub build_slot:Option<i64>,
+    pub budget:f64,
+    pub conservative:bool,
+}
+
+fn worker_allow_option(request:&Value,once_only:bool)->Option<&str>{
     let options=request.pointer("/params/options")?.as_array()?;
     // IDs and display names are provider-defined. Only the ACP kind grants
     // permission. Never select a broader grant because of the array order.
     for kind in ["allow_once","allow_always"]{
+        if once_only && kind=="allow_always" { return None; }
         if let Some(option)=options.iter().find(|o|o["kind"]==kind){
             let id=option["optionId"].as_str()?;
             if id.trim().is_empty()||options.iter().filter(|o|o["optionId"]==id).count()!=1{return None}
@@ -125,6 +172,8 @@ fn worker_allow_option(request:&Value)->Option<&str>{
 pub struct Live {
     checks: Mutex<CheckRequests>,
     worker_approvals:WorkerApprovals,
+    store: Store,
+    build_id: Option<i64>,
     job: Mutex<Job>,
     root:PathBuf,
     trial:Option<crate::trials::Work>,
@@ -137,20 +186,36 @@ impl Live {
     pub fn stop(&self){self.cancel.send_replace(true);}
     // Call only while holding job. The decision, one-shot send and removal
     // from the visible queue are serialized with manual answers and opt-out.
-    fn auto_answer(&self,project_id:i64,request:&Value)->bool{
+    fn log_permission(&self,j:&mut Job,request:&Value,option:&str,source:&'static str){
+        if self.store.log_decision(j.spec.project_id,j.id,&j.spec.agent,request,option,source).is_err(){
+            let warning="A worker permission was sent but its history could not be saved.";
+            if !j.warnings.iter().any(|w| w==warning) {j.warnings.push(warning.into());}
+        }
+    }
+    fn auto_answer(&self,j:&mut Job,request:&Value)->bool{
         let Some(id)=request["requestId"].as_u64() else{return false};
-        let Some(option)=worker_allow_option(request) else{return false};
         let policy=self.worker_approvals.lock().unwrap();
+        let Some(&build)=policy.get(&j.spec.project_id) else{return false};
+        if let Some(parent)=build {
+            if self.trial.is_some() || (parent!=j.id && self.build_id!=Some(parent)) {return false}
+        }
+        let Some(option)=worker_allow_option(request,build.is_some()) else{return false};
         let stopped=self.cancel.borrow();
-        !*stopped&&policy.contains(&project_id)&&self.manager.respond_permission_now(id,option.to_owned()).is_ok()
+        if *stopped||self.manager.respond_permission_now(id,option.to_owned()).is_err(){return false}
+        drop(stopped);
+        drop(policy);
+        self.log_permission(j,request,option,if build.is_some(){"build"}else{"project"});
+        true
     }
     pub async fn answer(&self,request_id:u64,option_id:String)->Result<(),String>{
         let mut j=self.job.lock().unwrap();
-        let valid=j.approvals.iter().any(|a|a["requestId"]==request_id &&
-            a.pointer("/params/options").and_then(Value::as_array).is_some_and(|opts|opts.iter().any(|o|o["optionId"]==option_id)));
-        if !valid||*self.cancel.borrow()||j.ended.is_some(){return Err("This decision expired.".into());}
-        self.manager.respond_permission_now(request_id,option_id)?;
-        j.approvals.retain(|a|a["requestId"]!=request_id);
+        let index=j.approvals.iter().position(|a|a["requestId"]==request_id &&
+            a.pointer("/params/options").and_then(Value::as_array).is_some_and(|opts|opts.iter().filter(|o|o["optionId"]==option_id).count()==1))
+            .ok_or("This decision expired.")?;
+        if *self.cancel.borrow()||j.ended.is_some(){return Err("This decision expired.".into());}
+        self.manager.respond_permission_now(request_id,option_id.clone())?;
+        let request=j.approvals.remove(index);
+        self.log_permission(&mut j,&request,&option_id,"manual");
         j.progress.mark(now(),"Decision sent");
         Ok(())
     }
@@ -332,8 +397,9 @@ impl Live {
             let scope=if spec.role=="review"{format!("Playtests/Captures/task-{}",self.snapshot().id)}
                 else{spec.scope.clone()};
             let start=SystemTime::now();
+            let job_id=self.job.lock().unwrap().id;
             tokio::select! {
-                result=self.manager.prompt_files(&spec.prompt,store,pricing,None,files,true)=>result,
+                result=self.manager.prompt_files_attributed(&spec.prompt,store,pricing,None,files,true,Some(job_id))=>result,
                 _=self.watch_files(folder,scope,start)=>unreachable!(),
             }
         };
@@ -358,8 +424,27 @@ impl Live {
         if spec.role=="review" && !isolate {
             let job=self.snapshot();
             let root=self.root.clone();
-            let paths=tokio::task::spawn_blocking(move||crate::evidence::frames(&root,job.id,job.started)).await.unwrap_or_default();
-            self.job.lock().unwrap().evidence=paths;
+            let frames=tokio::task::spawn_blocking(move||crate::evidence::captures(&root,job.id,job.started)).await.unwrap_or_default();
+            // This compares the selected package with the files after QA.
+            // It never implies that Studio saw a worker launch the player.
+            let unity=matches!(spec.engine.as_str(),"Unity"|"Unity Web");
+            if (spec.engine=="Unreal"||unity) && matches!(&result,Some(Ok(_))) {
+                if let Some(qa)=spec.qa.clone().filter(|q|q.get("buildId").is_some()||!unity&&q.get("target").is_some()){
+                    self.activity("Checking the reviewed game package");
+                    let root=self.root.clone();
+                    let engine=spec.engine.clone();
+                    let name=if unity{"Unity package identity"}else{"Unreal package identity"};
+                    let check=tokio::task::spawn_blocking(move||{
+                        let target=if unity{crate::play::verified_unity_build(&root,&engine)}
+                            else{crate::play::verified_unreal_build(&root,qa["archive"].as_str(),None)};
+                        crate::evidence::package_identity(name,&qa,target)
+                    }).await.unwrap_or_else(|_|crate::verify::NativeCheck::new(name,"Skipped","Package recheck unavailable."));
+                    self.job.lock().unwrap().native_checks.push(check);
+                }
+            }
+            let mut reviewed=self.job.lock().unwrap();
+            reviewed.evidence=frames.iter().map(|f|f.path.clone()).collect();
+            reviewed.evidence_meta=frames;
         }
         let mut j=self.job.lock().unwrap();
         j.approvals.clear();
@@ -452,7 +537,7 @@ impl EventSink for Feed {
         }
         if event=="acp://permission" {
             // Mandatory host denials are resolved before ACP emits this event.
-            if run.auto_answer(j.spec.project_id,&p){
+            if run.auto_answer(&mut j,&p){
                 j.progress.mark(at,"Auto-approved worker request");
                 return;
             }
@@ -496,25 +581,48 @@ pub struct Hub {
 }
 impl Hub {
     pub fn worker_auto_approve(&self,project_id:i64)->bool{
-        self.worker_approvals.lock().is_ok_and(|policy|policy.contains(&project_id))
+        self.worker_approvals.lock().is_ok_and(|policy|policy.contains_key(&project_id))
+    }
+    pub fn worker_approval_projects(&self)->Result<Vec<ApprovalProject>,String>{
+        let policy=self.worker_approvals.lock().map_err(|e|e.to_string())?;
+        let mut grants:Vec<_>=policy.iter().map(|(&project_id,&build_id)| ApprovalProject{project_id,build_id}).collect();
+        grants.sort_by_key(|g|g.project_id);
+        Ok(grants)
+    }
+    pub fn stop_worker_approvals(&self)->Result<(),String>{
+        self.worker_approvals.lock().map_err(|e|e.to_string())?.clear();
+        Ok(())
     }
     pub fn set_worker_auto_approve(&self,store:&Store,project_id:i64,enabled:bool)->Result<bool,String>{
+        self.set_worker_grant(store,project_id,enabled,None)
+    }
+    pub fn set_worker_grant(&self,store:&Store,project_id:i64,enabled:bool,build_id:Option<i64>)->Result<bool,String>{
         // Serialize toggles with each other, project removal and worker startup.
         // Release the policy lock before acquiring a job lock (Feed uses the
         // opposite order). Incoming requests then either see the new policy
         // immediately or are in the pending queue we drain below.
         let active=self.active.lock().map_err(|e|e.to_string())?;
         store.project(project_id)?;
+        if enabled {
+            if let Some(parent)=build_id { store.require_build(project_id,parent)?; }
+        }
         {
             let mut policy=self.worker_approvals.lock().map_err(|e|e.to_string())?;
-            if !enabled{policy.remove(&project_id);return Ok(false)}
-            policy.insert(project_id);
+            if !enabled{
+                // A delayed completion from an older build cannot undo a
+                // newer build grant or an explicit project-wide choice.
+                if build_id.is_none()||policy.get(&project_id)==Some(&build_id){policy.remove(&project_id);}
+                return Ok(policy.contains_key(&project_id))
+            }
+            policy.insert(project_id,build_id);
         }
         for live in active.values(){
             let mut j=live.job.lock().unwrap();
             if j.spec.project_id!=project_id||j.ended.is_some(){continue}
             let count=j.approvals.len();
-            j.approvals.retain(|request| !live.auto_answer(project_id,request));
+            for request in std::mem::take(&mut j.approvals) {
+                if !live.auto_answer(&mut j,&request){j.approvals.push(request);}
+            }
             if j.approvals.len()<count{j.progress.mark(now(),"Auto-approved worker request");}
         }
         Ok(true)
@@ -524,7 +632,7 @@ impl Hub {
     pub(crate) fn with_idle_project<T>(&self,root:&Path,action:impl FnOnce()->Result<T,String>)->Result<T,String>{
         let active=self.active.lock().map_err(|e|e.to_string())?;
         if active.values().any(|j|root.starts_with(&j.root)||j.root.starts_with(root)){
-            return Err("Wait for the other project tasks to finish, then continue Unity setup.".into());
+            return Err("Wait for the other project tasks to finish, then retry.".into());
         }
         action()
     }
@@ -536,30 +644,51 @@ impl Hub {
     }
     pub fn busy(&self)->bool{self.active.lock().map_or(true,|active|!active.is_empty())}
     pub fn remove_projects(&self,store:&Store,ids:&[i64])->Result<(),String>{
+        self.remove_projects_with(store,ids,None)
+    }
+    pub(crate) fn remove_projects_with(&self,store:&Store,ids:&[i64],cleanup:Option<&crate::trials::Storage>)->Result<(),String>{
         let active=self.active.lock().map_err(|e|e.to_string())?;
         if active.values().any(|live|ids.contains(&live.job.lock().unwrap().spec.project_id)){
             return Err("Stop the active project tasks first.".into());
         }
+        let projects=cleanup.map(|_|store.list_projects()).transpose()?.unwrap_or_default();
         let mut db=store.conn.lock().map_err(|e|e.to_string())?;
         let tx=db.transaction().map_err(|e|e.to_string())?;
         for id in ids{
             if *id<=0{return Err("Invalid project.".into())}
-            for table in ["studio_jobs","studio_runs","studio_adapters","engine_mode","usage"]{
+            for table in ["studio_jobs","studio_runs","studio_adapters","engine_mode","usage","worker_decisions","worker_attempts","studio_provider_policy","build_checkpoints"]{
                 tx.execute(&format!("DELETE FROM {table} WHERE project_id=?1"),[id]).map_err(|e|e.to_string())?;
             }
             if tx.execute("DELETE FROM projects WHERE id=?1",[id]).map_err(|e|e.to_string())?!=1{
                 return Err("The project list changed. Refresh and try again.".into())
             }
         }
+        // Keep the library entry available for a retry if a trial file was
+        // locked. No worker can start between the idle check and cleanup.
+        if let Some(storage)=cleanup{
+            crate::trials::cleanup::clean(storage,&projects,ids)?;
+        }
         tx.commit().map_err(|e|e.to_string())?;
-        self.worker_approvals.lock().unwrap().retain(|id|!ids.contains(id));
+        self.worker_approvals.lock().unwrap().retain(|id,_|!ids.contains(id));
         Ok(())
     }
     pub fn start(&self,store:&Store,spec:Spec)->Result<Arc<Live>,String>{
         self.start_with_trial(store,spec,None)
     }
-    pub(crate) fn start_with_trial(&self,store:&Store,mut spec:Spec,trial:Option<crate::trials::Work>)->Result<Arc<Live>,String>{
+    pub(crate) fn start_with_trial(&self,store:&Store,spec:Spec,trial:Option<crate::trials::Work>)->Result<Arc<Live>,String>{
+        self.start_dispatch(store,spec,trial,Dispatch::default())
+    }
+    pub(crate) fn start_dispatch(&self,store:&Store,mut spec:Spec,trial:Option<crate::trials::Work>,dispatch:Dispatch)->Result<Arc<Live>,String>{
+        if dispatch.build_slot.is_some() && dispatch.build_id.is_none() {
+            return Err("A build step requires its parent plan.".into());
+        }
+        if dispatch.build_id.is_some() && (trial.is_some() || spec.role=="orchestrator") {
+            return Err("A trial or new plan cannot run as a build assignment.".into());
+        }
         if spec.inputs.len()>12||spec.inputs.iter().any(|p|p.len()>300){return Err("Invalid project attachments.".into())}
+        if spec.qa.as_ref().is_some_and(|q|spec.role!="review"||!q.is_object()||q.to_string().len()>24_000){
+            return Err("Invalid playtest requirements.".into())
+        }
         if spec.goal.trim().is_empty() || spec.goal.len()>10000 || spec.prompt.trim().is_empty() || spec.prompt.len()>40000 ||
             spec.scope.len()>1500 || spec.role.len()>64 || spec.engine.len()>64 || spec.effort.len()>64 || spec.model.as_ref().is_some_and(|m|m.len()>250) ||
             (spec.agent!="imported" && !crate::detect::BUILTINS.contains(&spec.agent.as_str())) {
@@ -574,13 +703,25 @@ impl Hub {
             PathBuf::from(store.project(spec.project_id)?.path)
         };
         let root=directory.canonicalize().map_err(|_|"Project folder is unavailable.")?;
-        if spec.engine=="Auto"{spec.engine=inspect(&root).engine;}
+        let automatic_engine=spec.engine=="Auto";
+        if automatic_engine{spec.engine=inspect(&root).engine;}
         if spec.unreal_batch.is_some()&&(spec.engine!="Unreal"||spec.role!="code"||trial.is_some()){
             return Err("An Unreal batch assignment requires an Unreal code task.".into())
         }
         let files=paths(&spec.scope)?;
+        if trial.is_none()&&!advisory(&spec.role){
+            if let Some(boundary)=migration_guard(&root,if automatic_engine{"Auto"}else{&spec.engine},&files)?{
+                if spec.prompt.len()+boundary.len()+2>40000{return Err("Shorten the brief to leave room for the migration paths.".into())}
+                spec.prompt.push_str("\n\n");
+                spec.prompt.push_str(boundary);
+            }
+        }
         let mut active=self.active.lock().unwrap();
+        if crate::unreal::package::active(spec.project_id){return Err("Unreal packaging is in progress. Wait or cancel it first.".into())}
         store.project(spec.project_id)?;
+        if let Some(parent)=dispatch.build_id {store.require_build(spec.project_id,parent)?;}
+        let running=active.values().any(|live| live.job.lock().unwrap().spec.project_id==spec.project_id);
+        store.check_budget(spec.project_id,dispatch.budget,dispatch.conservative,running)?;
         if active.len()>=8 {return Err("Eight specialists are already working. Stop one or wait for a result.".into());}
         for live in active.values(){
             let prev=live.job.lock().unwrap();
@@ -594,11 +735,12 @@ impl Hub {
                 return Err(format!("Possible conflict with task #{}. Choose separate files or wait until it finishes.",prev.id));
             }
         }
-        let mut j=Job{id:0,started:now(),ended:None,status:"starting".into(),activity:"Connecting".into(),progress:Default::default(),
-            spec,evidence:vec![],native_checks:vec![],reply:String::new(),reply_start:None,approvals:vec![],outcome:None,warnings:vec![],models:vec![],session_model:None,auto_review:false,model_hints:Default::default(),tree:None,applied:false,applied_patch:None};
-        j.id=store.new_job(&j)?;
+        let mut j=Job{id:0,run_state:None,started:now(),ended:None,status:"starting".into(),activity:"Connecting".into(),progress:Default::default(),
+            spec,evidence:vec![],evidence_meta:vec![],native_checks:vec![],reply:String::new(),reply_start:None,approvals:vec![],outcome:None,warnings:vec![],models:vec![],session_model:None,auto_review:false,model_hints:Default::default(),tree:None,applied:false,applied_patch:None};
+        j.id=store.new_attempt(&j,dispatch,trial.as_ref().map(|work|work.usage_label()))?;
         let id=j.id;
         let live=Arc::new(Live{job:Mutex::new(j),root,trial,paths:files,worker_approvals:self.worker_approvals.clone(),
+            store:store.clone(),build_id:dispatch.build_id,
             manager:AcpManager::default(),cancel:watch::channel(false).0,checks:Mutex::default()});
         active.insert(id,live.clone());
         Ok(live)
@@ -609,9 +751,27 @@ impl Hub {
     pub fn finish(&self,store:&Store,live:&Live)->Result<(),String>{
         let mut map=self.active.lock().unwrap();
         let j=live.snapshot();
+        if j.spec.role=="orchestrator" && j.status!="review" {
+            let mut policy=self.worker_approvals.lock().map_err(|e|e.to_string())?;
+            if policy.get(&j.spec.project_id)==Some(&Some(j.id)){policy.remove(&j.spec.project_id);}
+        }
         store.save_job(&j)?;
         map.remove(&j.id);
         Ok(())
+    }
+    pub fn ledger(&self,store:&Store,project_id:i64)->Result<crate::store::Ledger,String>{
+        let mut ledger=store.ledger(project_id)?;
+        let map=self.active.lock().map_err(|e|e.to_string())?;
+        for attempt in ledger.attempts.iter_mut().filter(|a|a.ended.is_none()){
+            if let Some(live)=map.get(&attempt.job_id){
+                let job=live.job.lock().unwrap();
+                attempt.status=job.status.clone();
+                attempt.ended=job.ended.map(|v|v as i64);
+            }else{
+                attempt.status="interrupted".into();
+            }
+        }
+        Ok(ledger)
     }
     pub fn list(&self,store:&Store,project_id:i64)->Result<Vec<Job>,String>{
         let map=self.active.lock().unwrap();
@@ -623,7 +783,7 @@ impl Hub {
                 list.push(j);
             }
         }
-        list.sort_by_key(|j|std::cmp::Reverse(j.id));
+        store.restore_builds(&mut list,project_id)?;
         Ok(list)
     }
     // Only live sessions can accept a response. Do not scan history or send
@@ -646,10 +806,41 @@ impl Store {
     pub fn project(&self,id:i64)->Result<Project,String>{
         self.list_projects()?.into_iter().find(|p|p.id==id).ok_or("Select a project first.".into())
     }
-    fn new_job(&self,j:&Job)->Result<i64,String>{
+    fn require_build(&self,project:i64,parent:i64)->Result<(),String>{
         let db=self.conn.lock().map_err(|e|e.to_string())?;
-        db.execute("INSERT INTO studio_jobs(project_id,payload) VALUES(?1,?2)",rusqlite::params![j.spec.project_id,serde_json::to_string(j).map_err(|e|e.to_string())?]).map_err(|e|e.to_string())?;
-        Ok(db.last_insert_rowid())
+        let valid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM studio_jobs j
+             LEFT JOIN build_checkpoints b ON b.plan_id=j.id
+             WHERE j.project_id=?1 AND j.id=?2 AND json_extract(j.payload,'$.spec.role')='orchestrator'
+             AND json_extract(j.payload,'$.status') NOT IN ('cancelled','failed')
+             AND NOT COALESCE(json_extract(b.state,'$.complete'),0)
+             AND NOT COALESCE(json_extract(b.state,'$.stopped'),0))",
+             [project,parent],|r|r.get(0)).map_err(|e|e.to_string())?;
+        if !valid{return Err("Choose a current build plan in this project.".into())}
+        Ok(())
+    }
+    #[cfg(test)]
+    fn new_job(&self,j:&Job)->Result<i64,String>{
+        self.new_attempt(j,Dispatch::default(),None)
+    }
+    fn new_attempt(&self,j:&Job,dispatch:Dispatch,trial:Option<String>)->Result<i64,String>{
+        let mut db=self.conn.lock().map_err(|e|e.to_string())?;
+        let tx=db.transaction().map_err(|e|e.to_string())?;
+        tx.execute("INSERT INTO studio_jobs(project_id,payload) VALUES(?1,?2)",rusqlite::params![j.spec.project_id,serde_json::to_string(j).map_err(|e|e.to_string())?]).map_err(|e|e.to_string())?;
+        let id=tx.last_insert_rowid();
+        let build=if j.spec.role=="orchestrator"{Some(id)}else{dispatch.build_id};
+        // A quit after the native launch but before the frontend receives its
+        // job ID must still leave this exact child linked to the edited slot.
+        if let (Some(plan),Some(slot))=(dispatch.build_id,dispatch.build_slot){
+            tx.execute("UPDATE build_checkpoints SET state=json_set(state,?1,?2,'$.linked',json('true'))
+                WHERE plan_id=?3 AND project_id=?4 AND version=1",
+                rusqlite::params![format!("$.links.\"{slot}\""),id,plan,j.spec.project_id]).map_err(|e|e.to_string())?;
+        }
+        tx.execute("INSERT INTO worker_attempts(job_id,project_id,build_id,build_slot,trial,role,agent,started,ended,status,applied)
+            VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+            rusqlite::params![id,j.spec.project_id,build,dispatch.build_slot,trial,j.spec.role,j.spec.agent,j.started as i64,j.ended.map(|v|v as i64),j.status,j.applied])
+            .map_err(|e|e.to_string())?;
+        tx.commit().map_err(|e|e.to_string())?;
+        Ok(id)
     }
     fn save_job(&self,j:&Job)->Result<(),String>{
         let db=self.conn.lock().map_err(|e|e.to_string())?;
@@ -717,6 +908,9 @@ pub fn inspect(root:&Path)->Profile {
             if name.ends_with(".project.json") && name.len()<=100 && !name.chars().any(char::is_control) {markers.push(name);}
         }
     }
+    if root.join("project.godot").symlink_metadata().is_ok_and(|m|m.is_file()&&m.len()>0&&crate::sources::regular(&m)){
+        markers.push("project.godot".into());
+    }
     markers.sort();markers.truncate(32);
     let has=|f:&str|markers.iter().any(|m|m==f);
     let mut checks=vec![];
@@ -733,6 +927,9 @@ pub fn inspect(root:&Path)->Profile {
         }
     }
     if has("ProjectSettings/ProjectVersion.txt") || (has("Assets") && has("Packages/manifest.json")) { engine="Unity"; }
+    if has("project.godot") && engine=="Auto" {engine="Godot";}
+    let incomplete=has("Assets")&&has("ProjectSettings/ProjectVersion.txt")&&has("Packages/manifest.json")&&
+        !crate::verify::unity_files_valid(root);
     if has("wally.toml") || markers.iter().any(|m|m.ends_with(".project.json")) || engine=="Auto"&&crate::verify::roblox::place(root).is_some() {engine="Roblox";}
     if let Ok(path)=crate::unreal::descriptor(root) {
         engine="Unreal";
@@ -747,6 +944,7 @@ pub fn inspect(root:&Path)->Profile {
     if engine=="Unity" && root.join("ProjectSettings/ProjectVersion.txt").is_file(){
         checks.extend(["Unity EditMode".into(),"Unity PlayMode".into()]);
     }
+    if incomplete{markers.push("Unity settings incomplete".into());}
     Profile{engine:engine.into(),markers,checks}
 }
 
@@ -754,7 +952,7 @@ pub fn inspect(root:&Path)->Profile {
 mod tests {
     use super::*;
     fn assignment()->Spec{
-        Spec{unreal_batch:None,agent:"claude".into(),role:"rigging".into(),project_id:1,scope:"Art/Rigs".into(),goal:"Check poses".into(),
+        Spec{qa:None,unreal_batch:None,agent:"claude".into(),role:"rigging".into(),project_id:1,scope:"Art/Rigs".into(),goal:"Check poses".into(),
             prompt:"Check the existing rigs".into(),engine:"Unity".into(),effort:"high".into(),model:Some("fable".into()),inputs:vec![]}
     }
     fn batch_assignment(id:i64,kind:&str)->Spec{
@@ -802,7 +1000,7 @@ mod tests {
     #[test]
     fn worker_approvals_use_exact_unambiguous_kinds_and_prefer_once(){
         use serde_json::json;
-        let pick=|options:Value|worker_allow_option(&json!({"params":{"options":options}})).map(str::to_owned);
+        let pick=|options:Value|worker_allow_option(&json!({"params":{"options":options}}),false).map(str::to_owned);
         let once=json!({"kind":"allow_once","optionId":"p2"});
         let always=json!({"kind":"allow_always","optionId":"p1"});
         let reject=json!({"kind":"reject_once","optionId":"allow_once","name":"Allow"});
@@ -834,6 +1032,149 @@ mod tests {
         hub.finish(&store,&run).unwrap();
         hub.remove_projects(&store,&[project]).unwrap();
         assert!(!hub.worker_auto_approve(project));
+    }
+
+    #[tokio::test]
+    async fn build_grants_are_scoped_and_only_redacted_decisions_survive_restart(){
+        use serde_json::json;
+        let db=std::env::temp_dir().join(format!("studio-policy-{}.sqlite",getrandom::u64().unwrap()));
+        {
+            let store=Store::open(&db).unwrap();
+            let project=store.create_project("A",env!("CARGO_MANIFEST_DIR")).unwrap().id;
+            let other=store.create_project("B",env!("CARGO_MANIFEST_DIR")).unwrap().id;
+            let hub=Hub::default();
+            let parent=hub.start(&store,Spec{project_id:project,role:"orchestrator".into(),..assignment()}).unwrap();
+            let plan=parent.snapshot().id;
+            assert!(hub.set_worker_grant(&store,other,true,Some(plan)).is_err());
+            let ctx=Dispatch{build_id:Some(plan),build_slot:Some(2),..Default::default()};
+            let child=hub.start_dispatch(&store,assignment(),None,ctx).unwrap();
+            let unrelated=hub.start(&store,Spec{scope:"Other".into(),..assignment()}).unwrap();
+            let ask=|worker:&Arc<Live>,id:u64,once:bool|{
+                let rx=worker.manager.test_permission(id);
+                let mut options=vec![json!({"optionId":"persistent","kind":"allow_always"}),
+                    json!({"optionId":"no","kind":"reject_once"})];
+                if once{options.push(json!({"optionId":"yes","kind":"allow_once"}));}
+                Feed::new(worker).emit("acp://permission",json!({"requestId":id,"params":{"options":options,
+                    "toolCall":{"kind":"execute","title":"private-command","rawInput":"private-prompt"}}}));
+                rx
+            };
+            let pending=ask(&child,1,true);
+            hub.set_worker_grant(&store,project,true,Some(plan)).unwrap();
+            assert_eq!(pending.await.unwrap(),"yes");
+            assert_eq!(ask(&child,2,true).try_recv().unwrap(),"yes");
+            let permanent=ask(&child,3,false);
+            let mut outside=ask(&unrelated,4,true);
+            assert_eq!(child.snapshot().approvals.len(),1);
+            assert_eq!(unrelated.snapshot().approvals.len(),1);
+            child.answer(3,"no".into()).await.unwrap();
+            assert_eq!(permanent.await.unwrap(),"no");
+            hub.set_worker_grant(&store,other,true,None).unwrap();
+            assert_eq!(hub.worker_approval_projects().unwrap(),vec![
+                ApprovalProject{project_id:project,build_id:Some(plan)},ApprovalProject{project_id:other,build_id:None}]);
+            let stopped=json!({"id":plan,"project":project,"links":{"2":child.snapshot().id},"stopped":true});
+            hub.checkpoint_build(&store,project,plan,0,&stopped).unwrap();
+            assert!(!hub.worker_auto_approve(project));
+            assert!(hub.worker_auto_approve(other));
+            assert!(outside.try_recv().is_err());
+            assert!(hub.set_worker_grant(&store,project,true,Some(plan)).is_err());
+            unrelated.stop();
+            hub.set_worker_grant(&store,project,true,None).unwrap();
+            assert!(hub.set_worker_grant(&store,project,false,Some(plan)).unwrap());
+            assert_eq!(ask(&child,5,false).try_recv().unwrap(),"persistent");
+            hub.stop_worker_approvals().unwrap();
+            assert!(hub.worker_approval_projects().unwrap().is_empty());
+            assert_eq!(ask(&child,6,true).try_recv(),Err(tokio::sync::oneshot::error::TryRecvError::Empty));
+        }
+        {
+            let store=Store::open(&db).unwrap();
+            let rows=store.worker_permission_history(1).unwrap();
+            assert_eq!(rows.len(),4);
+            assert_eq!(rows[0].duration,"persistent");
+            assert_eq!((&*rows[1].source,&*rows[1].decision),("manual","deny"));
+            assert_eq!((&*rows[2].source,&*rows[2].category),("build","execute"));
+            assert!(!serde_json::to_string(&rows).unwrap().contains("private-"));
+            assert!(store.worker_permission_history(2).unwrap().is_empty());
+            Hub::default().remove_projects(&store,&[1]).unwrap();
+            assert!(store.worker_permission_history(1).unwrap().is_empty());
+        }
+        std::fs::remove_file(db).unwrap();
+    }
+
+    #[test]
+    fn acknowledged_edits_survive_a_quit_between_launch_and_child_acknowledgment(){
+        use serde_json::json;
+        let store=Store::open(Path::new(":memory:")).unwrap();
+        let project=store.create_project("Test",env!("CARGO_MANIFEST_DIR")).unwrap().id;
+        let hub=Hub::default();
+        let parent=hub.start(&store,Spec{project_id:project,role:"orchestrator".into(),..assignment()}).unwrap();
+        let plan=parent.snapshot().id;
+        {
+            let mut j=parent.job.lock().unwrap();
+            j.status="review".into();j.ended=Some(now());
+        }
+        hub.finish(&store,&parent).unwrap();
+        let mut state=json!({"id":plan,"project":project,"links":{},"active":true,"editVersion":1,"planningEdits":[{"revise":"adjust pose"}]});
+        assert_eq!(hub.checkpoint_build(&store,project,plan,0,&state).unwrap(),1);
+        assert!(hub.checkpoint_build(&store,project,plan,0,&state).is_err());
+        let dispatch=Dispatch{build_id:Some(plan),build_slot:Some(42),..Default::default()};
+        let child=hub.start_dispatch(&store,assignment(),None,dispatch).unwrap();
+        let child_id=child.snapshot().id;
+        let restarted=Hub::default();
+        let jobs=restarted.list(&store,project).unwrap();
+        assert_eq!(jobs.len(),2);
+        assert_eq!(jobs[0].status,"interrupted");
+        let checkpoint=jobs[1].run_state.as_ref().unwrap();
+        assert_eq!(checkpoint.state["links"]["42"],child_id);
+        assert_eq!(checkpoint.state["planningEdits"][0]["revise"],"adjust pose");
+        assert_eq!(checkpoint.edit_version,1);
+        assert!(!restarted.busy());
+        state["editVersion"]=json!(0);
+        assert!(hub.checkpoint_build(&store,project,plan,1,&state).is_err());
+        state["editVersion"]=json!(2);
+        state["links"]=json!({"42":plan});
+        assert!(hub.checkpoint_build(&store,project,plan,1,&state).is_err());
+        hub.finish(&store,&child).unwrap();
+        let retry=hub.start_dispatch(&store,assignment(),None,dispatch).unwrap();
+        let retry_id=retry.snapshot().id;
+        hub.finish(&store,&retry).unwrap();
+        state["links"]=json!({"42":retry_id});
+        state["complete"]=json!(true);
+        hub.set_worker_grant(&store,project,true,Some(plan)).unwrap();
+        assert_eq!(hub.checkpoint_build(&store,project,plan,1,&state).unwrap(),2);
+        assert!(!hub.worker_auto_approve(project));
+        for (job,cost) in [(child_id,0.5),(retry_id,1.25)]{
+            store.record_turn(&crate::store::UsageRecord{project_id:project,cost_usd:Some(cost),..Default::default()},Some(job),false).unwrap();
+        }
+        let ledger=hub.ledger(&store,project).unwrap();
+        assert_eq!(ledger.attempts.len(),3);
+        assert_eq!(ledger.attempts[0].accepted,Some(true));
+        assert_eq!(ledger.attempts[1].accepted,Some(false));
+        assert_eq!(ledger.attempts[2].accepted,None);
+        assert_eq!(ledger.attempts.iter().map(|a|a.cost_usd).sum::<f64>(),ledger.total_cost_usd);
+        for _ in 0..=PLAN_HISTORY_LIMIT {store.new_job(&retry.snapshot()).unwrap();}
+        let restored=Hub::default().list(&store,project).unwrap();
+        assert!(restored.iter().any(|j|j.id==retry_id));
+        assert!(restored.iter().any(|j|j.id==plan&&j.run_state.is_some()));
+        assert!(restored.len()<=RECENT_JOBS+2);
+    }
+
+    #[test]
+    fn near_limit_dispatch_serializes_workers_and_rechecks_posted_usage(){
+        use crate::store::UsageRecord;
+        let store=Store::open(Path::new(":memory:")).unwrap();
+        let project=store.create_project("Test",env!("CARGO_MANIFEST_DIR")).unwrap().id;
+        let hub=Hub::default();
+        let context=Dispatch{budget:10.0,conservative:true,..Default::default()};
+        let start=|scope:&str|hub.start_dispatch(&store,Spec{scope:scope.into(),..assignment()},None,context);
+        store.record_usage(&UsageRecord{project_id:project,cost_usd:Some(8.0),..Default::default()}).unwrap();
+        let first=start("Art/A").unwrap();
+        assert!(start("Art/B").err().unwrap().starts_with("Budget queue:"));
+        store.record_turn(&UsageRecord{project_id:project,cost_usd:Some(1.0),..Default::default()},Some(first.snapshot().id),false).unwrap();
+        hub.finish(&store,&first).unwrap();
+        let second=start("Art/B").unwrap();
+        store.record_turn(&UsageRecord{project_id:project,cost_usd:Some(1.0),..Default::default()},Some(second.snapshot().id),false).unwrap();
+        hub.finish(&store,&second).unwrap();
+        assert!(start("Art/C").err().unwrap().contains("limit reached"));
     }
     #[test]
     fn auto_review_is_limited_to_scoped_claude_writers(){
@@ -1007,6 +1348,21 @@ mod tests {
         assert_eq!(checks.decline(&request("PTC: Inspect level")),None);
         assert_eq!(checks.decline(&request("Run command")),None);
         assert_eq!(checks.decline(&request("Run command")),None);
+    }
+    #[test]
+    fn mixed_project_keeps_migration_inputs_out_of_write_scopes(){
+        let root=std::env::temp_dir().join(format!("studio-mixed-{:016x}",getrandom::u64().unwrap()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(root.join("ProjectSettings")).unwrap();
+        std::fs::write(root.join("ProjectSettings/ProjectVersion.txt"),"m_EditorVersion: 1").unwrap();
+        std::fs::write(root.join("Game.uproject"),r#"{"FileVersion":3}"#).unwrap();
+        for (engine,scope,allowed) in [("Auto","Source",false),("Unity","Content/Map",false),("Unity Web","Game.uproject",false),
+            ("Unity","Assets/Art",true),("Unreal","Assets/Art",false),("Unreal","Source/Game",true),("Unity","SourceArt",true)]{
+            let result=migration_guard(&root,engine,&paths(scope).unwrap());
+            assert_eq!(result.is_ok(),allowed,"{engine} {scope}");
+            if allowed{assert!(result.unwrap().unwrap().contains("read-only"))}
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn conflicts_are_case_insensitive_and_component_aware(){

@@ -5,6 +5,8 @@ use serde_json::Value;
 use crate::{sources,store::Store};
 pub mod mcp;
 pub mod background;
+pub(crate) mod package;
+pub(crate) mod smoke;
 pub(crate) mod visual;
 // A standalone game or automation run must not claim the user's default MCP port.
 const NO_AUTO_MCP: &str = "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False";
@@ -101,12 +103,19 @@ impl InstallPaths{
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize,Debug)]
 pub struct UnrealInstallation{
     pub(crate) version:String,
     pub(crate) editor:PathBuf,
     #[serde(skip_serializing_if="Option::is_none")]
     pub(crate) uat:Option<PathBuf>,
+    #[serde(skip)]
+    pub(crate) explicit:bool,
+    #[serde(skip)]
+    verified_version:bool,
+}
+pub(crate) fn engine_root(editor:&Path)->Option<&Path>{
+    editor.ancestors().take(8).find(|p|p.file_name().is_some_and(|s|s.eq_ignore_ascii_case("Engine")))
 }
 fn installations(paths:&InstallPaths)->Vec<UnrealInstallation>{
     let mut seen=std::collections::HashSet::new();
@@ -114,20 +123,23 @@ fn installations(paths:&InstallPaths)->Vec<UnrealInstallation>{
     for (editor,mut version) in paths.candidates(None){
         if !editor.is_absolute()||!editor.metadata().is_ok_and(|m|m.is_file()&&m.len()>0){continue}
         let identity=editor.canonicalize().unwrap_or_else(|_|editor.clone());
-        if !seen.insert(identity){continue}
-        let engine=editor.ancestors().take(8).find(|p|p.file_name().is_some_and(|s|s.eq_ignore_ascii_case("Engine")));
+        if !seen.insert(identity.clone()){continue}
+        let engine=engine_root(&identity);
+        let explicit=paths.explicit.as_ref()==Some(&editor);
+        let mut verified_version=false;
         if let Some(dir)=engine{
             let data=install_data(&dir.join("Build/Build.version"));
             if let (Some(major),Some(minor))=(data["MajorVersion"].as_u64(),data["MinorVersion"].as_u64()){
                 version=format!("{major}.{minor}");
+                verified_version=true;
             }else if version.is_empty(){
                 let folder=dir.parent().and_then(Path::file_name).and_then(OsStr::to_str).unwrap_or_default();
                 version=folder.strip_prefix("UE_").or_else(||folder.strip_prefix("UnrealEngine_"))
                     .filter(|s|numeric_version(s)).unwrap_or_default().to_owned();
             }
         }
-        let uat=engine.map(|dir|dir.join(UAT_SCRIPT)).filter(|p|p.is_file());
-        result.push(UnrealInstallation{version,editor,uat});
+        let uat=engine.map(|dir|engine_path(&dir.join(UAT_SCRIPT))).filter(|p|p.is_file());
+        result.push(UnrealInstallation{version,editor,uat,explicit,verified_version});
         if result.len()==32{break}
     }
     result
@@ -139,17 +151,78 @@ pub(crate) fn installed()->Vec<UnrealInstallation>{
 pub async fn unreal_installations()->Vec<UnrealInstallation>{
     installed()
 }
-pub fn editor(project:&Path,cmd:bool)->Result<PathBuf,String>{
+// A custom EngineAssociation can be a GUID, or empty for an in-tree
+// project. Approval is limited to this Studio session and to this project,
+// association, editor binary and installed version. No .uproject writes.
+static CONFIRMED:std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>>=
+    std::sync::LazyLock::new(Default::default);
+pub(crate) struct Selection<'a>{
+    pub(crate) selected:Option<&'a UnrealInstallation>,
+    pub(crate) notice:Option<String>,
+    pub(crate) approval:Option<String>,
+    pub(crate) missing:String,
+}
+fn custom_key(project:&Path,association:&str,installation:&UnrealInstallation)->Option<String>{
+    use sha2::{Digest,Sha256};
+    let path=installation.editor.canonicalize().ok()?;
+    let meta=path.metadata().ok()?;
+    let identity=(project.canonicalize().ok()?,association,path,meta.modified().ok()?,meta.len(),&installation.version);
+    Some(Sha256::digest(format!("{identity:?}").as_bytes()).iter().map(|b|format!("{b:02x}")).collect())
+}
+pub(crate) fn select<'a>(project:&Path,list:&'a [UnrealInstallation])->Selection<'a>{
     let ver=version(project);
-    for (path,_) in InstallPaths::local().candidates(Some(&ver)){
-        if !path.is_absolute()||!path.is_file(){continue}
-        if cfg!(windows)&&cmd{
-            let cli=path.with_file_name("UnrealEditor-Cmd.exe");
-            if cli.is_file(){return Ok(cli)}
+    let numeric=numeric_version(&ver);
+    let expected=if numeric {ver.as_str()}else{"custom source build"};
+    let mut result=Selection{
+        selected:list.iter().find(|item|!item.explicit && numeric && item.version==ver),
+        notice:None,approval:None,
+        missing:format!("No matching Unreal Editor ({expected}). Install the associated version or configure ULTRA_UNREAL_EDITOR and restart Studio."),
+    };
+    if let Some(explicit)=list.iter().find(|item|item.explicit){
+        if numeric && explicit.verified_version {
+            if explicit.version==ver {result.selected=Some(explicit)}
+            else{
+                let action=if result.selected.is_some(){"Studio will use the matching installed editor."}else{"Install the matching editor."};
+                result.notice=Some(format!("ULTRA_UNREAL_EDITOR points to {}. This project requests {ver}. {action}",explicit.version));
+            }
+        }else{
+            let key=custom_key(project,&ver,explicit);
+            if key.as_ref().is_some_and(|key|CONFIRMED.lock().is_ok_and(|keys|keys.contains(key))){
+                result.selected=Some(explicit);
+                result.notice=Some("Custom editor confirmed for this project until Studio exits.".into());
+            }else{
+                let detected=if explicit.verified_version{explicit.version.as_str()}else{"unverified version"};
+                let fallback=if result.selected.is_some(){" Studio will use the matching installed editor unless you confirm the override."}else{""};
+                result.notice=Some(format!("Studio cannot verify the override ({detected}) against this project ({expected}). Confirm only a compatible source build.{fallback}"));
+                result.approval=key;
+            }
         }
-        return Ok(path)
     }
-    Err(format!("Unreal Editor {ver} was not found. Install the matching engine or set ULTRA_UNREAL_EDITOR to its absolute executable path and restart Studio."))
+    result
+}
+#[tauri::command]
+pub(crate) fn unreal_confirm_source(store:tauri::State<'_,Store>,project_id:i64,confirmation:String)->Result<(),String>{
+    if crate::probing_disabled(){return Err("Editor overrides are disabled for this session.".into())}
+    let project=descriptor(Path::new(&store.project(project_id)?.path))?;
+    let list=installed();
+    if select(&project,&list).approval.as_ref()!=Some(&confirmation){
+        return Err("The project or override changed. Recheck the editor before confirming.".into())
+    }
+    CONFIRMED.lock().map_err(|_|"Cannot confirm the editor.")?.insert(confirmation);
+    Ok(())
+}
+pub fn editor(project:&Path,cmd:bool)->Result<PathBuf,String>{
+    let list=installed();
+    let choice=select(project,&list);
+    let Some(found)=choice.selected else{
+        return Err(choice.notice.map_or_else(||choice.missing.clone(),|why|format!("{why} {}",choice.missing)))
+    };
+    if cfg!(windows)&&cmd{
+        let cli=found.editor.with_file_name("UnrealEditor-Cmd.exe");
+        let root=found.editor.canonicalize().ok().and_then(|p|engine_root(&p).map(Path::to_path_buf));
+        if cli.is_file()&&root.is_some()&&cli.canonicalize().is_ok_and(|p|engine_root(&p)==root.as_deref()){return Ok(cli)}
+    }
+    Ok(found.editor.clone())
 }
 pub fn automation(root:&Path,output:&Path)->Result<tokio::process::Command,String>{
     let project=descriptor(root)?;
@@ -202,6 +275,41 @@ pub async fn unreal_status(store:tauri::State<'_,Store>,project_id:i64,action:St
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn override_mismatch_uses_matching_version_and_custom_sources_require_confirmation(){
+        let root=std::env::temp_dir().join(format!("studio-versions-{:x}",getrandom::u64().unwrap()));
+        for minor in [8,9]{
+            let dir=root.join(format!("UE_5.{minor}"));
+            let editor=dir.join(EDITOR_BINARY);
+            fs::create_dir_all(editor.parent().unwrap()).unwrap();
+            fs::write(editor,b"fixture").unwrap();
+            fs::create_dir_all(dir.join("Engine/Build")).unwrap();
+            fs::write(dir.join("Engine/Build/Build.version"),format!(r#"{{"MajorVersion":5,"MinorVersion":{minor}}}"#)).unwrap();
+        }
+        let list=installations(&InstallPaths{
+            explicit:Some(root.join("UE_5.8").join(EDITOR_BINARY)),
+            launcher:None,bases:vec![(root.clone(),"UE_")],
+        });
+        let project=root.join("Game.uproject");
+        let data=r#"{"FileVersion":3,"EngineAssociation":"5.9"}"#;
+        fs::write(&project,data).unwrap();
+        let selected=select(&project,&list);
+        assert_eq!(selected.selected.unwrap().version,"5.9");
+        let warning=selected.notice.unwrap();
+        assert!(warning.contains("5.8")&&warning.contains("5.9")&&selected.approval.is_none());
+        assert!(select(&project,&list[..1]).selected.is_none());
+        assert_eq!(fs::read_to_string(&project).unwrap(),data);
+        fs::write(&project,r#"{"FileVersion":3,"EngineAssociation":"StudioSource"}"#).unwrap();
+        let source=select(&project,&list);
+        assert!(source.selected.is_none());
+        let key=source.approval.unwrap();
+        CONFIRMED.lock().unwrap().insert(key.clone());
+        assert_eq!(select(&project,&list).selected.unwrap().version,"5.8");
+        fs::write(&list[0].editor,b"different build").unwrap();
+        assert!(select(&project,&list).selected.is_none());
+        CONFIRMED.lock().unwrap().remove(&key);
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn discovers_installed_tools_before_a_project_exists(){
         let root=std::env::temp_dir().join(format!("ultra-install-{}",std::process::id()));

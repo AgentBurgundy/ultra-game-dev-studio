@@ -45,7 +45,7 @@ async fn worker_auto_approve_drains_the_selected_project_and_follows_live_toggle
     let task = |project_id, scope: &str| Spec {
         project_id, scope: scope.into(), role: "code".into(), engine: "Roblox".into(),
         agent: "codex".into(), model: None, effort: "medium".into(), inputs: vec![],
-        goal: "Check files only".into(), prompt: "Check".into(), unreal_batch: None,
+        goal: "Check files only".into(), prompt: "Check".into(), qa: None, unreal_batch: None,
     };
 
     timeout(Duration::from_secs(30), async {

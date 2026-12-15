@@ -1,4 +1,5 @@
 import type {Entry,GameIndex} from './game';
+import {isTestFile} from './projectInventory.ts';
 import {unityEngine} from './planning.ts';
 
 // The index spans the whole checkout, including imported projects and QA output.
@@ -7,7 +8,6 @@ const unsafe=/(?:^|\/)\.|[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\\:<>]|^\/
 const privatePath=/(?:^|[\/._ -])(?:StudioInputs|personal|private|users?|auth|tokens?|credentials?|secrets?|private[-_ ]?keys?|passw(?:or)?ds?|api[-_ ]?keys?|photos?|config|local)(?:[\/._ -]|$)/i;
 const generated=/(?:^|[\/._ -])(?:node_modules|target|dist|builds?|bin|obj|vendor|third[-_ ]?party|packages?|library|intermediate|binaries|deriveddatacache|logs?|cache|temp|saved|generated|__pycache__)(?:\/|$)|\.(?:d\.ts|bundle\.js|min\.js|generated\.h)$/i;
 const ancillary=/(?:^|[\/._ -])(?:backups?|archive|docs?|reports?|coverage|screenshots?|captures|playtests?|preview|MotionSources|references|fixtures?|mocks?|examples?|samples?~?|startercontent)(?:[\/._ -]|$)/i;
-const tests=/(?:^|\/)(?:__tests__|tests?|specs?|e2e|automation)\/|(?:^|[\/._-])(?:tests?|spec|smoke)\.[^.]+$/i;
 const supporting=/(?:^|\/)(?:ui|fx)\/|camera|hud|widget|menu|canvas|render|input|audio|sound|animat|network|savegame|\.build\.cs$/i;
 const main=/(?:^|\/)(?:main|index|bootstrap|app|game|init|start|boot|entry)(?:\.|$)|gamemode|gameinstance|playercontroller/i;
 const logic=/gameplay|player|character|movement|combat|controller|session|simulation|gamestate|physics|level|world|pawn/i;
@@ -24,7 +24,8 @@ function candidate(e:Entry,target:string):Candidate|undefined{
   const auto=target==='Auto';
   const unity=auto||unityEngine(target),unreal=auto||target==='Unreal',roblox=auto||target==='Roblox';
   const web=auto||target==='three.js'||target==='Browser';
-  const test=tests.test(path)||/Tests?\.[^.]+$/.test(file);
+  const test=isTestFile(e);
+  if(!test&&/(?:^|\/)tools?\//i.test(path))return;
   if(!test){
     if(unreal&&/^[^/]+\.uproject$/i.test(path))return result('entryCandidates',5);
     if((unreal&&/^Content\/.+\.umap$/i.test(path))||(unity&&/^Assets\/.+\.unity$/i.test(path))||

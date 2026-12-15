@@ -1,6 +1,9 @@
 import {QualityReview} from './QualityReview';
+import {BuildCheckpoint} from './BuildCheckpoint';
+import {buildRoute} from './buildRoute';
 import {WorkerApprovalButton} from './WorkerApprovals';
 import {layoutIssue,planEngine,recoveryDraft} from './buildReadiness';
+import {finalReport} from './briefContext';
 import {reviewFacts} from './quality';
 import {providedPrefix} from './attachments';
 import {conceptLabel} from './conceptArt';
@@ -9,12 +12,15 @@ import {Icon,ICONS,short} from './kit';
 import {modelStatus,roleKey} from './modelRouting';
 import {CopyText} from './CopyText';
 import {fixRequest,polishRequest} from './iteration';
-import {playBeats} from './playDirection';
+import {sharedDesign} from './planEdits';
+import {PlanChange} from './PlanChanges';
+import {roomSlot,roomTask} from './firstPlayable';
+import {RoomReview} from './RoomReview';
 import {selectBaseline} from './qaBaseline';
 import {Picture} from './DirectorAssets';
 import {call} from './game';
 import {Portrait} from './pixel';
-import {isActive,roleOf,sliceDetails,type Job} from './specialists';
+import {isActive,roleOf,type Job} from './specialists';
 import type {Builds} from './useBuilds';
 import {blockedReason,jobLabel,stepName,taskSummary,findLinks,finished,taskTitle,interruptedRig,rigFiles,primaryRigs,timedOut} from './workflow';
 import {Markdown} from './markdown';
@@ -137,6 +143,9 @@ function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps
  const activeRows=rows.filter(r=>r.kind==='live');
  const problems=rows.filter(r=>r.kind==='attention');
  const complete=!reviewing&&!!items.length&&done===items.length&&!run.issue&&!run.active&&!run.stopped&&!run.changing;
+ const room=items[0]?.slot===roomSlot;
+ const roomReport=room&&!run.active&&!run.stopped&&run.firstPlayable?.reviewId?tasks.find(t=>t?.id===run.firstPlayable?.reviewId):undefined;
+ const route=!roomReport&&!run.planOnly&&!run.stopped&&!complete&&!run.changing?buildRoute(rows,planEngine(job,items,builds.index?.profile.engine||'Auto'),run.entry):undefined;
  const interrupted=tasks.find((t,i)=>interruptedRig(t,items[i]));
  const saved=interrupted&&builds.index?
    unrealSourceWork(interrupted.spec.engine,interrupted.spec.role,interrupted.spec.scope)?
@@ -152,6 +161,7 @@ function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps
  const [editing,setEditing]=useState<{slot:number;text:string;grant?:ModuleEdit}>();
  // Keep unsent wording when switching rows, never carry a scope grant across edits.
  const [drafts,setDrafts]=useState<Partial<Record<number,string>>>({});
+ const [extraAssets,setExtraAssets]=useState<Record<number,string>>({});
  const [saving,setSaving]=useState(false);
  const [showTasks,setShowTasks]=useState<boolean>();
  const [full,setFull]=useState(false);
@@ -208,7 +218,7 @@ function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps
    if(t?.status!=='review'||t.spec.engine!=='Unreal'||t.spec.role!=='code'||!rows[i].reason)return [];
    const slot=items[i].slot;
    const offer=builds.preparationOffer(job,slot,t.id);
-   return offer?[{slot,id:t.id,scope:offer.scope}]:[];
+   return offer?[{slot,id:t.id,scope:offer.scope,required:offer.required}]:[];
  }):[];
  const canStop=run.active||live||reviewing||(!run.planOnly&&!run.stopped&&!complete&&!run.complete&&items.length>0);
  async function change(action:()=>Promise<string>,changedSlot?:number){
@@ -227,39 +237,62 @@ function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps
  }
  const last=tasks[tasks.length-1];
  const verdict=complete&&last?.spec.role==='review'?jobLabel(last):undefined;
- const report=last?.reply?.trim()||'';
+ const report=last?finalReport(last):'';
  const brief=report.split('\n').find(line=>verdict==='Needs fixes'&&/^[#*\s-]*FAIL\b/i.test(line))||report.split('\n')[0];
- const facts=verdict&&last?reviewFacts(report,last):undefined;
+ const facts=verdict&&last?reviewFacts(last.reply,last):undefined;
  const comparison=verdict&&last?selectBaseline(board.rows.filter(j=>j.id<last.id),last.spec.project_id,last.spec.engine,run.baselineId):undefined;
- const beats=items.length?playBeats(job.reply):[];
- const slice:Record<string,string>=items.length?sliceDetails(job.reply):{};
+ const {beats,slice}=sharedDesign(job,run);
  const summary=facts?.pass&&facts.nativeIssue?facts.nativeIssue.check+(facts.nativeIssue.status==='Failed'?' failed.':' was skipped.')+' Studio could not confirm the Playtester’s pass.':
    facts?.pass&&verdict==='Untested'?'The Playtester reported a pass. Studio could not verify the required evidence.':brief.length>300?brief.slice(0,300)+'…':brief;
- const state=run.changing?(run.stopped?'Cancelling build…':'Updating tasks…'):builds.preparingUnity?.(run)?'Preparing Unity project…':reviewing?'Review concept art':pending?'Needs approval':run.stopped?'Stopped':planning?'Planning':issue?'Paused':complete?(verdict??'Team finished'):run.active?(running.length>1?running.length+' specialists active':live?stepName(items[tasks.indexOf(live)])+' working':'Checking files'):run.planOnly?'Plan ready':'Ready to continue';
+ const state=run.changing?(run.stopped?'Cancelling build…':'Updating tasks…'):builds.packaging?.(run)?'Packaging and verifying Unreal player…':builds.preparingUnity?.(run)?'Preparing Unity project…':reviewing?'Review concept art':pending?'Needs approval':run.stopped?'Stopped':planning?'Planning':issue?'Paused':complete?(verdict??'Team finished'):run.active?(running.length>1?running.length+' specialists active':live?stepName(items[tasks.indexOf(live)])+' working':'Checking files'):run.planOnly?'Plan ready':'Ready to continue';
  return <section ref={card} className="build-card" data-verdict={verdict} data-plan={job.id} aria-label="Director progress">
    <div className="build-head">
-     <div><small className={pending||issue||verdict==='Needs fixes'||verdict==='Untested'?'attention':run.active||planning?'pulse':''} role="status">{state}</small>
+     <div><small className={pending||issue||roomReport||verdict==='Needs fixes'||verdict==='Untested'?'attention':run.active||planning?'pulse':''} role="status">{roomReport?'Review the first playable':state}</small>
        <strong>{taskTitle(job)}</strong><small className="model-caption">{job.spec.agent} · {modelStatus(job).model} · {job.spec.engine}</small></div>
      {canStop&&<button className="deck-btn stop-build" title="Stop this build and keep files already written" onClick={()=>void change(()=>builds.stop(run))} disabled={busy}>Cancel build</button>}
    </div>
    {notice&&<p className="build-note" role="status">{notice}</p>}
+   {run.fileUndoIssue&&<p className="build-note">{run.fileUndoIssue}</p>}
+   {run.fileUndo&&<BuildCheckpoint key={run.fileUndo.stamp} snapshot={run.fileUndo} projectId={job.spec.project_id} planId={job.id}
+     disabled={!!(busy||live||builds.active||otherBuild)} refresh={()=>void board.refresh()}/>}
+   {roomReport&&run.firstPlayable?.player?<RoomReview key={roomReport.id} job={roomReport} player={run.firstPlayable.player}
+     disabled={!!busy||!canEdit} change={change} inspect={inspect} decide={choice=>builds.decideRoom(job,roomReport.id,choice)}/>:
+     room&&!run.stopped&&<p className="build-note">First playable · Build one room with temporary art and check control, choice and retry. Production waits for your approval.</p>}
    {!!run.planningEdits?.length&&<div className="build-note" role="status"><b>Changes saved for this plan</b>
      {run.planningEdits.map((edit,i)=><div key={i}>{edit.revise}</div>)}
    </div>}
-   {planning&&run.planOnly&&<button className="deck-btn" disabled={busy} onClick={()=>{
-     try{builds.startWhenReady(job);setNotice('The team will start when the plan is ready.')}
+   {run.editInbox?.map((pending,i)=><PlanChange key={run.editVersion+'-'+i} pending={pending}
+     items={items} disabled={!!busy||!canEdit} resolve={slots=>void change(()=>builds.resolveEdit(job,pending,slots))}/>)}
+   {!!run.exclusions?.length&&<p className="build-note">Excluded from this build · {run.exclusions.join(', ')}</p>}
+   {!!run.editInputs?.length&&<p className="build-note">Added references · {run.editInputs.map(s=>s.split('/').pop()).join(', ')}</p>}
+    {planning&&run.planOnly&&<button className="deck-btn" disabled={busy} onClick={async()=>{
+     try{await builds.startWhenReady(job);setNotice('The team will start when the plan is ready.')}
      catch(e){setErr(String(e))}
    }}>Build when ready</button>}
    {running.length>1&&running.some(j=>!j.approvals.length)&&<p className="build-note" role="status">Working now · {running.filter(j=>!j.approvals.length).map(j=>stepName(items[tasks.indexOf(j)])).join(', ')}</p>}
    {planning&&(inChat?<p className="build-note">{activity(job).summary}</p>:<ActivityDetails job={job}/>)}
    {!!items.length&&(beats.length>0||slice.playtest)&&<details className="play-direction">
-     <summary>What to playtest{run.baselineId&&<span>Compare with #{run.baselineId}</span>}</summary>
+     <summary>What to playtest{!!run.mechanics?.length&&<span>Revision {run.mechanics.length}</span>}{run.baselineId&&<span>Compare with #{run.baselineId}</span>}</summary>
      {slice.moment&&<p>{slice.moment}</p>}
      {beats.length>0&&<ol>{beats.map((beat,i)=><li key={i}><b>{beat.trigger}</b>
        <div>{beat.response}</div><small>{beat.check}</small></li>)}</ol>}
      {slice.playtest&&<p><b>Try it</b> {slice.playtest}</p>}
    </details>}
    {board.error&&live&&<p className="build-issue">{board.error}</p>}
+   {route&&<div className="build-note qa-build-route" aria-label="Path to a playable build">
+     <b>Before Play</b>
+     <div>{route.steps.map((i,n)=><span key={i}>
+       {n>0&&' → '}
+       <button className="deck-btn" type="button" onClick={()=>{
+         const slot=items[i].slot;
+         visit(slot);
+         if(route.repair&&canEdit&&!busy)requestAnimationFrame(()=>{
+           card.current?.querySelector<HTMLButtonElement>('.build-step[data-slot="'+slot+'"] .edit-step')?.click();
+         });
+       }}>{stepName(items[i])}{n>0?' · '+rows[i].label:''}</button>
+     </span>)}</div>
+     <small>{short(route.reason,220)}</small>
+   </div>}
    {!!items.length&&<div className="build-overview">
      <div className="step-meter" role="progressbar" aria-label="Finished assignments" aria-valuenow={done} aria-valuemin={0} aria-valuemax={items.length}
        aria-valuetext={done+' of '+items.length+' tasks finished'}>
@@ -280,6 +313,7 @@ function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps
      const planned=builds.route(roleKey(item),run.agent?{agent:run.agent,model:run.model??null}:job.spec);
      const model=t?modelStatus(t):null;
      const checking=t&&run.rigChecks?.[t.id];
+     const delivery=t&&run.deliveries?.[t.id];
      const {waiting,label,problem,reason,kind}=rows[i];
      const open=!!opened[item.slot];
      const rowId=listId+'-'+item.slot;
@@ -310,6 +344,7 @@ function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps
                <small>{checking&&t&&isActive(t)?'Checking the saved rigs from task #'+checking+'.':summary}</small>
                {!t&&planned.blocked&&<small className="step-problem">{planned.reason}</small>}
                {t&&isActive(t)&&!t.approvals.length&&<small className="step-update">{activity(t).summary}</small>}
+               {open&&delivery?.result&&<small className="step-update">Output · {delivery.result}{delivery.path&&' · '+delivery.path}{delivery.check&&' · '+delivery.check}</small>}
                {problem&&!open&&<small className="step-problem">{short(problem,160)}</small>}
                {feedback&&!open&&<small className="step-update">Updated · {short(feedback,120)}</small>}
                {!t&&waiting.length>0&&!run.stopped&&!run.planOnly&&<small className="needs-steps">Waiting for {waiting.length>3?waiting.length+' tasks':waiting.map(n=>stepName(items[n-1])).join(', ')}</small>}
@@ -340,7 +375,7 @@ function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps
            {draft&&open?<form ref={focusEditor} className="step-feedback" onSubmit={e=>{
              e.preventDefault();
              if(busy||needsFeedback&&!draft.text.trim())return;
-             if(!staleGrant)void change(()=>builds.revise(job,item.slot,draft.text.trim(),draft.grant),item.slot);
+             if(!staleGrant)void change(()=>builds.revise(job,item.slot,draft.text.trim(),draft.grant,undefined,!!feedback),item.slot);
            }} onKeyDown={e=>{
              if(e.nativeEvent.isComposing)return;
              if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(!busy)discard(item.slot)}
@@ -369,6 +404,7 @@ function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps
                  placeholder={needsFeedback?'What should the specialist do differently?':'Describe changes or leave blank to retry the same task.'}
                  onChange={e=>setEditing({...draft,text:e.target.value})}/>
              </label>
+             {feedback&&<small>These are the current instructions. Keep each constraint you still want or edit its line to replace it.</small>}
              <small>{saveOnly?reviewing?'Work waits for concept approval.':'Changes take effect when you run the plan.':
                t?(isActive(t)?'Studio stops this attempt. ':'')+'Dependent tasks rerun with the new result. Existing files stay in place.':
                'This updates the assignment before it starts.'}</small>
@@ -406,7 +442,7 @@ function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps
            {t?.warnings.map(w=><p key={w}>{jobWarning(w)}</p>)}
            {open&&<div className="step-actions">
              {t&&inspect&&(isActive(t)||!!t.progress?.updated)&&<button className="deck-btn" onClick={()=>inspect(t.id)}>{isActive(t)?'View live activity':'View activity'}</button>}
-             {item.role!=='concept'&&!item.prepareAssets&&!finished(t)&&!run.complete&&!draft&&<button className="deck-btn remove-step" disabled={busy}
+             {item.role!=='concept'&&!item.prepareAssets&&!roomTask(item.slot)&&!finished(t)&&!run.complete&&!draft&&<button className="deck-btn remove-step" disabled={busy}
                onClick={()=>void change(()=>builds.remove(job,item.slot),item.slot)}>{t&&isActive(t)?'Stop and remove task':'Remove task'}</button>}
            </div>}
          </div>
@@ -426,11 +462,15 @@ function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps
    {run.recovered&&<p className="build-note">Recovered plan #{job.id} with {items.length} assignments. Continue to start the team.</p>}
    {err&&(!editing||!opened[editing.slot]||!expanded||!canEdit)?<p className="build-issue" role="alert">{err}</p>:
      issue&&issue!==err&&<p className="build-issue" role="alert">{issue}</p>}
-   {preparations.map(({slot,id,scope})=><div key={slot} className="prepare-assets">
+   {preparations.map(({slot,id,scope,required})=><div key={slot} className="prepare-assets">
      <b>Need imported assets for Gameplay #{id}?</b>
-     <p>Add one Integration task to run the import tools and save the runtime files. Studio checks the reported files before retrying Gameplay.</p>
+     <p>Add one Integration task to run the import tools. Studio checks required files and sizes against the reported loads before retrying Gameplay.</p>
      <small>Write access for this step</small><code>{scope}</code>
-     <button type="button" className="launch" disabled={busy} onClick={()=>void change(()=>builds.prepareAssets(job,slot,id))}>Prepare assets &amp; retry</button>
+     {!!required.length&&<><small>Required by Gameplay</small>{required.map(path=><code key={path}>{path}</code>)}</>}
+     <label>{required.length?'Additional files (optional)':'Required meshes, rigs and streams'} · one path per line
+       <textarea rows={3} maxLength={12000} style={{width:'100%'}} placeholder={'Content/Hero/Mesh.uasset\nContent/Hero/Walk.motion'}
+         value={extraAssets[id]??''} onChange={e=>setExtraAssets({...extraAssets,[id]:e.target.value})}/></label>
+     <button type="button" className="launch" disabled={busy||!required.length&&!extraAssets[id]?.trim()} onClick={()=>void change(()=>builds.prepareAssets(job,slot,id,extraAssets[id]))}>Prepare assets &amp; retry</button>
    </div>)}
    {canResume&&!!saved.length&&<p className="build-note">Found on disk · {[...rigs,...saved.filter(f=>!/\.glb$/i.test(f))].slice(0,6).map(f=>f.split('/').pop()).join(', ')||saved.length+' files'}</p>}
    {complete&&last&&<div className="build-outcome">
@@ -453,7 +493,7 @@ function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps
    </div>}
    {recovery&&prepare&&!run.active&&!live&&!reviewing&&!complete&&
      <button className="deck-btn" disabled={busy||!!builds.active||!!builds.pending} onClick={()=>prepare(recovery.text)}>{recovery.label}</button>}
-   {!layout&&!run.active&&!live&&!reviewing&&!complete&&!!items.length&&job.spec.agent!=='imported'&&!run.testOnly&&
+   {!roomReport&&!layout&&!run.active&&!live&&!reviewing&&!complete&&!!items.length&&job.spec.agent!=='imported'&&!run.testOnly&&
      <button className="deck-btn resume-build" disabled={busy||!!builds.active} onClick={()=>{try{setErr('');setNotice('');builds.begin(job)}catch(e){setErr(String(e))}}}>{preparations.length?'Retry without preparing assets':canResume&&saved.length?'Verify rigs and continue':done||run.issue||run.stopped||run.recovered?'Continue build':'Run plan'}</button>}
  </section>;
 }

@@ -1286,7 +1286,9 @@ async function nativeDirectorTools() {
   await typeInto('.modal [data-field="folder"]', root);
   await clickText('.modalactions .btn', 'Create project');
   await waitFor(`document.querySelector(".projcard.active .projname")?.textContent === "Studio tools" &&
-    !!document.querySelector('.director-intro[data-existing="true"]')`, {label:'isolated project indexed for Director MCP'});
+    !!document.querySelector('.director-intro[data-existing="false"][data-source-only="true"]')`, {label:'isolated source indexed without misclassifying a helper as a game'});
+  check('the standalone mist script is visible for inspection without claiming a playable game',
+    (await textOf('.director-intro')).includes('I found source files here.'));
 
   const original = readFileSync(agentConfig, 'utf8');
   const from = readAgentLog().length;
@@ -1357,6 +1359,9 @@ async function recoverUnrealHud(choose,engine,mode,openEngineControls) {
       'document.querySelector('+q(step+' .step-info')+')?.textContent.match(/Task #([0-9]+)/)?.[1] !== '+q(previous),
       {label:'blocked Unreal interface task'});
     if(!previous){
+      // The paused state can arrive one frame before the final activity
+      // message shifts the card. Measure after layout before clicking it.
+      await evalJs('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
       await click('.build-jump[data-kind="attention"]');
       await waitFor('document.activeElement.matches(".step-toggle[aria-expanded=true]")',{label:'jump to blocked assignment'});
       check('the blocked task shortcut focuses the task needing attention',
@@ -1746,6 +1751,18 @@ const run = async () => {
   await choose(mode, 'auto');
   await choose(engine, 'Unreal');
   check('Unreal uses the saved project mode', await openEngineControls() === 'auto');
+  await waitFor('!!document.querySelector(".player-packages button")');
+  check('Unreal provides a separate action for exporting a local player',
+    (await textOf('.player-packages button')).includes('Package game'));
+  await click('.player-settings > summary');
+  await choose('.player-settings select','wide');
+  await waitFor('document.querySelector(".display-sizes")?.textContent.includes("2560×1080")');
+  check('the display profile includes three test sizes and an automatic display rollback',
+    await evalJs('document.querySelectorAll(".display-sizes span").length===3 && document.querySelector(".player-settings").textContent.includes("15 seconds")'));
+  await evalJs('document.querySelector(".player-settings").scrollIntoView({block:"center",behavior:"instant"})');
+  await shot('01c-player-settings');
+  await choose('.player-settings select','desktop');
+  await click('.player-settings > summary');
   await choose(mode, 'headless');
   check('headless Unreal hides render requests and live connections', await evalJs(
     '!document.querySelector(".engine-qa, .engine-controls .ue-tools")'
@@ -1762,6 +1779,15 @@ const run = async () => {
   await waitFor('!document.querySelector(".inspector[open]")');
   await click('[data-page="director"]');
   await choose(engine, 'Auto');
+
+  await click('[data-page="verify"]');
+  await waitFor('!!document.querySelector(".pt-lab")',{label:'local Playtest lab'});
+  await clickText('.pt-lab button','Reconnect exercise');
+  await waitFor('document.querySelector(".pt-lab").textContent.includes("Run two isolated clients")');
+  await clickText('.pt-lab button','Run two isolated clients');
+  await waitFor('document.querySelector(".pt-lab").textContent.includes("two worker clients finished")',
+    {label:'two local reconnect clients in the bundled WebView'});
+  check('a pair of real browser workers finishes the reconnect exercise without a provider',true);
 
   // 3. connect an agent
   await click('[data-page="chat"]');

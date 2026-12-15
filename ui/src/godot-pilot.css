@@ -1,0 +1,10 @@
+.studio .godot-pilot{padding:11px;display:grid;gap:10px;background:#1c1c2e;border:1px solid #43405d;border-radius:9px;color:#d4cee9;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.studio .godot-pilot header,.studio .godot-pilot>div{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+.studio .godot-pilot header{justify-content:space-between}
+.studio .godot-pilot label.godot-trust{display:flex;gap:8px;cursor:pointer;font-size:12px}
+.studio .godot-pilot .godot-trust input{flex:none;width:16px;height:16px;accent-color:#c6a6fb}
+.studio .godot-pilot small{font-size:12px;color:#c3bce0}
+.studio .godot-pilot p{margin:5px 0}
+.studio .godot-pilot summary{cursor:pointer;color:#c2aafa}
+.studio .godot-pilot code{color:#8fdfc7;font-size:11px;user-select:text}
+.studio .godot-pilot [role=alert]{color:#ffbea8}

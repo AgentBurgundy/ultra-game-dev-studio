@@ -4,6 +4,8 @@ import {Portrait,Skyline} from './pixel';
 import {Icon,ICONS} from './kit';
 import {looks} from './postStudioData';
 import {ENGINES} from './specialists';
+import TourRooftop from './TourRooftop';
+import {mergePitch,moves,pitchDraft,pitchFor,planText} from './tourRoom';
 import './studio-tour.css';
 
 const Robot=lazy(()=>import('./TourRobot'));
@@ -38,11 +40,6 @@ export function useStudioTour(loaded:boolean,existing:boolean){
   return {visible,close,show:()=>setVisible(true)};
 }
 
-const pitches=[
-  {name:'Dash through the air',icon:'wand',hook:'You get one dash per jump. Touch a neon sign to recharge midair and chain a shortcut.',task:'Give the courier one dash per jump and a recharge on neon signs.',test:'Chain two dashes, miss the sign and retry.'},
-  {name:'Flip gravity',icon:'loop',hook:'Turn walls into running paths. Flip back to the rooftops before the city lights go out.',task:'Let the courier switch between rooftops and walls without losing speed.',test:'Run up a wall, flip back and land on the train.'},
-  {name:'Rewind time',icon:'dice',hook:'Rewind three seconds. Your echo keeps running and can hold a gate open for you.',task:'Record the last three seconds of movement and replay them as an echo.',test:'Use an echo to hold the gate, then reset it.'}
-];
 const team=[
   ['gameplay','code','Gameplay','Tune the pace of each stride.'],
   ['animator','animation','Animator','Inspect the joints at quarter speed.'],
@@ -73,10 +70,14 @@ export function StudioTour({close,newGame,tryPitch,importGame,setup,available,sc
   const [specialist,inspect]=useState<typeof team[number][0]>('animator');
   const [look,apply]=useState(grades[0]);
   const [engine,target]=useState('Auto');
-  const [edited,setEdited]=useState<string>();
-  const example=pitches[pitch];
-  const starter=edited??'Help me design Night Shift. A rooftop courier races the last train. '+example.hook+
-    ' Use a '+look.name.toLowerCase()+' palette. Let’s plan the first minute together.';
+  const [length,tune]=useState(4);
+  const choices=planText(pitch,length,look.name);
+  const [edited,setEdited]=useState<{text:string;base:typeof choices}>();
+  const example=pitchFor(pitch,length);
+  const starter=edited?.text??pitchDraft(choices);
+  const changes=edited&&[edited.base.hook!==choices.hook&&(pitch===0?length+' m dash':moves[pitch]),
+    edited.base.palette!==choices.palette&&look.name].filter(Boolean).join(' · ');
+  const merged=edited?mergePitch(starter,edited.base,choices):starter;
   const assignments=[
     ['code','Gameplay',example.task],
     ['post-process','Post-processing','Use the '+look.name+' grade and keep the route easy to read.'],
@@ -102,7 +103,7 @@ export function StudioTour({close,newGame,tryPitch,importGame,setup,available,sc
   return <dialog className="studio-tour" ref={modal} aria-label="Ultra Studio tour" onCancel={e=>{e.preventDefault();leave()}}
     onKeyDown={e=>{
       if(e.defaultPrevented||e.nativeEvent.isComposing||e.altKey||e.metaKey||e.ctrlKey||
-        (e.target as HTMLElement).closest('textarea,input,.tour-robot-stage'))return;
+        (e.target as HTMLElement).closest('textarea,input,.tour-robot-stage,.tour-rooftop'))return;
       if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
         e.preventDefault();select(Math.min(steps.length-1,Math.max(0,step+(e.key==='ArrowRight'?1:-1))));
       }
@@ -118,11 +119,17 @@ export function StudioTour({close,newGame,tryPitch,importGame,setup,available,sc
     <div className="tour-spread" data-step={step}>
       <section className="tour-media" aria-label="Interactive sample">
         {step===0||last?<div className="tour-pitch">
-          <div className="tour-sky"><Skyline/><strong>Night Shift</strong></div>
+          {last?<div className="tour-sky"><Skyline/><strong>Night Shift</strong></div>:
+            <TourRooftop key={pitch} move={pitch} length={length} tune={tune}/>}
           {last?<div className="tour-draft">
-            <label>Sample message{engine!=='Auto'&&' · '+engine}<textarea aria-label="Sample message" maxLength={1200} rows={4} value={starter} onChange={e=>setEdited(e.target.value)}/></label>
+            {changes&&<div className="tour-changes" role="status">
+              <span>Plan changed · {changes}{merged.length>1200&&' · Shorten your draft to merge.'}</span>
+              <button type="button" disabled={merged.length>1200} onClick={()=>setEdited({base:choices,text:merged})}>Merge</button>
+              <button type="button" onClick={()=>setEdited({base:choices,text:starter})}>Keep mine</button>
+            </div>}
+            <label>Sample message{engine!=='Auto'&&' · '+engine}<textarea aria-label="Sample message" maxLength={1200} rows={4} value={starter} onChange={e=>setEdited({text:e.target.value,base:edited?.base??choices})}/></label>
             <div>{edited!==undefined&&<button className="tour-reset" onClick={()=>setEdited(undefined)}>Reset</button>}
-              <button type="button" className="tour-use" disabled={busy||!starter.trim()} onClick={()=>leave(()=>tryPitch(starter.trim(),engine))}>
+              <button type="button" className="tour-use" disabled={busy||!!changes||!starter.trim()} onClick={()=>leave(()=>tryPitch(starter.trim(),engine))}>
                 Open as a new draft <Icon d={arrow} size={15}/>
               </button></div>
           </div>:<div className="tour-response" aria-live="polite">
@@ -137,16 +144,16 @@ export function StudioTour({close,newGame,tryPitch,importGame,setup,available,sc
         </div>:<Suspense fallback={<div className="tour-loading" role="status">Opening preview…</div>}>
           {step===1?<Robot role={specialist}/>:<Look look={look.id}/>}
         </Suspense>}
-        <span className="tour-tag"><i/>{step===1?'Sample rig':step===2?'Sample scene':step===3?'Sample plan':'Sample game'}</span>
+        <span className="tour-tag"><i/>{step===1?'Sample rig':step===2?'Sample scene':step===3?'Sample plan':step===0?'Play Night Shift':'Sample game'}</span>
       </section>
       <div className="tour-content">
         <div className="tour-kicker">{['Meet the Director','Your specialists','Post-processing','Build and playtest','Your workspace'][step]}</div>
         <h1 tabIndex={-1} ref={title}>{['Pitch your first game.','Direct the team.','Set the mood.','Plan a playable build.','Make it yours.'][step]}</h1>
         {step===0?<><p>Describe a game to the Director. It helps you shape the idea, then coordinates AI artists, developers and playtesters.</p>
-          <h2>A courier is racing the last train across the rooftops. What’s their special move?</h2>
+          <h2>Try a special move. Can your courier reach the next roof?</h2>
           <div className="tour-options" role="group" aria-label="Choose a move">
-            {pitches.map((p,i)=><button key={p.name} aria-pressed={pitch===i} onClick={()=>pick(i)}>
-              <Glyph name={p.icon} size={22}/>{p.name}<i/>
+            {moves.map((name,i)=><button key={name} aria-pressed={pitch===i} onClick={()=>pick(i)}>
+              <Glyph name={['wand','loop','dice'][i]} size={22}/>{name}<i/>
             </button>)}
           </div></>:step===1?<><p>Give feedback while a build runs. You can revise a single assignment and keep the rest of the team working.</p>
           <h2>See the same walk through three roles.</h2>
@@ -175,7 +182,7 @@ export function StudioTour({close,newGame,tryPitch,importGame,setup,available,sc
           <p>Open your sample as a draft or start with your own idea. Connect a provider when you’re ready to chat.</p>
           <button className="tour-provider" onClick={setup}><Icon d={ICONS.plug} size={19}/>
             <span>{preview?'Preview providers':ready?'Choose your AI':'Connect your AI'}
-              <small>{preview?'Sample models in this browser':ready?available+' provider'+(available===1?'':'s')+' ready to choose from':scanning?'Checking this computer…':'One provider is enough to start.'}</small></span>
+              <small>{preview?'Sample models in this browser':ready?'Models listed for '+available+' provider'+(available===1?'':'s'):scanning?'Checking this computer…':'One provider is enough to start.'}</small></span>
             <Icon d={arrow} size={16}/>
           </button>
           <div className="tour-options tour-links">

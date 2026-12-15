@@ -8,10 +8,107 @@ pub(crate) struct Check {
     label: &'static str,
     state: &'static str,
     detail: String,
+    #[serde(skip_serializing_if="Option::is_none")]
+    confirmation:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    override_path:Option<PathBuf>,
 }
 
 fn row(label:&'static str, state:&'static str, detail:impl Into<String>)->Check {
-    Check{label,state,detail:detail.into()}
+    Check{label,state,detail:detail.into(),confirmation:None,override_path:None}
+}
+
+// Check the host desktop target only. Finding tool files cannot prove
+// compatibility, platform licensing or a successful cook.
+#[derive(Default)]
+struct Tools{
+    uat:bool,
+    ubt:bool,
+    compiler:Option<bool>,
+    sdk:Option<bool>,
+}
+fn binary(path:&Path)->bool{
+    path.metadata().is_ok_and(|m|m.is_file()&&m.len()>0)
+}
+#[cfg(any(windows,target_os="linux"))]
+fn under_version(parent:&Path,check:impl Fn(&Path)->bool)->bool{
+    parent.read_dir().into_iter().flatten().take(96).flatten().any(|e|check(&e.path()))
+}
+#[cfg(windows)]
+fn host_tools(_:Option<&Path>)->(Option<bool>,Option<bool>){
+    let roots=["ProgramFiles","ProgramFiles(x86)"].into_iter().filter_map(std::env::var_os)
+        .map(PathBuf::from).filter(|p|p.is_absolute()).collect::<Vec<_>>();
+    let compiler=detect::find_on_path("cl").is_some_and(|exe|binary(&exe)&&binary(&exe.with_file_name("link.exe")))||
+        roots.iter().any(|base|under_version(&base.join("Microsoft Visual Studio"),|year|
+            under_version(year,|edition|under_version(&edition.join("VC/Tools/MSVC"),|version|{
+                let bin=version.join("bin/Hostx64/x64");
+                binary(&bin.join("cl.exe"))&&binary(&bin.join("link.exe"))&&binary(&version.join("include/vector"))
+            }))));
+    let kits=std::env::var_os("WindowsSdkDir").map(PathBuf::from).filter(|p|p.is_absolute());
+    let sdk=kits.into_iter().chain(roots.iter().map(|p|p.join("Windows Kits/10"))).any(|kit|
+        under_version(&kit.join("Include"),|headers|{
+            let Some(ver)=headers.file_name() else{return false};
+            let lib=kit.join("Lib").join(ver);
+            binary(&headers.join("um/Windows.h"))&&binary(&headers.join("ucrt/stdio.h"))&&
+                binary(&lib.join("um/x64/kernel32.lib"))&&binary(&lib.join("ucrt/x64/ucrt.lib"))&&
+                binary(&kit.join("bin").join(ver).join("x64/rc.exe"))
+        }));
+    ((!roots.is_empty()||compiler).then_some(compiler),(!roots.is_empty()||sdk).then_some(sdk))
+}
+#[cfg(target_os="macos")]
+fn host_tools(_:Option<&Path>)->(Option<bool>,Option<bool>){
+    let dev=std::env::var_os("DEVELOPER_DIR").map(PathBuf::from).filter(|p|p.is_absolute())
+        .unwrap_or_else(||PathBuf::from("/Applications/Xcode.app/Contents/Developer"));
+    let sdk=dev.join("Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk");
+    (dev.is_dir().then(||binary(&dev.join("Toolchains/XcodeDefault.xctoolchain/usr/bin/clang++"))),
+        dev.is_dir().then(||binary(&sdk.join("SDKSettings.json"))&&binary(&sdk.join("usr/lib/libSystem.tbd"))))
+}
+#[cfg(target_os="linux")]
+fn host_tools(engine:Option<&Path>)->(Option<bool>,Option<bool>){
+    let sdk=engine.map(|p|p.join("Extras/ThirdPartyNotUE/SDKs/HostLinux/Linux_x64"));
+    let target=format!("{}-unknown-linux-gnu",std::env::consts::ARCH);
+    let probe=|relative:&str|sdk.as_ref().is_some_and(|p|under_version(p,|ver|binary(&ver.join(&target).join(relative))));
+    let compiler=probe("bin/clang++")||detect::find_on_path("clang++").is_some();
+    let headers=probe("usr/include/stdio.h");
+    (compiler.then_some(true),headers.then_some(true))
+}
+#[cfg(not(any(windows,target_os="macos",target_os="linux")))]
+fn host_tools(_:Option<&Path>)->(Option<bool>,Option<bool>){(None,None)}
+
+fn packaging_checks(tools:Tools)->Vec<Check>{
+    let (target,compiler,sdk)=if cfg!(windows){
+        ("Windows x64","MSVC C++ tools and linker","Windows SDK headers, libraries and resource compiler")
+    }else if cfg!(target_os="macos"){
+        ("macOS","Xcode Clang","macOS SDK in Xcode")
+    }else{
+        ("Linux","Clang C++","Unreal Linux SDK sysroot")
+    };
+    let mut rows=Vec::new();
+    for (label,found,what) in [
+        ("Automation tool",Some(tools.uat),"RunUAT"),
+        ("Build tool",Some(tools.ubt),"UnrealBuildTool"),
+        ("C++ compiler",tools.compiler,compiler),
+        ("Platform SDK",tools.sdk,sdk),
+    ]{
+        rows.push(match found{
+            Some(true)=>row(label,"ok",format!("Found {what} for {target}.")),
+            Some(false)=>row(label,"missing",format!("Could not find {what} for {target}. Install or repair it and recheck.")),
+            None=>row(label,"warning",format!("Unknown for {target}. Verify {what} and its install location.")),
+        });
+    }
+    let found=rows.iter().all(|r|r.state=="ok");
+    rows.push(if found{row("Packaging","info",format!("{target} tools found. Compatibility still needs a successful build and cook."))}
+        else{row("Packaging","warning",format!("{target} packaging is unconfirmed. Review the tool checks before starting production."))});
+    rows
+}
+fn packaging(editor:&unreal::UnrealInstallation)->Vec<Check>{
+    let path=editor.editor.canonicalize().unwrap_or_else(|_|editor.editor.clone());
+    let root=unreal::engine_root(&path);
+    let (compiler,sdk)=host_tools(root);
+    let ubt=root.is_some_and(|root|["Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll",
+        "Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.exe","Binaries/DotNET/UnrealBuildTool.exe"]
+        .iter().any(|rel|binary(&root.join(rel))));
+    packaging_checks(Tools{uat:editor.uat.as_deref().is_some_and(binary),ubt,compiler,sdk})
 }
 
 fn unity(root:Option<&Path>, web:bool, manual:bool)->Vec<Check> {
@@ -32,11 +129,16 @@ fn unity(root:Option<&Path>, web:bool, manual:bool)->Vec<Check> {
     if let Some(root)=root {
         match verify::unity_setup_missing(root) {
             Err(e)=>checks.push(row("Project files","missing",e)),
-            Ok(missing) if missing.is_empty()=>checks.push(row("Project files","ok","Assets, the editor version and the package manifest are present.")),
-            Ok(missing)=>{
-                let next=if manual {"Restore these files or choose Automatic in Engine control."}
+            Ok(plan) if plan.issues.is_empty()=>checks.push(row("Project files","ok","Found Assets, editor version, project settings and a valid dependency manifest.")),
+            Ok(plan)=>{
+                let next=if let Some(help)=plan.manual{help}
+                    else if manual {"Restore these files or choose Automatic in Engine control."}
+                    else if plan.confirmation.is_some(){"Review this repair. Missing files use Unity defaults. Existing settings and valid dependencies stay in place."}
                     else {"Start or continue the build to prepare missing files in this folder. For an existing game, check you opened its root."};
-                checks.push(row("Project files","warning",format!("Missing {}. {next}",missing.join(", "))));
+                let mut item=row("Project files",if plan.manual.is_some(){"missing"}else{"warning"},
+                    format!("Missing or invalid — {}. {next}",plan.issues.join(", ")));
+                if !manual {item.confirmation=plan.confirmation;}
+                checks.push(item);
             }
         }
     }else{
@@ -53,10 +155,20 @@ fn unreal_checks(root:Option<&Path>)->Vec<Check> {
     let choice=match project {
         Ok(Some(path))=>{
             checks.push(row("Project descriptor","ok","Found one .uproject in the game root."));
-            match unreal::editor(&path,false){
-                Ok(exe)=>installed.iter().find(|i|i.editor==exe),
-                Err(e)=>{checks.push(row("Unreal Editor","missing",e));return checks}
+            let selection=unreal::select(&path,&installed);
+            if let Some(notice)=selection.notice{
+                let state=if selection.selected.is_some_and(|i|i.explicit){"info"}else{"warning"};
+                let mut check=row("Editor override",state,notice);
+                if selection.approval.is_some(){
+                    check.confirmation=selection.approval;
+                    check.override_path=installed.iter().find(|e|e.explicit).map(|e|e.editor.clone());
+                }
+                checks.push(check);
             }
+            if selection.selected.is_none(){
+                checks.push(row("Unreal Editor","missing",selection.missing));return checks
+            }
+            selection.selected
         }
         _=>{
             if root.is_some(){
@@ -67,8 +179,7 @@ fn unreal_checks(root:Option<&Path>)->Vec<Check> {
     };
     if let Some(editor)=choice {
         checks.push(row("Unreal Editor","ok",format!("Found Unreal Editor {}.",editor.version)));
-        checks.push(if editor.uat.is_some(){row("Packaging","ok","Found RunUAT. Native C++ builds also need the platform compiler and SDK.")}
-            else {row("Packaging","missing","Verify this engine installation in Epic Games Launcher to restore RunUAT.")});
+        checks.extend(packaging(editor));
     }else{
         checks.push(row("Unreal Editor","missing","Install Unreal Engine or set ULTRA_UNREAL_EDITOR to the editor path and restart Studio."));
     }
@@ -78,7 +189,7 @@ fn unreal_checks(root:Option<&Path>)->Vec<Check> {
 
 fn checklist(engine:&str,root:Option<&Path>,manual:bool)->Result<Vec<Check>,String>{
     if root.is_some_and(|p|!p.is_dir()){return Err("Project folder unavailable. Reopen the game root.".into())}
-    Ok(match engine {
+    let mut results=match engine {
         "Unity"|"Unity Web"=>unity(root,engine=="Unity Web",manual),
         "Unreal"=>unreal_checks(root),
         "Roblox"=>{
@@ -95,15 +206,22 @@ fn checklist(engine:&str,root:Option<&Path>,manual:bool)->Result<Vec<Check>,Stri
             else{row(name,"warning","Install Node.js with npm for package builds and automated checks, then restart Studio.")}
         }).collect(),
         _=>return Err("Choose Unity, Unreal, Roblox or three.js to check prerequisites.".into())
-    })
+    };
+    if root.is_some_and(|r|unreal::descriptor(r).is_ok()&&crate::sources::resolve(r,"ProjectSettings/ProjectVersion.txt").is_ok()){
+        results.push(row("Mixed project","info",format!("Found a root .uproject and ProjectSettings/ProjectVersion.txt. Showing {engine} checks. Keep the other engine's files as migration references.")));
+    }
+    Ok(results)
 }
 
 #[tauri::command]
-pub(crate) async fn engine_prerequisites(store:tauri::State<'_,Store>,project_id:Option<i64>,engine:String)->Result<Vec<Check>,String>{
+pub(crate) async fn engine_prerequisites(store:tauri::State<'_,Store>,project_id:Option<i64>,engine:String,interactive:Option<bool>)->Result<Vec<Check>,String>{
     if crate::probing_disabled(){return Ok(vec![row("Local checks","info","Automatic checks are disabled for this test session.")])}
     let root=project_id.map(|id|store.project(id).map(|p|PathBuf::from(p.path))).transpose()?;
     let manual=project_id.is_some_and(|id|unreal::background::Mode::load(&store,id)==unreal::background::Mode::Manual);
-    tokio::task::spawn_blocking(move||checklist(&engine,root.as_deref(),manual)).await.map_err(|_|"Could not inspect the engine installation.")?
+    let mut rows=tokio::task::spawn_blocking(move||checklist(&engine,root.as_deref(),manual)).await.map_err(|_|"Could not inspect the engine installation.")??;
+    // The Director's inspection result can be forwarded to a provider.
+    if interactive!=Some(true){for check in &mut rows{check.confirmation=None;check.override_path=None}}
+    Ok(rows)
 }
 
 #[tauri::command]
@@ -123,6 +241,13 @@ pub(crate) fn engine_guide(engine:String)->Result<(),String>{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn runuat_alone_does_not_confirm_packaging(){
+        let rows=packaging_checks(Tools{uat:true,ubt:true,compiler:Some(false),sdk:None});
+        assert!(rows.iter().any(|r|r.label=="C++ compiler"&&r.state=="missing"));
+        assert!(rows.iter().any(|r|r.label=="Platform SDK"&&r.state=="warning"));
+        assert!(rows.iter().any(|r|r.label=="Packaging"&&r.detail.contains("unconfirmed")&&r.state!="ok"));
+    }
     #[test]
     fn readiness_reports_specific_missing_project_files_and_distinguishes_mcp(){
         let root=std::env::temp_dir().join(format!("studio-check-{:x}",getrandom::u64().unwrap()));

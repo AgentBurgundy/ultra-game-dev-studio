@@ -13,6 +13,8 @@ import { choiceValues } from './types';
 import type { AgentStatus, ConnectInfo, ProbeState, Project } from './types';
 import type {Idea} from './gameIdeas';
 import './project-library.css';
+import {PinnedResume} from './PinnedResume';
+import {TrialRetention} from './TrialRetention';
 
 const pinnedKey='studio-pinned-projects';
 const pinIcon='M14 3l7 7-4 1-4 4-1 5-8-8 5-1 4-4zM8 16l-5 5';
@@ -27,8 +29,9 @@ function readPins():number[]{
 type LibraryEntry=Project|Idea;
 const categories=['All','Pinned','Games','Drafts'] as const;
 type Category=typeof categories[number];
-function ProjectLibrary({games,ideas,pins,active,toggle,select,ask,close,pinError}:{
+function ProjectLibrary({games,ideas,pins,active,toggle,select,ask,close,pinError,openTask}:{
   games:Project[];ideas:Idea[];pins:number[];active:number|null;toggle:(id:number)=>void;
+  openTask:(project:number,id:number)=>void;
   select:(item:LibraryEntry)=>void;ask:(items:Project[])=>void;close:()=>void;pinError:boolean;
 }){
   const dialog=useRef<HTMLDialogElement>(null);
@@ -119,6 +122,7 @@ function ProjectLibrary({games,ideas,pins,active,toggle,select,ask,close,pinErro
               }}><Icon d={pinIcon} size={16}/></button>
             <button className="iconbtn library-remove" title={'Remove '+name} aria-label={'Remove '+name}
               onClick={()=>ask([item])}><Icon d={ICONS.trash}/></button>
+            {pinned&&<PinnedResume projectId={item.id} view={id=>{dismiss();openTask(item.id,id)}}/>}
           </>}
         </div>;
       })}
@@ -134,6 +138,7 @@ function ProjectLibrary({games,ideas,pins,active,toggle,select,ask,close,pinErro
 
 export function ProjectsPanel({
   projects,
+  openTask,
   activeIcon,
   activeProject,
   onSelect,
@@ -143,16 +148,18 @@ export function ProjectsPanel({
   onIdea,
 }: {
   projects: Project[];
+  openTask:(project:number,id:number)=>void;
   ideas: Idea[];
   onIdea: (id:number)=>void;
   activeIcon?: string;
   activeProject: number | null;
   onSelect: (id: number) => void;
   onNew: () => void;
-  onRemove: (ids:number[])=>Promise<void>;
+  onRemove: (ids:number[],cleanup?:boolean)=>Promise<void>;
 }) {
   const dialog=useRef<HTMLDialogElement>(null);
   const [chosen,setChosen]=useState<Project[]>([]);
+  const [cleanup,setCleanup]=useState(false);
   const [removing,setRemoving]=useState(false);
   const [err,setErr]=useState('');
   const [library,showLibrary]=useState(false);
@@ -179,7 +186,7 @@ export function ProjectsPanel({
     if('name' in item)onSelect(item.id);else onIdea(item.id);
   }
   function ask(list:Project[]){
-    setErr('');setChosen(list);dialog.current?.showModal();
+    setErr('');setCleanup(false);setChosen([...list]);dialog.current?.showModal();
   }
   return (
     <section className="block project-section" aria-label="Projects">
@@ -214,22 +221,23 @@ export function ProjectsPanel({
           </div>
         ))}
       </div>
-      {library&&<ProjectLibrary games={games} ideas={ideas} active={activeProject} pins={pins} pinError={pinError}
+      {library&&<ProjectLibrary games={games} ideas={ideas} active={activeProject} pins={pins} pinError={pinError} openTask={openTask}
         toggle={id=>updatePins(pins.includes(id)?pins.filter(p=>p!==id):[id,...pins])}
         ask={ask} close={()=>showLibrary(false)} select={select}/>}
       <dialog className="inspector remove-dialog" ref={dialog} aria-labelledby="remove-project-title" onCancel={e=>{if(removing)e.preventDefault()}}>
         <div className="inspector-body brief-form">
           <h2 id="remove-project-title">{chosen.length===1?'Remove '+chosen[0].name+'?':'Clear all '+chosen.length+' projects?'}</h2>
           <p>This removes the project list entries, conversations, game details, tasks and usage history from Studio. You can import the folders again.</p>
-          <strong>Game files stay on disk.</strong>
+          <strong>Game files and imported assets stay on disk.</strong>
           <div className="removal-list">{chosen.map(p=><code key={p.id}>{p.path}</code>)}</div>
+          {chosen.length>0&&<TrialRetention projects={chosen} cleanup={cleanup} setCleanup={setCleanup} busy={removing}/>}
           {err&&<div className="deck-error" role="alert">{err}</div>}
           <div className="deck-actions"><button className="deck-btn" disabled={removing} onClick={()=>dialog.current?.close()}>Cancel</button>
             <button className="stop" disabled={removing} onClick={async()=>{
               setRemoving(true);setErr('');
               try{
                 const ids=chosen.map(p=>p.id);
-                await onRemove(ids);
+                await onRemove(ids,cleanup);
                 if(ids.some(id=>pins.includes(id)))updatePins(pins.filter(id=>!ids.includes(id)));
                 dialog.current?.close();
               }
