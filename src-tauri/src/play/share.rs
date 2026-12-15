@@ -193,7 +193,8 @@ pub(super) fn check_export(root:&Path,archive:&str){
     let path=root.join(result.path);
     assert_eq!(checksum(&path).unwrap(),result.sha256);
     let mut zip=zip::ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
-    assert!(zip.file_names().all(|s|!s.contains("private")&&!s.contains("secret")&&!s.contains("Source")));
+    assert!(zip.file_names().all(|name|name.is_ok_and(|s|
+        !s.contains("private")&&!s.contains("secret")&&!s.contains("Source"))));
     assert_eq!(zip.len(),p.files.len()+3);
     let mut info=String::new();
     zip.by_name("README.txt").unwrap().read_to_string(&mut info).unwrap();
