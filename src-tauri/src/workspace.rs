@@ -101,6 +101,59 @@ pub fn asset(root:&Path,rel:&str)->Result<Vec<u8>,String>{
     Ok(buf)
 }
 
+// These paths are evidence from a specialist, not trusted project paths. Check
+// individual segments before Path can silently collapse a dot or empty part.
+fn content_path(raw: &str) -> Result<String, String> {
+    if raw.len() > 1024 || raw.chars().any(|c| c.is_control() || "<>:\"|?*,".contains(c)) {
+        return Err("Invalid Unreal Content path.".into());
+    }
+    let path = raw.replace('\\', "/");
+    let mut parts = path.split('/');
+    if parts.next() != Some("Content") ||
+        !parts.all(|p| !p.is_empty() && p.len() <= 255 && sources::eligible(p)) {
+        return Err("Use project-relative paths under Content without empty or hidden components.".into());
+    }
+    Ok(path)
+}
+
+fn check_content_outputs(root: &Path, scope: &str, paths: &[String]) -> Result<(), String> {
+    if paths.is_empty() || paths.len() > 128 || scope.len() > 1500 {
+        return Err("Report 1–128 Unreal outputs within the assigned Content paths.".into());
+    }
+    let approved = scope.split(',').map(|p| content_path(p.trim_matches(' ')))
+        .collect::<Result<Vec<_>, _>>()?;
+    if !root.is_absolute() || root.parent().is_none() ||
+        !root.symlink_metadata().is_ok_and(|m| m.is_dir() && sources::regular(&m)) {
+        return Err("Use an ordinary project folder for Unreal asset verification.".into());
+    }
+    for raw in paths {
+        let rel = content_path(raw)?;
+        if rel == "Content" || !approved.iter().any(|base| Path::new(&rel).starts_with(base)) {
+            return Err(format!("The reported file is outside the assigned Content paths: {rel}"));
+        }
+        // resolve checks every component for links and Windows reparse points.
+        // Runtime streams may use custom extensions. Never open their contents.
+        let verified = sources::resolve(root, &rel).is_ok_and(|file|
+            file.symlink_metadata().is_ok_and(|m| m.is_file() && sources::regular(&m) && m.len() > 0));
+        if !verified {
+            return Err(format!("Expected a nonempty regular file in this project at {rel}."));
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn verify_unreal_content(
+    project_id: i64,
+    scope: String,
+    paths: Vec<String>,
+    store: tauri::State<'_, Store>,
+) -> Result<(), String> {
+    let root = store.project(project_id)?.path;
+    tauri::async_runtime::spawn_blocking(move || check_content_outputs(Path::new(&root), &scope, &paths))
+        .await.map_err(|e| e.to_string())?
+}
+
 #[derive(Serialize)]
 pub struct Adapter {path:String,acp:bool}
 pub fn adapter(store:&Store,project:i64)->Result<Option<Adapter>,String>{
@@ -201,6 +254,69 @@ fn unreal_python_tools_are_metadata_only() {
     }
     assert!(sources::list(&root).unwrap().is_empty());
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn verify_unreal_content_obeys_file_and_folder_boundaries() {
+    use std::fs;
+    let root=std::env::temp_dir().join(format!("studio-content-{:x}",getrandom::u64().unwrap()));
+    let asset="Content/Sky/Hero.uasset";
+    let stream="Content/Data/Hero.motiondata";
+    let scope="Content/Sky, Content/Data/Hero.motiondata";
+    for path in [asset,stream,"Content/Skybox/Hero.uasset","Content/Data/Other.motiondata",
+        "Content/Data/Hero.motiondata.bak","Other/file","Source/Sky/Code.cpp"] {
+        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        fs::write(root.join(path),[0,255]).unwrap();
+    }
+    fs::write(root.join("Content/Sky/empty.uasset"),[]).unwrap();
+    fs::create_dir(root.join("Content/Sky/folder.uasset")).unwrap();
+    let check=|scope:&str,path:&str|check_content_outputs(&root,scope,&[path.into()]);
+    check_content_outputs(&root,scope,&[asset.into(),stream.into()]).unwrap();
+    check("Content",stream).unwrap();
+    check(r"Content\Sky",r"Content\Sky\Hero.uasset").unwrap();
+    for invalid in ["Content/Sky","Content/Sky/folder.uasset","Content/Sky/missing.uasset",
+        "Content/Sky/empty.uasset","Content/Skybox/Hero.uasset","Content/Data/Other.motiondata",
+        "Content/Data/Hero.motiondata.bak","Source/Sky/Code.cpp","Content/Sky/./Hero.uasset",
+        "Content/Sky/../Sky/Hero.uasset",r"Content\Sky\..\..\Other\file","Content/Sky//Hero.uasset",
+        "/Content/Sky/Hero.uasset","C:/Content/Sky/Hero.uasset","Content/Sky/Hero.uasset:stream",
+        "Content/Sky/*.uasset","Content/Sky/Hero.uasset/"] {
+        assert!(check(scope,invalid).is_err(),"{invalid}");
+    }
+    for invalid in ["","Content/Sky,","Content,Source","Content/Sky,Content/*","Content/.",
+        "Content/Sky,Content/../Other","Content/Sky,Content//Sky","Content/Sky,C:/Content"] {
+        assert!(check(invalid,asset).is_err(),"{invalid}");
+    }
+    assert!(check_content_outputs(&root,scope,&[]).is_err());
+    assert!(check_content_outputs(&root,scope,&[asset.into(),"Content/Sky/missing.bin".into()]).is_err());
+    assert!(check_content_outputs(&root,scope,&vec![asset.to_owned();129]).is_err());
+    assert!(content_path(&format!("Content/{}sample.bin","data/".repeat(205))).is_err());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(any(unix,windows))]
+#[test]
+fn verify_unreal_content_rejects_linked_files_and_folders() {
+    use std::fs;
+    #[cfg(unix)]
+    use std::os::unix::fs::{symlink as symlink_dir,symlink as symlink_file};
+    #[cfg(windows)]
+    use std::os::windows::fs::{symlink_dir,symlink_file};
+    let root=std::env::temp_dir().join(format!("studio-content-links-{:x}",getrandom::u64().unwrap()));
+    let content=root.join("Content");
+    fs::create_dir_all(content.join("Other")).unwrap();
+    fs::write(content.join("Other/file.bin"),b"stream").unwrap();
+    let linked=symlink_dir(content.join("Other"),content.join("Sky"));
+    #[cfg(windows)]
+    if linked.as_ref().is_err_and(|e|e.raw_os_error()==Some(1314)) {
+        // Windows without Developer Mode can require elevated symlink rights.
+        fs::remove_dir_all(root).unwrap();
+        return;
+    }
+    linked.unwrap();
+    symlink_file(content.join("Other/file.bin"),content.join("alias.bin")).unwrap();
+    assert!(check_content_outputs(&root,"Content/Sky",&["Content/Sky/file.bin".into()]).is_err());
+    assert!(check_content_outputs(&root,"Content",&["Content/alias.bin".into()]).is_err());
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

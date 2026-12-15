@@ -13,6 +13,7 @@ import {hasGame,iterationGuide,iterationKind,type Iteration} from './iteration.t
 import {unityEngine} from './planning.ts';
 import {managedEngine} from './enginePolicy.ts';
 import {unrealSourceWork,unrealHandoff} from './unrealDelivery.ts';
+import {stagingReceipt} from './unrealPreparation.ts';
 import {commandText} from './commands.ts';
 import {bytes,designContext,fileList,handoffs,planningBoundary,shorten} from './briefContext.ts';
 import type {GameIndex} from './game';
@@ -389,7 +390,7 @@ export function jobLabel(j:Job,reviewArt=false){
   }
   return ({starting:'Connecting',running:'Working',failed:'Failed',interrupted:'Interrupted',cancelled:'Stopped'} as Record<string,string>)[j.status]||j.status;
 }
-export const stepName=(item:Assignment)=>item.slot>=200&&item.slot<=206&&item.summary?item.summary:item.integration?'Integration engineer':roleOf(item.role).name;
+export const stepName=(item:Assignment)=>item.prepareAssets?'Unreal asset preparation':item.slot>=200&&item.slot<=206&&item.summary?item.summary:item.integration?'Integration engineer':roleOf(item.role).name;
 function scopeFor(item:Step){
   return advisory(item.role)?'':item.scope.trim()||(item.role==='model-3d'?'Art/Models':item.role==='textures'?'Art/Sprites':'');
 }
@@ -398,11 +399,13 @@ function scopesOverlap(a:string,b:string){
   const left=paths(a),right=paths(b);
   return !left.length||!right.length||left.some(x=>right.some(y=>x===y||x.startsWith(y+'/')||y.startsWith(x+'/')));
 }
-export function readyStep(items:(Step&{slot?:number})[],children:(Job|undefined)[],rows:Job[],parallel=false,priority?:number){
+export function readyStep(items:(Step&{slot?:number;prepareAssets?:boolean})[],children:(Job|undefined)[],rows:Job[],parallel=false,priority?:number){
   const running=rows.filter(isActive);
   if(running.length>=(parallel?8:4)||running.some(j=>j.spec.role==='review'))return -1;
   const writers=running.filter(j=>!advisory(j.spec.role));
+  if(items.some((item,i)=>item.prepareAssets&&children[i]&&isActive(children[i]!)))return -1;
   const ready=(item:Step,i:number)=>!children[i]&&item.dependsOn.every(n=>finished(children[n-1]))&&
+    (!items[i].prepareAssets||!writers.length)&&
     (item.role==='review'?!writers.length&&items.slice(0,i).every((_,n)=>finished(children[n])):!writers.some(j=>scopesOverlap(scopeFor(item),j.spec.scope||'')));
   const next=priority===undefined?-1:items.findIndex(t=>t.slot===priority);
   return next>=0&&ready(items[next],next)?next:items.findIndex(ready);
@@ -513,13 +516,13 @@ export function dependencies(items:Assignment[],step:Assignment,children:(Job|un
     const seen=new Set(positions);
     for(const n of seen){
       const parent=items[n-1];
-      if(unrealSourceWork(engine,parent.role,parent.scope))positions.add(n);
+      if(parent.prepareAssets||unrealSourceWork(engine,parent.role,parent.scope))positions.add(n);
       for(const ancestor of parent.dependsOn)seen.add(ancestor);
     }
   }
   return [...positions].map(n=>children[n-1]!);
 }
-export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[],root:string,index:GameIndex,notes:string,references:string[],iteration?:Iteration,resumeBrief?:string,clipRun=false,revisionChecks='',verifiedPackage?:string):Spec{
+export function stepSpec(plan:Job,step:Step&{integration?:boolean;prepareAssets?:boolean},previous:Job[],root:string,index:GameIndex,notes:string,references:string[],iteration?:Iteration,resumeBrief?:string,clipRun=false,revisionChecks='',verifiedPackage?:string):Spec{
   const {project_id,agent,model}=plan.spec;
   const engine=plan.spec.engine==='Auto'?index.profile.engine:plan.spec.engine;
   const {role,goal}=step;
@@ -554,7 +557,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
       .map(f=>f.path).slice(0,12):[];
   const task=[
     resumeBrief,
-    goal,revisionChecks,context,iterationGuide(iteration,review),
+    goal,revisionChecks,context,step.prepareAssets?'':iterationGuide(iteration,review),
     motionSource&&['rigging','animation','technical-art','code','review'].includes(role)?motionSource:'',
     rigInputs.length?'Candidate project assets (paths only). Prefer the upstream handoff and trace the actual prefab or loader before choosing a rig. '+fileList([rigInputs],1200):'',
     !review&&boundaries.includes(sceneBoundary())?'Scope limit for this milestone. '+sceneBoundary():'',
@@ -565,7 +568,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
     role==='animation'&&!clips&&!native?runtime?'Deliver the scoped runtime scripts or native animation tracks. Verify transitions, foot contact, interruption, reset and attachments at normal and slow playback.':'Export the supplied skinned character with functioning skeletal animation clips. Validate the tracks against its actual joints.':'',
     wiring&&nativeInputs?'Verify imported assets and Unreal playback. Review the handoffs, run the approved importers serially, verify saved skeletons, poses, attachments and runtime bindings on the actual map. Check PIE and packaged playback separately. Do not hand off a missing package or unresolved required import to QA.':'',
     wiring&&has('animation')?(clips||runtimeClips?'Keep existing actor assets and connect the updated motion logic. ':'Use the final animated GLBs for the player and relevant enemies. ')+'Bind clips to real simulation state, including recovery and restart. '+(has('technical-art')?'Use the delivered character controller.':''):'',
-    motion&&role==='code'&&(wiring||/\b(?:clips?|blending|playback|animation|locomotion|foot plant)\b/i.test(goal))?motionPlayback:'',
+    !step.prepareAssets&&motion&&role==='code'&&(wiring||/\b(?:clips?|blending|playback|animation|locomotion|foot plant)\b/i.test(goal))?motionPlayback:'',
     motion&&wiring?motionIntegration:'',
     motion&&review?motionReview+' '+motionCheck:'',
     review&&([...modelRoles,'textures','materials','rigging','shaders','post-process'].some(has)||/\b(3d models?|silhouette|rig and attachments|playable character|lighting and busiest effects|add this asset to the current game)\b/i.test(request))?artCheck:'',
@@ -587,8 +590,8 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean},previous:Job[
   // The native host accepts 40,000 UTF-8 bytes. Keep scope, goals and references
   // intact. Share the remaining space among design, real paths and evidence.
   const design=designContext(plan);
-  let prompt=compileBrief(role,engine,index.profile,notes,task,scope,{integration:wiring,coordinated:{goal,design}});
-  const close=review?'Judge the running player independently. The requested evidence rules control the verdict. Prior reports cannot establish a pass.':
+  let prompt=compileBrief(role,engine,index.profile,notes,task,scope,{integration:wiring,prepareAssets:step.prepareAssets,coordinated:{goal,design}});
+  const close=step.prepareAssets?stagingReceipt:review?'Judge the running player independently. The requested evidence rules control the verdict. Prior reports cannot establish a pass.':
     'Verify your own delivery now. Report the output, the check you actually ran, its observed result and any remaining gap. Keep the handoff within your assigned scope.';
   const remaining=()=>Math.max(0,38400-bytes(prompt)-bytes(close));
   if(design&&remaining()>256)prompt+='\n\n'+shorten(design,Math.min(remaining(),12000));

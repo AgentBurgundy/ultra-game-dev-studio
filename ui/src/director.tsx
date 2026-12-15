@@ -130,6 +130,12 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
  const otherBuild=[builds.active,builds.pending].some(b=>b&&b.id!==job.id);
  const canEdit=!layout&&!otherBuild&&!run.testOnly&&job.spec.agent!=='imported'&&
    [builds.active,builds.pending,builds.lastBuild].some(b=>b?.id===job.id);
+ const preparations=canEdit&&!run.active&&!editing?tasks.flatMap((t,i)=>{
+   if(t?.status!=='review'||t.spec.engine!=='Unreal'||t.spec.role!=='code'||!blockedReason(t))return [];
+   const slot=items[i].slot;
+   const offer=builds.preparationOffer(job,slot,t.id);
+   return offer?[{slot,id:t.id,scope:offer.scope}]:[];
+ }):[];
  const canStop=run.active||live||reviewing||(!run.planOnly&&!run.stopped&&!complete&&!run.complete&&items.length>0);
  async function change(action:()=>Promise<string>){
    if(busy)return;
@@ -254,7 +260,7 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
              <CopyText value={t.spec.prompt} label="Copy brief"/><pre>{t.spec.prompt}</pre>
            </details>}
            {t&&run.missing?.[t.id]&&<p className="build-issue">{run.missing[t.id]}</p>}
-           {item.role!=='concept'&&!finished(t)&&!run.complete&&!draft&&<button className="deck-btn remove-step" disabled={busy}
+           {item.role!=='concept'&&!item.prepareAssets&&!finished(t)&&!run.complete&&!draft&&<button className="deck-btn remove-step" disabled={busy}
              onClick={()=>void change(()=>builds.remove(job,item.slot))}>{t&&isActive(t)?'Stop and remove task':'Remove task'}</button>}
            {(item.scope||waiting.length>0)&&<small>{t?.spec.scope||item.scope}{waiting.length?' · Waiting for '+waiting.map(n=>stepName(items[n-1])).join(', '):''}</small>}
            {t?<small>Task #{t.id} · Requested {model!.requested} · {model!.label} {model!.model} · Effort {t.spec.effort}</small>:<small>{planned.reason} · Change in Team models</small>}
@@ -276,6 +282,12 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
    {run.recovered&&<p className="build-note">Recovered plan #{job.id} with {items.length} assignments. Continue to start the team.</p>}
    {err&&(!editing||!expanded||!canEdit)?<p className="build-issue" role="alert">{err}</p>:
      issue&&issue!==err&&<p className="build-issue" role="alert">{issue}</p>}
+   {preparations.map(({slot,id,scope})=><div key={slot} className="prepare-assets">
+     <b>Need imported assets for Gameplay #{id}?</b>
+     <p>Add one Integration task to run the import tools and save the runtime files. Studio checks the reported files before retrying Gameplay.</p>
+     <small>Write access for this step</small><code>{scope}</code>
+     <button type="button" className="launch" disabled={busy} onClick={()=>void change(()=>builds.prepareAssets(job,slot,id))}>Prepare assets &amp; retry</button>
+   </div>)}
    {canResume&&!!saved.length&&<p className="build-note">Found on disk · {[...rigs,...saved.filter(f=>!/\.glb$/i.test(f))].slice(0,6).map(f=>f.split('/').pop()).join(', ')||saved.length+' files'}</p>}
    {complete&&last&&<div className="build-outcome">
      <div className="build-summary">
@@ -296,6 +308,6 @@ export function DirectorPlan({job,builds,inChat=false,prepare,showFrames,inspect
    {recovery&&prepare&&!run.active&&!live&&!reviewing&&!complete&&
      <button className="deck-btn" disabled={busy||!!builds.active||!!builds.pending} onClick={()=>prepare(recovery.text)}>{recovery.label}</button>}
    {!layout&&!run.active&&!live&&!reviewing&&!complete&&!!items.length&&job.spec.agent!=='imported'&&!run.testOnly&&
-     <button className="deck-btn resume-build" disabled={busy||!!builds.active} onClick={()=>{try{setErr('');setNotice('');builds.begin(job)}catch(e){setErr(String(e))}}}>{canResume&&saved.length?'Verify rigs and continue':done||run.issue||run.stopped||run.recovered?'Continue build':'Run plan'}</button>}
+     <button className="deck-btn resume-build" disabled={busy||!!builds.active} onClick={()=>{try{setErr('');setNotice('');builds.begin(job)}catch(e){setErr(String(e))}}}>{preparations.length?'Retry without preparing assets':canResume&&saved.length?'Verify rigs and continue':done||run.issue||run.stopped||run.recovered?'Continue build':'Run plan'}</button>}
  </section>;
 }

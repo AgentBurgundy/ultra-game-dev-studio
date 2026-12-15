@@ -52,6 +52,11 @@
 .build-card .build-note,.build-card .build-issue{margin:12px 18px;color:#bcbad0;font-size:12px}
 .build-card .build-issue{color:#ffbc9f;max-height:115px;overflow:auto}
 .build-card .resume-build{margin:2px 18px 16px}
+.build-card .prepare-assets{background:#241e36;border:1px solid #51416b;border-radius:10px;padding:14px;margin:12px 18px;color:#ebe3fa;font-size:13px;line-height:1.5}
+.prepare-assets p{margin:5px 0 10px;color:#cec6dd}
+.prepare-assets small,.prepare-assets code{display:block;font-size:12px;overflow-wrap:anywhere}
+.prepare-assets small{color:#bcbad0}
+.studio .prepare-assets button.launch{width:auto;margin-top:12px;padding:7px 12px;min-height:32px;height:auto;font-size:12px}
 .sheet-preview{padding:10px 16px;font-size:12px;color:#c3b8ec}
 .sheet-preview img{margin-top:10px;display:block;width:100%;object-fit:contain;max-height:340px;border-radius:8px}
 .studio .permcard{min-width:0;max-width:100%;overflow-wrap:anywhere;white-space:normal;font-weight:400;font-size:13px;color:#efecfc;line-height:1.5}

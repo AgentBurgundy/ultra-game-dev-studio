@@ -6,7 +6,7 @@ export type Provider={id:string;name:string;models:string[];hints:Record<string,
 export type Selection={agent:string;model:string|null};
 export type Route=Selection&{reason:string;blocked?:boolean};
 export const routingEvent='studio-models';
-export const roleKey=(task:{integration?:boolean;role:string})=>task.integration?'integration':task.role;
+export const roleKey=(task:{integration?:boolean;prepareAssets?:boolean;role:string})=>task.integration||task.prepareAssets?'integration':task.role;
 export const optionId=(agent:string,model:string|null)=>JSON.stringify([agent,model]);
 export function readRouting(id:number):Routing{
   try{

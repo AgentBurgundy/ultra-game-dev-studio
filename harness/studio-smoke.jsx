@@ -527,6 +527,102 @@ async function unrealSourceRetryScenario(){
   assert.match(sent.at(-1).prompt,/attachment drift/);
 }
 
+async function unrealAssetPreparationScenario(){
+  storage.clear();
+  const demo={...project,name:'Sky',path:'/games/sky'};
+  const tasks=[
+    {role:'rigging',goal:'Implement the skeletal importer.',scope:'Tools/Unreal/Import,Source/Sky/Rigging'},
+    {role:'animation',goal:'Implement the motion importer and solver.',scope:'Tools/Unreal/Motion,Source/Sky/Motion',dependsOn:[1]},
+    {role:'code',goal:'Bind imported assets and .motion files to the runtime.',scope:'Source/Sky/Runtime,Source/Sky/Tests/Runtime',dependsOn:[2]},
+    {role:'code',goal:'Integrate the runtime and package the game.',scope:'Content/Sky,Content/Maps,Source/Sky/Integration,Builds',dependsOn:[3]},
+    {role:'review',goal:'Playtest the packaged game.',scope:'',dependsOn:[4]},
+  ];
+  const plan={...job,id:144,started:5,models:[],spec:{...job.spec,project_id:demo.id,engine:'Unreal',model:null,prompt:'Build Sky.'},
+    reply:JSON.stringify({tasks})};
+  const result=(id,spec,reply)=>({id,spec,reply,status:'review',started:10,ended:20,models:[],warnings:[],approvals:[]});
+  const rows=[result(147,{...plan.spec,...tasks[2]},'BLOCKED: Missing imported assets under Content/Sky and .motion files. Run the skeleton and motion importers first.'),
+    result(146,{...plan.spec,...tasks[1]},'Motion solver and importer ready.'),
+    result(145,{...plan.spec,...tasks[0]},'Rig solver and importer ready.'),plan];
+  const links={0:145,1:146,2:147};
+  storage.set('run-plan-14-144-5',JSON.stringify({linked:true,links,staff:{automatic:false,roles:[]},ui:false,post:false}));
+  const scripts=['Tools/Unreal/Import/import_skeleton.py','Source/Sky/Rigging/SkyRigSolver.cpp','Source/Sky/Rigging/SkyRigSolver.h',
+    'Tools/Unreal/Motion/import_motion.py','Source/Sky/Motion/SkyMotionSolver.cpp','Source/Sky/Motion/SkyMotionSolver.h',
+    'Source/Sky/Tests/Runtime/SkyRuntimeTests.cpp'];
+  const local={profile:{engine:'Unreal',markers:['Sky.uproject'],checks:[]},entries:[
+    {path:'Sky.uproject',kind:'Project',bytes:680},...scripts.map(path=>({path,kind:'Script',bytes:2048,modified:15})),
+  ]};
+  const paths=['Content/Sky/Mesh.uasset','Content/Sky/hero.motion'];
+  const target={kind:'Windows',path:'Builds/Windows/Sky.exe'};
+  const sent=[],checks=[];
+  let team,allowVerify=false,verified=false;
+  const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
+    sent.push(spec);
+    assert.ok(sent.length<=5,'asset preparation must not loop');
+    const stage=spec.prompt.startsWith('Role - Unreal asset preparation');
+    if(!stage)assert.ok(verified,'no runtime, integration or QA before native verification');
+    if(spec.scope===tasks[2].scope)local.entries.push({path:'Source/Sky/Runtime/SkyRuntime.cpp',kind:'Script',bytes:3024,modified:15});
+    const child=result(147+sent.length,spec,stage?'Imports ready.\nSTAGED_FILES: '+JSON.stringify(paths):'Checks passed.');
+    rows.unshift(child);return child;
+  }};
+  globalThis.window={__TAURI__:{core:{invoke:async(cmd,args)=>{
+    if(cmd==='inspect_game')return local;
+    if(cmd==='unreal_installations')return [];
+    if(cmd==='verify_unreal_content'){
+      checks.push(args);
+      if(!allowVerify)throw Error('Missing staged file Content/Sky/hero.motion');
+      verified=true;
+      return;
+    }
+    if(cmd==='latest_build')return target;
+    throw Error(cmd);
+  }}}};
+  function Team(){
+    team=useBuilds(demo,board,local,[{id:'p',name:'Demo',installed:true,auth:'signed in'}],{current:{}});
+    return null;
+  }
+  async function settled(){
+    const run=team.get(plan);
+    for(let i=0;run.active&&i<100;i++)await new Promise(resolve=>setTimeout(resolve,5));
+    assert.equal(run.active,false);
+    assert.deepEqual([run.links[0],run.links[1]],[145,146],'completed rigging and animation stay linked');
+    return run;
+  }
+  render(<Team/>);
+  assert.equal(team.paused?.id,plan.id);
+  const card=render(<DirectorPlan builds={team} job={plan}/>);
+  assert.match(card,/Prepare assets &amp; retry/);
+  assert.ok(card.includes('<code>Content/Sky</code>'));
+  await assert.rejects(team.prepareAssets(plan,2,146));
+  assert.deepEqual(team.get(plan).links,links);
+  assert.equal(sent.length,0);
+  await team.prepareAssets(plan,2,147);
+  const waiting=await settled();
+  const stage=team.steps(plan,waiting).find(t=>t.prepareAssets);
+  assert.equal(stage?.scope,'Content/Sky');
+  assert.deepEqual(sent.map(s=>s.scope),['Content/Sky'],waiting.issue);
+  assert.match(sent[0].prompt,/^Role - Unreal asset preparation/);
+  assert.match(sent[0].prompt,/STAGED_FILES/);
+  for(const tool of ['import_skeleton.py','import_motion.py'])assert.ok(sent[0].prompt.includes(tool));
+  assert.doesNotMatch(sent[0].prompt,/RunUAT|Bind clips to real simulation|Trace animation playback/);
+  const expected={projectId:demo.id,scope:'Content/Sky',paths};
+  assert.deepEqual(checks,[expected]);
+  assert.match(waiting.issue,/hero\.motion/);
+  assert.equal(waiting.complete,false);
+
+  allowVerify=true;
+  local.entries.push(...paths.map(path=>({path,kind:'Asset',bytes:4096,modified:15})));
+  team.begin(plan);
+  const finished=await settled();
+  assert.deepEqual(checks,[expected,expected]);
+  assert.deepEqual(sent.map(s=>s.scope),['Content/Sky','Content/Sky',tasks[2].scope,tasks[3].scope,''],finished.issue);
+  assert.match(sent[1].prompt,/^Role - Unreal asset preparation/);
+  assert.ok(sent[2].prompt.includes('Content/Sky/hero.motion'));
+  assert.ok(sent[3].prompt.includes('Content/Sky/hero.motion'));
+  assert.equal(sent[4].role,'review');
+  assert.ok(sent[4].prompt.includes(target.path));
+  assert.equal(finished.complete,true,finished.issue);
+}
+
 async function draftAmendmentScenario(){
   storage.clear();
   const local={...index,entries:[],profile:{engine:'Unreal',markers:[],checks:[]}};
@@ -889,6 +985,7 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   for(const complete of [false,true])await revisionScenario(complete);
   await unrealHudRetryScenario();
   await unrealSourceRetryScenario();
+  await unrealAssetPreparationScenario();
   for(const recovery of ['build','resume',undefined])await readinessScenario(recovery);
   const tasks=[{role:'review',scope:'',goal:'Check the level.'}];
   const library=motionPacks[0];

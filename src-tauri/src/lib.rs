@@ -771,6 +771,7 @@ pub fn run() {
             check_history,
             review_changes,
             inspect_game,
+            workspace::verify_unreal_content,
             play::latest_build,
             play::open_game_folder,
             play::launch_latest,

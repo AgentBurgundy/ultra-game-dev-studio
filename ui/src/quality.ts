@@ -39,6 +39,7 @@ export const qualityBrief:Record<string,string>={
   economy:'Trace a new player through the first meaningful purchase. Compare two strategies and check for dead ends, runaway rewards and irreversible mistakes.',
 };
 export const integrationCheck='Before handoff run a short internal playtest. Compare one risky moment to the baseline with identical inputs. Fix the highest-impact in-scope problem and replay it. Verify newly delivered assets are visible in the actual player, including after reset. Report before, change, observed after and any unverified checks.';
+export const unrealAssetCheck='Verify actual output files on disk. Read each staged stream using its expected format and check sizes, records and identifiers against the consumer. Reload saved Unreal assets by object path and verify their classes, references and required bindings. A successful commandlet exit or a manifest alone cannot verify delivery.';
 
 // Keep the specialist's acceptance test close to its actual task. Only send
 // the checks that apply to its engine, assignment and intended player action.

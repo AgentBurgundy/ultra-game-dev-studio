@@ -170,6 +170,8 @@ For a blocked Unreal UI task with native source folders, open **Edit & retry**. 
 
 For Unreal rigging and motion work assigned to `Source` and `Tools/Unreal`, **Continue build** asks the specialists to recheck the saved implementation and import tools. Studio keeps the original assets in place. Integration receives the import scripts, source paths and unresolved checks. It owns the serial import, level setup, playback checks and packaging. Missing source files, failed assignments and missing packages still stop progress. The project index records file metadata for Unreal Python tools without running the scripts.
 
+If Gameplay needs imported Unreal assets before Integration can start, choose **Prepare assets & retry** on the paused build. Studio offers this when the plan includes upstream import tools and a later Integration task owns the required Content folders. Check the displayed write scope first. One extra Integration assignment prepares the inputs. Studio checks that each reported file exists and has data before Gameplay retries. Completed work stays in place, and final integration, packaging and playtesting still run.
+
 If the plan put the game inside another project folder, use the draft button on the build card to prepare a replacement plan. Check the engine and review the draft before sending it. Drafting leaves the files and the existing job history intact.
 
 Unreal integration requires a root-level `.uproject` and a packaged game with cooked content. Studio checks local Unreal installations even in an empty project and supplies the discovered editor and packaging paths to the planner. QA receives the package path so it can check whether the player actually starts.

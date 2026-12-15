@@ -315,9 +315,11 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
             child?run.missing?.[child.id]||jobLabel(child):'Waiting';
           const problem=child?.status==='review'&&blockedReason(child);
           const moduleFile=problem&&child&&hudModule(t,child,index);
+          const prep=problem&&child&&t.role==='code'&&builds.preparationOffer(job,t.slot,child.id);
           return (i+1)+' '+stepName(t)+' ['+t.role+'] '+state+' · '+taskSummary(t)+(run.revisions?.[t.slot]?' · '+shorten(run.revisions[t.slot],360):'')+
             (problem&&child?' · Task #'+child.id+' '+JSON.stringify({reason:shorten(problem,420),scope:shorten(t.scope,300)}):'')+
-            (moduleFile?' · Edit & retry offers a native HUD or one-time developer approval for '+moduleFile+'. The edit tool preserves scope.':'');
+            (moduleFile?' · Edit & retry offers a native HUD or one-time developer approval for '+moduleFile+'. The edit tool preserves scope.':'')+
+            (prep?' · If imports are missing, the user can choose Prepare assets & retry on the build card. It runs a separate Integration step in '+prep.scope+' before Gameplay. Resume alone retries the existing order.':'');
         }),
         run.references.length?'Approved references · '+run.references.length:'',
         'A returned report alone cannot establish a playable game. Inspect the latest build for launch evidence.',

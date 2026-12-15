@@ -12,6 +12,36 @@ import {jobWarning} from '../ui/src/activity.ts';
 import {hudModule} from '../ui/src/hudRecovery.ts';
 import {unrealSourceWork,unrealSourceIssue} from '../ui/src/unrealDelivery.ts';
 import {blockedBuild} from '../ui/src/buildReadiness.ts';
+import {preparationFor,insertPreparation,stagedFiles} from '../ui/src/unrealPreparation.ts';
+
+test('asset preparation uses only downstream Content folders and keeps saved assignment IDs stable',()=>{
+  const step=(slot,role,scope,dependsOn,extra={})=>({slot,role,scope,dependsOn,...extra});
+  const rig=step(2,'rigging','Tools/Unreal/Import,Source/Sky/Rigging',[]);
+  const motion=step(3,'animation','Tools/Unreal/Motion,Source/Sky/Corrections',[1]);
+  const gameplay=step(7,'code','Source/Sky/Runtime,Source/Sky/Tests/Runtime',[2]);
+  const owner=step(8,'code','Content/Maps,Source/Sky/Wire,Content/Sky,Builds',[3],{integration:true});
+  const qa=step(9,'review','',[4]);
+  const base=[rig,motion,gameplay,owner,qa];
+  const offer=preparationFor(base,7);
+  assert.equal(offer.scope,'Content/Sky');
+  const prepared=insertPreparation(base,{...offer,job:147});
+  assert.deepEqual(prepared.map(t=>t.slot),[2,3,104,7,8,9]);
+  assert.deepEqual(prepared.map(t=>t.dependsOn),[[],[1],[1,2],[2,3],[4],[5]]);
+  assert.equal(preparationFor(prepared,7),undefined);
+  assert.equal(preparationFor([...base,{...owner,slot:11}],7),undefined);
+  assert.equal(preparationFor([rig,motion,gameplay,{...owner,scope:'Source,Builds,Content/../Config'}],7),undefined);
+  assert.equal(preparationFor([{...rig,scope:'Tools/Unreal/Import,Content/Sky'},motion,gameplay,owner],7),undefined);
+  assert.equal(preparationFor([rig,motion,gameplay,{...owner,dependsOn:[1]}],7),undefined);
+  assert.equal(insertPreparation(base,{...offer,scope:'Content',job:147}),base);
+});
+
+test('the preparation receipt names persistent assets and data, with malformed paths rejected',()=>{
+  const paths=['Content/Sky/A.uasset','Content/Sky/B.motion'];
+  assert.deepEqual(stagedFiles('Imported.\nSTAGED_FILES: '+JSON.stringify(paths)+'\n'),paths);
+  for(const bad of [[],[paths[1]],[paths[0],paths[0]],[paths[0],'../external'],['Content/../A.uasset'],['/Game/A.uasset'],['Content/F:/Sky/A.uasset']])
+    assert.throws(()=>stagedFiles('STAGED_FILES: '+JSON.stringify(bad)));
+  assert.throws(()=>stagedFiles('Looks okay.'));
+});
 
 test('native Unreal work delivers source and batch tools before integration',()=>{
   const scope='Tools/Unreal/Import,Source/Sky/Rigging,Source/Sky/Tests/Rigging';
