@@ -1,6 +1,7 @@
 import {checkFiles,fileQuestion,isArt,loadArt,providedName,readFiles,saveInputs,storeArt} from './attachments';
-import {useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {call,type GameIndex} from './game';
+import {gameLandmarks} from './gameLandmarks';
 import {gameSummary,hasGame} from './iteration';
 import {checkHandoff} from './quality';
 import type {Builds} from './useBuilds';
@@ -11,13 +12,15 @@ import {blockedReason,jobLabel,stepName,taskSummary} from './workflow';
 import {hudModule} from './hudRecovery';
 import {nativeStudioTurn,repairInstructions,roleNames,studioInstructions,studioMarker,studioPages,studioResponse,toolResult,
   type Destination,type Inspection,type StudioRequest,type StudioTool} from './directorTools';
-import {layoutIssue,planEngine} from './buildReadiness';
+import {layoutIssue,migrationSource,planEngine} from './buildReadiness';
+import {sharedDesign,type PlanEdit} from './planEdits';
+import {readPinnedBaseline} from './reportPin';
 import {characterEvidence} from './characterEvidence';
 import {assetOrder} from './assetInstall';
 import {worldOrder} from './world/request';
 import {noProseEnabled,previewRequest} from './noProse';
-import {buildEngine,saveEngine} from './planning';
-import {chatDetails,cleanAdvice,conversation,currentConcept,direction,fillDetails,getDetails,parseReply,retainedDetails,type Details,type Line} from './design';
+import {buildEngine,explicitSwitch,saveEngine} from './planning';
+import {chatDetails,cleanAdvice,conversation,currentConcept,detailsEvent,direction,fillDetails,getDetails,parseReply,retainedDetails,saveInterviewDetails,type Details,type Line} from './design';
 import {changesConcept} from './designIntent';
 import {motionCommand,searchMotion,type MotionCopy} from './motionLibraryData';
 import {roleOf} from './specialists';
@@ -44,20 +47,39 @@ function load(id:number):Thread {
 // session. Opening old history or a failed handoff cannot restart paid work.
 type Order='build'|'plan'|'resume'|'test';
 type Desktop={open:(page:Destination)=>void;create:()=>void};
-type DirectorInput={desktop?:Desktop;remoteText?:string;asset?:{text:string;files:File[]};queued?:string;order?:Order};
-type ConfirmAction=(Extract<StudioTool,{tool:'edit'}>&{expected:string})|
+type QueuedOrder={request:string;order:Order;directorDirection?:string;roomFirst?:boolean};
+type DirectorInput={desktop?:Desktop;remoteText?:string;asset?:{text:string;files:File[]};queued?:QueuedOrder};
+type ConfirmAction={tool:'edit';roles:string[];edit:PlanEdit;expected:string;files:File[]}|
+  {tool:'migrate';apply:()=>Promise<void>}|{tool:'startDraft';apply:()=>Promise<void>}|
   {tool:'remove';slot:number;role:string;job?:number}|{tool:'cancel'}|{tool:'play';path:string;engine:string};
-type Proposal={plan:number;project:number;action:ConfirmAction};
-let queuedConcept:{idea:number;request:string;order?:Order}|undefined;
-let creationHandoff:{id:number;request:string;order?:Order}|undefined;
+type Proposal={plan:number;project:number;action:ConfirmAction;label?:string};
+
+function editSummary(preview:ReturnType<Builds['previewAmendment']>,edit:PlanEdit,files:File[]){
+  const {items,targets,affected,next}=preview;
+  const named=(t:typeof items[number])=>(items.indexOf(t)+1)+'. '+stepName(t);
+  const downstream=items.filter(t=>affected.has(t.slot)&&!targets.includes(t));
+  return [
+    '**Plan v'+preview.version+'** · '+(edit.start?'Apply changes and start':'Proposed revision'),
+    edit.mechanicFrom&&'Shared mechanic · '+edit.mechanicFrom+' → '+edit.mechanicTo,
+    edit.replace&&'Supersedes · '+edit.replace,
+    edit.exclude?.length&&'Exclude · '+edit.exclude.join(', '),
+    files.length&&'Attachments · '+files.map(f=>f.name).join(', '),
+    !items.length&&'Match '+roleNames(edit.roles??[])+' when planning finishes. Unclear assignments will wait for your choice.',
+    !preview.exact&&edit.revise,
+    ...preview.exact?targets.map(t=>'**'+named(t)+'**\n'+next.revisions[t.slot]):[],
+    downstream.length&&'Dependent assignments · '+downstream.map(named).join(' · '),
+  ].filter(Boolean).join('\n\n');
+}
+let queuedConcept:{idea:number;pending:QueuedOrder}|undefined;
+let creationHandoff:{id:number;pending:QueuedOrder}|undefined;
 export function carryConcept(idea:number,id:number,failure?:string) {
+  const pending=queuedConcept?.idea===idea?queuedConcept.pending:undefined;
+  queuedConcept=undefined;
   creationHandoff=undefined;
   moveIdea(idea,id);
-  if(queuedConcept?.idea===idea){
-    if(failure)saveDraft(id,queuedConcept.request);
-    else creationHandoff={id,request:queuedConcept.request,order:queuedConcept.order};
-  }
-  queuedConcept=undefined;
+  if(!pending)return;
+  if(failure)saveDraft(id,pending.request);
+  else creationHandoff={id,pending};
 }
 type Phase='starting'|'idle'|'connecting'|'thinking'|'closing';
 export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>void,builds:Builds,index:GameIndex|null,idea=0,refresh?:()=>void) {
@@ -71,6 +93,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
   const [storageError,setStorageError]=useState('');
   const [pending,setPending]=useState('');
   const [proposal,setProposal]=useState<Proposal>();
+  const [firstRoom,setFirstRoom]=useState<number>();
   const [operation,setOperation]=useState('');
   const turn=useRef(0);
   // Keep drafts in memory, isolated by project. Persist only project paths
@@ -78,6 +101,11 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
   const [drafts,setDrafts]=useState<Record<number,File[]>>({});
   const files=drafts[id]??[];
   const [provided,setProvided]=useState(()=>loadArt(id));
+  useEffect(()=>{
+    const read=()=>setProvided(loadArt(id));
+    window.addEventListener('studio-team-art',read);
+    return ()=>window.removeEventListener('studio-team-art',read);
+  },[id]);
   const pinOnCreate=useRef(false);
   const pinned=useRef(new WeakMap<File,string>());
   const isPinned=(file:File)=>provided.includes(pinned.current.get(file)??'');
@@ -92,7 +120,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
   function cancelCreation(){
     pinOnCreate.current=false;
     if(!project&&queuedConcept?.idea===id){
-      update({draft:queuedConcept.request,lines:thread.lines.slice(0,-2)});
+      update({draft:queuedConcept.pending.request,lines:thread.lines.slice(0,-2)});
       queuedConcept=undefined;
     }
   }
@@ -198,7 +226,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       update({lines:[],draft:thread.draft});
     }
   }
-  const designing=!hasGame(index)&&!builds.lastBuild&&!builds.active&&!builds.pending&&!builds.paused;
+  const designing=!hasGame(index,project?getDetails(id).gameEntry:undefined)&&!builds.lastBuild&&!builds.active&&!builds.pending&&!builds.paused;
   // Only explicit local utilities and structured imports bypass the Director.
   // The build card can stop jobs even when a provider is offline.
   function composer(text:string){
@@ -217,17 +245,19 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     const engine=buildEngine(localStorage.getItem('engine-'+id)||'Auto',details.planning,detected);
     await send(details,engine,{asset:{text,files:file?[file]:[]}});
   }
-  async function send(details:Details,engine:string,{desktop,remoteText,asset,queued,order}:DirectorInput={}){
+  async function send(details:Details,engine:string,{desktop,remoteText,asset,queued}:DirectorInput={}){
     if(remoteText&&(thread.draft.trim()||files.length||!project))throw Error('Finish the open desktop draft before sending from your phone.');
-    const typed=asset?.text||queued||remoteText||thread.draft.trim();
+    const typed=asset?.text||queued?.request||remoteText||thread.draft.trim();
     const outgoing=asset?.files??files;
+    const baselineId=project&&!queued&&!asset&&!remoteText?readPinnedBaseline(id):undefined;
+    const roomFirst=queued?.roomFirst??(designing&&!asset&&!remoteText&&firstRoom===id);
     const input=typed||(files.length?fileQuestion:'');
     if(!input||busy)return;
     setProposal(undefined);
     if(previewRequest(input)!==undefined)return;
     if(!project)queuedConcept=undefined;
     const newConcept=designing&&!queued&&changesConcept(input);
-    const context=newConcept?retainedDetails(id,details):details;
+    let context=newConcept?retainedDetails(id,details):details;
     const lines:Line[]=queued?thread.lines.slice(0,-1):[...thread.lines,{who:'you',text:input,files:outgoing.map(f=>f.name)}];
     let explanation='';
     const report=(text:string)=>explanation?explanation+'\n\n**Studio** · '+text:text;
@@ -236,7 +266,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       update({provider,draft:'',lines:[...lines,{who:'director',text:report(text),planId}]});
     }
     const local=composer(input);
-    const motion=!order&&local.motion;
+    const motion=!queued&&local.motion;
     if(motion){
       setError('');
       const matches=searchMotion(motion.query);
@@ -260,9 +290,9 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       return;
     }
     if(!selected||selected.auth==='signed out')return;
-    async function dispatch(mode:Order,target:string,recovery?:number){
+    async function dispatch(mode:Order,target:string,recovery?:number,directorDirection?:string){
       if(!project){
-        queuedConcept={idea:id,request:input,order:mode};
+        queuedConcept={idea:id,pending:{request:input,order:mode,directorDirection,roomFirst}};
         update({provider,draft:'',lines:[...lines,{who:'director',text:report('Choose a project folder so I can work on the game there. I’ll pick up this request when it’s created.'),queued:true}]});
         desktop?.create();
         return;
@@ -270,7 +300,11 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       setPhase('starting');setError('');
       try{
         const inputs=mode==='test'||assetOrder(input)?outgoing:outgoing.filter(f=>!isPinned(f));
-        const planId=await builds.request(mode,input,newConcept?[]:currentConcept(lines.slice(0,-1)),direction(context),context.title||project.name,target,provider,thread.model||null,inputs,provided,recovery);
+        // A queued turn can itself mark the design pivot. Apply that boundary
+        // before removing the current request from the planner's history.
+        const history=currentConcept(lines).slice(0,-1);
+        const planId=await builds.request(mode,input,history,direction(context),context.title||project.name,target,provider,thread.model||null,inputs,provided,recovery,directorDirection,baselineId,roomFirst);
+        if(roomFirst)setFirstRoom(undefined);
         showPlan(planId,mode==='plan'?'Preparing a plan for review.':builds.pending?.id===planId?'Waiting for concept approval.':
           builds.active?.id===planId?'The team is already working on this build.':
           builds.paused?.id===planId?'Continuing the existing build.':'Coordinating the team.');
@@ -278,8 +312,8 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       finally{setPhase('idle')}
       return;
     }
-    const directOrder=order??local.order;
-    if(directOrder)return dispatch(directOrder,engine);
+    if(queued)return dispatch(queued.order,engine,undefined,queued.directorDirection);
+    if(local.order)return dispatch(local.order,engine);
     const ticket=++turn.current;
     const job=builds.board.rows.find(j=>j.id===builds.active?.id)??builds.pending??builds.paused??builds.lastBuild;
     const run=job&&builds.get(job);
@@ -304,6 +338,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       if(ticket!==turn.current)return;
       setPhase('thinking');
       const items=job&&run?builds.steps(job,run):[];
+      const version=run?.editVersion??0;
       const priorEngine=job&&planEngine(job,items,index?.profile.engine||'Auto');
       const wrongLayout=priorEngine&&layoutIssue(priorEngine,items);
       const status=run&&job?[
@@ -312,7 +347,10 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
         wrongLayout,run.issue,run.entry&&'Project entry on disk · '+run.entry,
         'Selected target · '+engine+'. Preserve the selected engine when earlier assignments used a different one.',
         'Planner brief · '+shorten(job.spec.goal,320),
+        items.length&&'Current shared design · '+JSON.stringify(sharedDesign(job,run)),
+        run.exclusions?.length&&'Excluded features · '+JSON.stringify(run.exclusions),
         ...run.planningEdits?.map(e=>'Amendment already saved · '+e.revise)??[],
+        ...run.editInbox?.map(({edit,candidates})=>'Pending change. Ask the creator to choose the assignment in the build card. '+JSON.stringify({slots:candidates,text:shorten(edit.revise||'',360)}))??[],
         ...items.map((t,i)=>{
           const child=builds.board.rows.find(j=>j.id===run.links[t.slot]);
           const state=t.role==='concept'&&run.review?(run.review==='pending'?'Review art':'Approved'):
@@ -320,17 +358,20 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
           const problem=child?.status==='review'&&blockedReason(child);
           const moduleFile=problem&&child&&hudModule(t,child,index);
           const prep=problem&&child&&t.role==='code'&&builds.preparationOffer(job,t.slot,child.id);
-          return (i+1)+' '+stepName(t)+' ['+t.role+'] '+state+' · '+taskSummary(t)+(run.revisions?.[t.slot]?' · '+shorten(run.revisions[t.slot],360):'')+
+          return (i+1)+' '+stepName(t)+' ['+t.role+', slot '+t.slot+'] '+state+' · '+taskSummary(t)+(run.revisions?.[t.slot]?' · '+shorten(run.revisions[t.slot],360):'')+
             (problem&&child?' · Task #'+child.id+' '+JSON.stringify({reason:shorten(problem,420),scope:shorten(t.scope,300)}):'')+
             (moduleFile?' · Edit & retry offers a native HUD or one-time developer approval for '+moduleFile+'. The edit tool preserves scope.':'')+
             (prep?' · If imports are missing, the user can choose Prepare assets & retry on the build card. It runs a separate Integration step in '+prep.scope+' before Gameplay. Resume alone retries the existing order.':'');
         }),
         run.references.length?'Approved references · '+run.references.length:'',
+        run.firstPlayable&&!run.firstPlayable.approved&&(run.firstPlayable.reviewId?
+          'First room awaiting creator approval. Direct the creator to Play now and the production decision on the build card. Resume cannot approve this milestone.':
+          'Temporary playable room and independent gameplay check come first. Wait for the creator before producing final assets.'),
         'A returned report alone cannot establish a playable game. Inspect the latest build for launch evidence.',
       ].filter(Boolean).join('\n'):'';
-      const envelope={project:projectId,plan:job?.id??0,turn:crypto.randomUUID()};
+      const envelope={project:projectId,plan:job?.id??0,turn:crypto.randomUUID(),version};
       const text=[conversation(input,context,engine,session?[]:thread.lines,project?.name,undefined,noProseEnabled(id),
-        {sketch:designing,newConcept,tools:true}),project&&index?gameSummary(index):'',status,
+        {sketch:designing,newConcept,tools:true}),project&&index?gameSummary(index,context.gameEntry):'',project&&index?gameLandmarks(index,engine,1050):'',status,
         provided.length?'The developer has pinned '+provided.length+' approved concept images. Use those in place of new concept generation.':'',
         studioInstructions(envelope,active.studio_tools)].filter(Boolean).join('\n\n');
       const attachments=await readFiles(files);
@@ -424,20 +465,83 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
           reply('Opened '+studioPages(!!project).find(p=>p.key===destination)!.label+'.');
           desktop?.open(destination);return;
         }
-        if(tool.tool==='engine'){
-          saveEngine(id,tool.engine);
-          reply('Engine set to **'+tool.engine+'**.'+(priorEngine&&priorEngine!=='Auto'&&priorEngine!==tool.engine?
-            ' The old '+priorEngine+' plan stays intact. A replacement can reuse approved artwork and compatible assets.':''));
-          return;
+        if(tool.tool==='engine'||tool.tool==='build'||tool.tool==='plan'||tool.tool==='resume'){
+          const choice=tool;
+          const fallback=explicitSwitch(input);
+          const requested=choice.engine||fallback?.engine||engine;
+          const target=requested==='Unity'&&context.planning?.release==='Web'?'Unity Web':requested;
+          if(fallback&&choice.engine&&fallback.engine!==choice.engine)
+            throw Error('The requested destination differs from the Director’s selection. No engine settings changed.');
+          const before=localStorage.getItem('engine-'+id);
+          const from=target!=='Auto'&&(choice.engine||fallback)?
+            migrationSource(target,before??undefined,engine,'fromEngine' in choice?choice.fromEngine:undefined,fallback?.fromEngine):undefined;
+          const release=context.planning?.release;
+          const clearRelease=release==='Roblox'&&target!=='Roblox';
+          const incompatible=!!(job&&run&&!run.complete&&(wrongLayout||target!=='Auto'&&priorEngine!=='Auto'&&priorEngine!==target));
+          if(from){
+            if(remoteText)throw Error('Review the engine switch on the desktop.');
+            if(choice.tool!=='engine'&&(builds.active||builds.pending))
+              throw Error('Stop or finish the current build before switching engines. Your new request is still in the draft.');
+            const label='Switch to '+target+(choice.tool==='engine'?'':choice.tool==='plan'?' and plan':' and build');
+            setProposal({plan:planId,project:projectId,label,action:{tool:'migrate',apply:async()=>{
+              if(!current()||localStorage.getItem('engine-'+id)!==before||getDetails(id).planning?.release!==release)
+                throw Error('The project settings changed. Review the engine selection again.');
+              if(clearRelease){
+                const before=context;
+                context=saveInterviewDetails(id,{...context.planning,release:''});
+                window.dispatchEvent(new CustomEvent(detailsEvent,{detail:{id,before,after:context,changed:[]}}));
+              }
+              saveEngine(id,requested);
+              if(choice.tool==='engine')reply('Engine set to **'+target+'**. Existing project files and earlier plans are unchanged.');
+              else await dispatch(choice.tool==='plan'?'plan':'build',target,incompatible?job?.id:undefined,choice.direction);
+            }}});
+            reply('Switch from **'+from+'** to **'+target+'**? Existing files and earlier plans stay in place.'+
+              (clearRelease?' This clears the Roblox-only release target.':'')+
+              (choice.tool==='engine'?'':choice.tool==='plan'?' I’ll prepare a replacement draft.':' I’ll plan and build for '+target+'.'));
+            return;
+          }
+          if(choice.tool==='engine'){
+            saveEngine(id,choice.engine);
+            reply('Engine set to **'+choice.engine+'**.'+(priorEngine&&priorEngine!=='Auto'&&priorEngine!==choice.engine?
+              ' The old '+priorEngine+' plan stays intact. A replacement can reuse approved artwork and compatible assets.':''));
+            return;
+          }
+          if(choice.engine&&choice.engine!==engine)saveEngine(id,choice.engine);
+          if(job&&run?.planOnly&&!incompatible&&(choice.tool==='build'||choice.tool==='resume')){
+            const apply=async()=>{
+              if(!current()||!run.planOnly||(run.editVersion??0)!==version)throw Error('The draft changed. Review the plan before starting.');
+              const paths=await saveInputs(projectId,outgoing,false);
+              if(!current())throw Error('The draft changed. Review the plan before starting.');
+              await builds.startDraft(job,version,input,paths,baselineId,choice.direction);
+              reply('Starting the draft with your latest instructions'+(paths.length?' and '+paths.length+' attached file(s)':'')+'. Existing approval steps still apply.');
+            };
+            if(outgoing.length||choice.direction){
+              setProposal({project:projectId,plan:job.id,label:'Apply and start',action:{tool:'startDraft',apply}});
+              reply(['Start draft v'+version+' with these changes?',input,choice.direction,
+                outgoing.length&&'Attachments · '+outgoing.map(file=>file.name).join(', ')].filter(Boolean).join('\n\n'));
+            }else await apply();
+            return;
+          }
+          return await dispatch(choice.tool,target,incompatible?job?.id:undefined,choice.direction);
         }
         if(tool.tool==='reviewArt'){
           reply(builds.pending?'Your concept sheets are ready to review below.':'There’s no concept art waiting for approval.');return;
         }
-        if(tool.tool==='edit'&&job){
-          const note=shorten(input,480)+'\n'+tool.brief;
-          const saved=builds.amendPlan(job,tool.roles,note);
-          if(typeof saved==='object')setProposal({plan:planId,project:projectId,action:{...tool,...saved}});
-          reply((typeof saved==='object'?'Proposed revision':saved==='pending'?'Added to the plan in progress':'Updated the draft')+' · **'+roleNames(tool.roles)+'**\n\n'+tool.brief);return;
+        if(tool.tool==='edit'&&job&&run){
+          const {tool:_,brief,...options}=tool;
+          const note=input.trim()===brief?brief:input+'\n'+brief;
+          const edit:PlanEdit={...options,version,revise:note,baselineId};
+          const preview=builds.previewAmendment(job,edit);
+          if(edit.start||edit.slots||edit.mechanicFrom||edit.replace||edit.exclude||outgoing.length||
+            !run.planOnly&&(!run.active||Object.keys(run.links).length)){
+            if(!preview.exact&&(!run.planOnly&&Object.keys(run.links).length))
+              throw Error('Several assignments may match. Choose a numbered step in View team.');
+            setProposal({plan:planId,project:projectId,label:edit.start?'Apply and start':undefined,
+              action:{tool:'edit',roles:tool.roles,edit,expected:preview.expected,files:outgoing}});
+            reply(editSummary(preview,edit,outgoing));return;
+          }
+          const saved=await builds.amendPlan(job,tool.roles,note,edit);
+          reply((saved==='pending'?'Added to the plan in progress':saved==='unmatched'?'Choose an assignment in the plan':'Updated the draft')+' · **'+roleNames(tool.roles)+'**\n\n'+tool.brief);return;
         }
         if(tool.tool==='remove'&&run){
           const step=items[tool.step-1];
@@ -456,19 +560,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
           setProposal({plan:planId,project:projectId,action:{tool:'play',path:target.path,engine}});
           reply('Ready to launch **'+target.path+'**.');return;
         }
-        if(tool.tool==='build'||tool.tool==='resume'||tool.tool==='plan'||tool.tool==='test'){
-          const target=tool.engine||engine;
-          if(tool.engine&&tool.engine!==engine)saveEngine(id,tool.engine);
-          const incompatible=!!(job&&run&&!run.complete&&(wrongLayout||target!=='Auto'&&priorEngine!=='Auto'&&priorEngine!==target));
-          if(job&&run?.active&&run.planOnly&&!incompatible&&(tool.tool==='build'||tool.tool==='resume')){
-            builds.startWhenReady(job);
-            reply('The team will start when the plan is ready. Existing approval steps still apply.');return;
-          }
-          if(job&&run?.planOnly&&!run.active&&!incompatible&&tool.tool==='build'&&!files.length){
-            return await dispatch('resume',target);
-          }
-          return await dispatch(tool.tool,target,incompatible&&tool.tool!=='test'?job?.id:undefined);
-        }
+        if(tool.tool==='test')return await dispatch('test',engine);
       }
       const reply=parseReply(raw);
       if(!reply.text&&repair!==undefined)return rejected('The Director did not return a usable answer.');
@@ -497,11 +589,18 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     }
   }
   async function confirmAction(){
-    if(!proposal||busy||!project||proposal.project!==project.id)return;
+    if(!proposal||busy||proposal.project!==projectId)return;
     setError('');setPhase('starting');
     try{
       const {plan,action}=proposal;
-      if(builds.currentPlanId()!==plan)throw Error('The active plan changed. Request a new action.');
+      if(project&&builds.currentPlanId()!==plan)throw Error('The active plan changed. Request a new action.');
+      if(action.tool==='migrate'||action.tool==='startDraft'){
+        if(thread.draft.trim()||files.length)throw Error('Finish the new draft before applying this action.');
+        await action.apply();
+        setProposal(undefined);
+        return;
+      }
+      if(!project)throw Error('Select the original project before applying this action.');
       let text:string;
       if(action.tool==='play'){
         await call('launch_latest',{projectId,engine:action.engine,expected:action.path});
@@ -517,8 +616,15 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
           if(item?.role!==action.role||run.links[action.slot]!==action.job)throw Error('The assignment changed. Request a new action.');
           text=await builds.remove(job,action.slot);
         }else{
-          if(builds.revisionState(job,action.roles)!==action.expected)throw Error('An assignment changed. Request a new revision.');
-          text=await builds.control({roles:action.roles,revise:action.brief});
+          const edit={...action.edit,version:run.editVersion??0};
+          const preview=builds.previewAmendment(job,edit);
+          if(preview.expected!==action.expected){
+            setProposal({...proposal,action:{...action,edit,expected:preview.expected}});
+            update({lines:[...thread.lines,{who:'director',text:'The assignments changed. Review the updated proposal before applying it.\n\n'+editSummary(preview,edit,action.files)}]});
+            return;
+          }
+          const inputs=await saveInputs(projectId,action.files,false);
+          text=await builds.confirmRevision(job,{...edit,inputs},action.expected);
         }
       }
       setProposal(undefined);
@@ -541,15 +647,18 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     finally{setPhase('idle')}
   }
   const takeHandoff=(request:string)=>{
-    if(creationHandoff?.id!==id||creationHandoff.request!==request)return false;
-    const order=creationHandoff.order;
-    creationHandoff=undefined;return order??true;
+    if(creationHandoff?.id!==id||creationHandoff.pending.request!==request)return;
+    const {pending}=creationHandoff;
+    creationHandoff=undefined;
+    return pending;
   };
   function forgetFiles(ids:number[]){
     setDrafts(old=>Object.fromEntries(Object.entries(old).filter(([key])=>!ids.includes(Number(key)))));
   }
   const hasDraftFiles=Object.values(drafts).some(list=>list.length>0);
   const attachedIdeas=Object.keys(drafts).map(Number).filter(k=>k<=0&&drafts[k].length>0);
-  return {composer,proposal,operation,confirmAction,dismissAction:()=>setProposal(undefined),dismissError:()=>setError(''),replacePlan,thread,files,setFiles,forgetFiles,hasDraftFiles,attachedIdeas,designing,provided,pin,isPinned,unpin,attach,transfer,cancelCreation,takeHandoff,provider,selected,available,session,phase,busy,partial,pending,error,storageError,draft,choose,send,startAsset,clear,disconnect,lost};
+  return {composer,proposal,operation,confirmAction,dismissAction:()=>setProposal(undefined),dismissError:()=>setError(''),replacePlan,thread,files,setFiles,forgetFiles,hasDraftFiles,attachedIdeas,designing,
+    roomFirst:firstRoom===id,setRoomFirst:(enabled:boolean)=>setFirstRoom(enabled?id:undefined),
+    provided,pin,isPinned,unpin,attach,transfer,cancelCreation,takeHandoff,provider,selected,available,session,phase,busy,partial,pending,error,storageError,draft,choose,send,startAsset,clear,disconnect,lost};
 }
 export type DirectorState=ReturnType<typeof useDirector>;

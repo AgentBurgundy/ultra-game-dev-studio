@@ -8,15 +8,18 @@ using UnityEngine.Rendering;
 public sealed class WORLD_ID : MonoBehaviour
 {
     [Serializable] public class Block { public float x,y,z,w,h,d; public string color; public bool glow; }
-    [Serializable] public class Placement { public float x,y,z,w,h,d; public int turn; public string id,key,kind; public bool solid; public Block[] parts; }
+    [Serializable] public class Placement { public float x,y,z,w,h,d,turn; public string id,key,kind; public bool solid; public Block[] parts; }
     [Serializable] public class Surface { public float[] positions,normals,uv; public int[] triangles; public string color,png; }
     [Serializable] public class Beat { public string name; public float time; }
     [Serializable] public class Clip { public string name; public float duration,speed,yaw; public bool loop; public Beat[] events; }
     [Serializable] public class Socket { public string name; public float[] at,facing; }
     [Serializable] public class Asset { public string id; public bool walkable; public Surface[] meshes; public Clip[] clips; public Socket[] sockets; public string[] gear; }
-    [Serializable] public class Settings { public string time,weather; }
+    [Serializable] public class RoutePoint { public string id,kind; public float x,z,size; }
+    [Serializable] public class RouteEdge { public string from,to; }
+    [Serializable] public class Route { public RoutePoint[] points,zones; public RouteEdge[] edges; public float width; }
+    [Serializable] public class Settings { public string time,weather; public Route route; }
     [Serializable] public class View { public float elevation,ppu; public int turn; public bool pixel; }
-    [Serializable] public class Marker { public string name; public float x,z; }
+    [Serializable] public class Marker { public string id,name; public float x,z; }
     [Serializable] public class Layout { public Asset[] assets; public Settings settings; public View camera; public string sky; public float ambient; public Placement[] items; public Marker[] markers; }
     public GameObject[] prefabs = new GameObject[0];
     public Transform follow;

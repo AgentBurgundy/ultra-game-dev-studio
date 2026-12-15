@@ -1,4 +1,5 @@
 import { DEFAULT_VERTEX, SHADER_TEMPLATES, type MeshKind, type ShaderTemplate } from './shaderdata.ts';
+import {assetPath,validBindings,type Bindings} from './shaderControls.ts';
 
 export type ShaderDraft = {
   kind: 'shader';
@@ -15,6 +16,10 @@ export type ShaderDraft = {
   playing: boolean;
   grid: boolean;
   spin: boolean;
+  bindings?: Bindings;
+  model?: string;
+  slot?: number;
+  clip?: number;
 };
 
 export const shaderLimit = 128 * 1024;
@@ -40,11 +45,16 @@ export function parseShader(json: string | null): ShaderDraft | undefined {
     if (s?.kind !== 'shader' || s.version !== 1 || !findTemplate(s.template) ||
       typeof s.name !== 'string' || s.name.length > 80 ||
       typeof s.vertex !== 'string' || typeof s.fragment !== 'string' ||
+      s.bindings!==undefined&&!validBindings(s.bindings) ||
+      s.model!==undefined&&(!assetPath(s.model)||!/\.glb$/i.test(s.model)) ||
+      [s.slot,s.clip].some(n=>n!==undefined&&(!Number.isSafeInteger(n)||n<0)) ||
       ![s.colorA, s.colorB].every(c => typeof c === 'string' && /^#[\da-f]{6}$/i.test(c)) ||
       !Number.isFinite(s.param) || s.param < 0 || s.param > 1 ||
       !meshOptions.some(m => m.id === s.mesh) || !rates.includes(s.speed) ||
       ![s.playing, s.grid, s.spin].every(v => typeof v === 'boolean')) return;
-    return s;
+    const {kind,version,name,template,vertex,fragment,colorA,colorB,param,mesh,speed,playing,grid,spin,bindings,model,slot,clip}=s;
+    return {kind,version,name,template,vertex,fragment,colorA,colorB,param,mesh,speed,playing,grid,spin,
+      ...(bindings&&{bindings}),...(model&&{model,slot:slot??0,clip:clip??0})};
   } catch {
     return;
   }
@@ -72,5 +82,5 @@ export function shaderFileStem(draft: ShaderDraft) {
   const name = draft.name.trim();
   // Keep existing template exports at their original project-relative paths.
   if (name === findTemplate(draft.template)?.title) return draft.template;
-  return name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || draft.template;
+  return name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0,68).replace(/^-+|-+$/g, '') || draft.template;
 }

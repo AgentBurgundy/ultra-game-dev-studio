@@ -59,6 +59,13 @@
 .motion-cycle{width:215px;max-height:34%;color:#c4a5ff;filter:drop-shadow(0 3px 10px #875fde44)}
 .motion-preview-btn{min-width:118px}
 .motion-footer{padding:15px 20px 17px}
+.motion-target{display:flex;gap:8px 12px;flex-wrap:wrap;margin-bottom:10px;font-size:12px;color:#cfc8e7}
+.motion-target label{display:grid;min-width:0;gap:4px}
+.motion-target label:first-child{flex:1 1 145px}
+.motion-target select{min-width:0;max-width:100%;padding:5px 9px;background:#1a192a;border:1px solid #484060;border-radius:7px;color:#f1ebff}
+.motion-target details{flex-basis:100%;max-height:155px;overflow:auto;overflow-wrap:anywhere}
+.motion-target summary{cursor:pointer;color:#94edd7}
+.motion-target details code{display:block;font:11px/1.6 var(--mono)}
 .motion-pack{flex-wrap:wrap;gap:4px}
 .motion-pack>div{display:flex;align-items:center;gap:7px}
 .motion-pack strong{font-weight:600;color:#faf6ff;font-size:14px}

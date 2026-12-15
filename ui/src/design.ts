@@ -7,6 +7,7 @@ import {staffingOrder} from './staffing.ts';
 import {sceneDirective} from './cinematicIntent.ts';
 import {commandText,visualCheckCommand,wantsClips} from './commands.ts';
 import {cleanAnswers,engineEvent,planningBrief,type Answers} from './planning.ts';
+import {decisionBrief,readDecisions,type Decision} from './gameDecisions.ts';
 export const fields = {
   title: ['Game title', 'Working title', 90],
   genre: ['Genre', 'Co-op adventure', 100],
@@ -19,7 +20,8 @@ export const fields = {
 } as const;
 export type Key = keyof typeof fields;
 export const keys = Object.keys(fields) as Key[];
-export type Details = Partial<Record<Key, string>>&{planning?:Answers};
+import {displayProfiles,type DisplayProfile} from './gameSettings.ts';
+export type Details = Partial<Record<Key, string>>&{planning?:Answers;gameEntry?:string;displayProfile?:DisplayProfile;settingsOnUpdate?:boolean;decisions?:Decision[]};
 export type Line = {files?:string[]; who:'you'|'director'; text:string; newConcept?:boolean; motionQuery?:string; suggestions?:Details; planId?:number; activityId?:number; queued?:boolean;stopOffer?:import('./workflow').StopOffer};
 
 export function validDetails(input:unknown):Details {
@@ -37,7 +39,13 @@ export function getDetails(id:number):Details {
   try {
     const data=JSON.parse(localStorage.getItem('design-'+id)||'{}');
     saved=validDetails(data);
+    if(typeof data.displayProfile==='string'&&Object.prototype.hasOwnProperty.call(displayProfiles,data.displayProfile))saved.displayProfile=data.displayProfile;
+    if(data.settingsOnUpdate===true)saved.settingsOnUpdate=true;
     if(data.planning&&typeof data.planning==='object')saved.planning=cleanAnswers(data.planning);
+    const decisions=readDecisions(data.decisions);
+    if(decisions.length)saved.decisions=decisions;
+    if(typeof data.gameEntry==='string'&&data.gameEntry.length<=512&&!/(?:^|\/)\.|[\x00-\x1f\\:<>]|^\/|\/\//.test(data.gameEntry))
+      saved.gameEntry=data.gameEntry;
   } catch { /* use notes */ }
   return {...saved,notes:localStorage.getItem('direction-'+id)??''};
 }
@@ -145,6 +153,8 @@ export function saveInterviewDetails(id:number,answers:Answers){
 export function direction(values:Details) {
   const lines=keys.filter(k=>values[k]?.trim()).map(k=>k==='notes'?values[k]:fields[k][0]+' — '+values[k]?.trim());
   if(values.planning)lines.push(planningBrief(values.planning));
+  if(values.gameEntry)lines.push('Creator-selected game source hint. Verify it still exists. No added write or launch permissions. '+JSON.stringify(values.gameEntry));
+  if(values.decisions?.some(d=>d.state==='pinned'))lines.push(decisionBrief(values.decisions));
   return lines.join('\n');
 }
 

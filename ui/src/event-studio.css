@@ -1,0 +1,74 @@
+.event-studio{
+  --edge:#38334e;--soft:#bfb8d7;
+  display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;
+  background:#11101f;color:#f5f2ff;font:13px/1.5 var(--sans);container:event / inline-size
+}
+.event-studio :is(h2,h3,p){margin:0;overflow-wrap:anywhere}
+.event-studio h2{font-size:17px;letter-spacing:-.4px}
+.event-studio h3{font-size:14px}
+.event-studio p{color:var(--soft)}
+.event-studio [role=alert]{color:#ffc4b0}
+.event-studio>header,.event-row,.event-transport,.event-tools{display:flex;align-items:center;gap:10px}
+.event-studio>header{flex:none;gap:18px;background:#1b182d;padding:14px 18px;border-bottom:1px solid var(--edge)}
+.event-studio>header>input{margin-left:auto;flex:0 1 260px}
+.event-studio>header>*:not(input){flex:none}
+.event-studio :is(input:not([type=range],[type=checkbox]),select){
+  width:100%;background:#0f0e1d;border:1px solid #49405f;border-radius:7px;
+  color:#f3efff;min-width:0;height:35px;padding:5px 8px;font:13px var(--sans)
+}
+.event-studio :is(input[type=range],input[type=checkbox]){accent-color:#b69bff;margin:0}
+.event-body{display:grid;grid-template-columns:minmax(0,1fr) clamp(284px,30cqw,365px);min-height:0;flex:1}
+.event-body>aside,.event-stage{min-height:0;min-width:0;display:flex;flex-direction:column;gap:16px;padding:18px;overflow:auto;scrollbar-width:thin}
+.event-body>aside{background:#191729;border-left:1px solid var(--edge)}
+.event-studio label{color:#d5cfea;font-size:12px;font-weight:500}
+.event-studio label :is(input:not([type=checkbox]),select){display:block;margin-top:5px}
+.event-tools{align-items:end}
+.event-tools>label{min-width:0;flex:1}
+.event-stage>.event-tools>label:first-child{flex:2}
+.event-stage{background:radial-gradient(ellipse at 50% 45%,#25213c,transparent 68%)}
+.event-screen{
+  flex:1;display:grid;place-items:center;position:relative;min-height:170px;overflow:hidden;
+  border:1px solid var(--edge);border-radius:12px;background:radial-gradient(ellipse at center,#1b1930,#080815 78%)
+}
+.event-studio[data-kind=effect] .event-screen:before{
+  content:'';position:absolute;inset:0;background:linear-gradient(#baadff09 1px,transparent 1px),linear-gradient(90deg,#baadff09 1px,transparent 1px);
+  background-position:center;background-size:36px 36px;pointer-events:none
+}
+.event-screen canvas{position:absolute;width:100%;height:100%;object-fit:contain}
+.event-transport{flex-wrap:wrap}
+.event-transport input{flex:1;min-width:96px}
+.event-transport select{width:80px}
+.event-studio output,.event-slider span{font:12px var(--mono);color:#a6eddb}
+.event-studio output{margin-left:auto;white-space:nowrap}
+.event-row{justify-content:space-between}
+.event-row label,.event-studio .event-check{display:flex;align-items:center;gap:8px}
+.event-row .deck-btn{height:30px;font-size:12px;padding:0 10px}
+.event-row .iconbtn{width:28px;height:28px;color:#d5bfce}
+.event-layers{display:grid;gap:5px}
+.event-layers button{
+  display:flex;align-items:center;gap:9px;width:100%;min-width:0;padding:9px 10px;background:#201e31;
+  border:1px solid var(--edge);color:#ece9fa;border-radius:8px;font-size:13px
+}
+.event-layers button[aria-pressed=true]{background:#33294f;border-color:#9f83dc}
+.event-layers button:hover{border-color:#8976bb}
+.event-layers button i{width:11px;height:11px;flex:none;border-radius:3px}
+.event-layers b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:capitalize}
+.event-layers span{font:11px var(--mono);color:var(--soft);margin-left:auto;white-space:nowrap}
+.event-slider span{float:right}
+.event-slider input{width:100%}
+.event-studio fieldset{margin:0;min-width:0;padding:10px 12px 12px;border-radius:9px;border:1px solid var(--edge)}
+.event-studio fieldset svg{width:100%;height:38px;background:#111020;border-radius:5px}
+.event-studio fieldset .event-tools{margin-top:5px}
+@container event (max-width:860px){
+  .event-studio>header{gap:9px;padding:10px 12px}
+  .event-stage,.event-body>aside{padding:12px;gap:12px}
+  .event-tools{gap:6px}
+  .event-stage>.event-tools{flex-wrap:wrap}
+  .event-stage>.event-tools>label:first-child{flex-basis:100%}
+}
+@container event (max-width:645px){
+  .event-body{display:block;overflow:auto}
+  .event-stage{min-height:400px}
+  .event-studio>header{flex-wrap:wrap}
+  .event-studio>header>input{flex:1 0 130px}
+}

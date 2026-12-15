@@ -1,0 +1,59 @@
+<Item class="Script" referent="RBXULTRASERVERULTRA_SESSION_NONCE">
+  <Properties>
+    <string name="Name">UltraLocalCheck</string>
+    <ProtectedString name="Source"><![CDATA[
+local RunService = game:GetService("RunService")
+if not RunService:IsStudio() or not RunService:IsServer() then return end
+local Players = game:GetService("Players")
+local prefix = "ULTRA_PLAY_ULTRA_SESSION_NONCE_" .. game:GetService("HttpService"):GenerateGUID(false) .. "_"
+local function mark(kind) print(prefix .. kind) end
+local probe = Instance.new("RemoteEvent")
+probe.Name = "UltraEvent_ULTRA_SESSION_NONCE"
+probe.Parent = game:GetService("ReplicatedStorage")
+local owner, first
+local received, reset = false, false
+probe.OnServerEvent:Connect(function(player, character, action)
+    if not first or received or owner ~= player or character ~= first or first ~= owner.Character or action ~= "J" then return end
+    received = true
+    mark("RECEIPT")
+end)
+local function spawned(character)
+    local hum = character:WaitForChild("Humanoid", 15)
+    local root = character:WaitForChild("HumanoidRootPart", 15)
+    if not hum or not root or hum.Health <= 0 or owner.Character ~= character then return end
+    if not first then
+        first = character
+        mark("SPAWN")
+        script.UltraLocalClient:Clone().Parent = character
+    elseif character ~= first and received and not reset and not first:IsDescendantOf(workspace) then
+        reset = true
+        mark("RESET")
+    end
+end
+local function join(player)
+    if owner then return end
+    owner = player
+    player.CharacterAdded:Connect(spawned)
+    if player.Character then task.spawn(spawned, player.Character) end
+end
+mark("LOADED")
+Players.PlayerAdded:Connect(join)
+for _, player in Players:GetPlayers() do join(player) end
+    ]]></ProtectedString>
+  </Properties>
+  <Item class="LocalScript" referent="RBXULTRACLIENTULTRA_SESSION_NONCE">
+    <Properties>
+      <string name="Name">UltraLocalClient</string>
+      <ProtectedString name="Source"><![CDATA[
+if not game:GetService("RunService"):IsStudio() then return end
+local probe = game:GetService("ReplicatedStorage"):WaitForChild("UltraEvent_ULTRA_SESSION_NONCE", 15)
+if not probe then return end
+game:GetService("UserInputService").InputBegan:Connect(function(input, processed)
+    if not processed and input.KeyCode == Enum.KeyCode.J then
+        probe:FireServer(script.Parent, "J")
+    end
+end)
+      ]]></ProtectedString>
+    </Properties>
+  </Item>
+</Item>

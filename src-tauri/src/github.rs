@@ -4,6 +4,8 @@ use crate::{detect,play,process_tree,sources,spawn,store::Store};
 use std::{path::{Path,PathBuf},process::Stdio,time::Duration};
 use tokio::process::Command;
 
+pub(crate) mod team;
+
 #[derive(serde::Serialize)]
 pub(crate) struct Status {
     disabled:bool, installed:bool, git:bool, login:Option<String>,

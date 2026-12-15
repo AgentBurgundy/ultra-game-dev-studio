@@ -2,6 +2,135 @@
 //! Run a fixed inspection script, never a command supplied by a project or agent.
 use super::{sources,spawn,process_tree,Command,Path,PathBuf,Stdio};
 use std::{fs,io::Write,time::Duration};
+use sha2::{Digest,Sha256};
+
+// Only an explicit desktop request creates a copy. Neither MCP nor the
+// playtester can inject code into a user's open place or start a cloud test.
+#[derive(Default)]
+pub(super) struct Sessions(std::sync::Mutex<std::collections::HashMap<i64,Session>>);
+#[derive(serde::Serialize)]
+struct Session{
+    file:PathBuf,
+    id:String,
+    #[serde(skip)]
+    hash:[u8;32],
+}
+impl Drop for Session{
+    fn drop(&mut self){
+        // Preserve edits if the developer saved the disposable place.
+        let Some(dir)=self.file.parent() else{return};
+        if dir.parent()!=Some(std::env::temp_dir().as_path())||
+            !dir.symlink_metadata().is_ok_and(|m|m.is_dir()&&sources::regular(&m))||
+            !self.file.symlink_metadata().is_ok_and(|m|m.is_file()&&sources::regular(&m)&&m.len()<=65*1024*1024){
+            return
+        }
+        if fs::read(&self.file).is_ok_and(|bytes|<[u8;32]>::from(Sha256::digest(bytes))==self.hash){
+            let _=fs::remove_file(&self.file);
+            let _=fs::remove_dir(dir);
+        }
+    }
+}
+fn instrument(xml:&str,id:&str)->Result<String,String>{
+    use quick_xml::{events::Event,Reader};
+    const INVALID:&str="Choose a Roblox XML place with one Workspace. Binary places need a local .rbxlx export.";
+    let mut reader=Reader::from_str(xml);
+    let mut depth=0usize;
+    let mut workspace=false;
+    let mut point=None;
+    let mut root=false;
+    loop{
+        let offset=reader.buffer_position() as usize;
+        match reader.read_event().map_err(|_|INVALID)?{
+            Event::Start(tag)=>{
+                if depth==0{
+                    if root||tag.name().as_ref()!="roblox"{return Err(INVALID.into())}
+                    root=true;
+                }
+                if depth==1&&tag.name().as_ref()=="Item"&&
+                    tag.try_get_attribute("class").map_err(|_|INVALID)?.is_some_and(|a|a.value=="Workspace"){
+                    if point.is_some(){return Err(INVALID.into())}
+                    workspace=true;
+                }
+                depth+=1;
+                if depth>1024{return Err(INVALID.into())}
+            }
+            Event::End(_)=>{
+                depth=depth.checked_sub(1).ok_or(INVALID)?;
+                if depth==1&&workspace{point=Some(offset);workspace=false;}
+            }
+            Event::DocType(_)=>return Err(INVALID.into()),
+            Event::Eof=>break,
+            _=>{}
+        }
+    }
+    let at=point.filter(|_|depth==0).ok_or(INVALID)?;
+    let mut copy=xml.to_owned();
+    copy.insert_str(at,&include_str!("roblox_probe.xml").replace("ULTRA_SESSION_NONCE",id));
+    Ok(copy)
+}
+fn make_session(source:&Path,work:&Path,id:String)->Result<Session,String>{
+    if !source.symlink_metadata().is_ok_and(|m|m.is_file()&&sources::regular(&m)&&m.len()<=64*1024*1024){
+        return Err("Local play checks support ordinary XML places up to 64 MB.".into())
+    }
+    let xml=fs::read_to_string(source).map_err(|_|"Could not read the local XML place.")?;
+    let copy=instrument(xml.trim_start_matches('\u{feff}'),&id)?;
+    let file=work.join(format!("UltraPlay_{id}.rbxlx"));
+    fs::File::create_new(&file).and_then(|mut f|f.write_all(copy.as_bytes()))
+        .map_err(|_|"Could not write the disposable local place.")?;
+    Ok(Session{file,id,hash:Sha256::digest(copy.as_bytes()).into()})
+}
+#[tauri::command]
+pub(crate) async fn prepare_roblox_session(
+    store:tauri::State<'_,super::Store>,running:tauri::State<'_,super::Running>,
+    project_id:i64,remove:Option<String>,
+)->Result<serde_json::Value,String>{
+    if let Some(id)=remove{
+        let mut list=running.2.0.lock().map_err(|_|"Check unavailable.")?;
+        if list.get(&project_id).is_some_and(|s|s.id==id){list.remove(&project_id);}
+        return Ok(serde_json::Value::Null)
+    }
+    if !cfg!(windows)||crate::probing_disabled(){return Err("Live Roblox checks require the Windows desktop bridge.".into())}
+    super::Mode::load(&store,project_id).allow_interactive()?;
+    let root=PathBuf::from(store.project(project_id)?.path);
+    let _guard=running.reserve(&root)?;
+    if crate::jobs::inspect(&root).engine!="Roblox"{return Err("Choose a Roblox project first.".into())}
+    let id=format!("{:016x}",getrandom::u64().map_err(|_|"Cannot prepare a session ID.")?);
+    let dir=std::env::temp_dir().join(format!("ugds-roblox-{id}"));
+    fs::create_dir(&dir).map_err(|_|"Could not create the local test folder.")?;
+    let _scratch=super::Scratch(dir.clone());
+    let source=if root.join("default.project.json").is_file(){
+        sources::resolve(&root,"default.project.json")?;
+        let file=dir.join("game.rbxlx");
+        let mut cmd=Command::new(super::bin("rojo")?);
+        spawn::hide_window_async(&mut cmd);
+        cmd.args(["build","default.project.json","-o"]).arg(&file).current_dir(&root)
+            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
+        if !super::execute(cmd,42,Duration::from_secs(120)).await?.0{
+            return Err("Rojo could not create a local XML place. Verify the project and retry.".into())
+        }
+        file
+    }else{
+        place(&root).filter(|p|p.extension().is_some_and(|e|e.eq_ignore_ascii_case("rbxlx")))
+            .ok_or("Choose one local .rbxlx place or a Rojo project. Export binary places as .rbxlx locally.")?
+    };
+    let session=tokio::task::spawn_blocking(move||make_session(&source,&dir,id)).await
+        .map_err(|_|"Could not prepare the test copy.")??;
+    let value=serde_json::to_value(&session).map_err(|_|"Could not describe the test copy.")?;
+    running.2.0.lock().map_err(|_|"Check unavailable.")?.insert(project_id,session);
+    Ok(value)
+}
+
+#[test]
+fn session_probe_only_instruments_the_disposable_workspace(){
+    let source=r#"<roblox version="4"><Item class="Workspace"><Properties/></Item><Item class="Players"></Item></roblox>"#;
+    let copy=instrument(source,"abcd").unwrap();
+    assert!(copy.contains("abcd")&&copy.contains("OnServerEvent")&&copy.contains("FireServer"));
+    assert!(copy.find("FireServer").unwrap()<copy.find("Players\"></Item>").unwrap());
+    assert!(copy.contains("IsStudio()")&&copy.contains("CharacterAdded")&&copy.contains("RESET"));
+    assert!(!copy.contains("Publish")&&!copy.contains("ULTRA_SESSION_NONCE"));
+    assert!(instrument("<roblox></roblox>","abcd").is_err());
+    assert!(instrument("<roblox><Item class=\"Workspace\"></Item>","abcd").is_err());
+}
 
 pub fn place(root:&Path)->Option<PathBuf>{
     let mut files=root.read_dir().ok()?.flatten().map(|entry|entry.path()).filter(|p|{

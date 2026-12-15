@@ -111,7 +111,7 @@ export function withStaff(base:Assignment[],plan:Job,staff:Staff|undefined,is3d:
   }))if(re.test(prompt))wanted.delete(role);
   const review=base.find(t=>t.role==='review');
   const last=base.filter(t=>t.role!=='review').pop();
-  const wire=last?.role==='code'&&(last.integration||/\b(wire|integrate|connect|assemble|hook up)\b/i.test(last.goal))?last:undefined;
+  const wire=last?.role==='code'&&(last.integration??/\b(wire|integrate|connect|assemble|hook up)\b/i.test(last.goal))?last:undefined;
   const jobs=base.filter(t=>t!==review&&t!==wire);
   const deps=new Map(jobs.map(t=>[t.slot,new Set(t.dependsOn.map(n=>base[n-1].slot))]));
   const byRole=(role:string)=>jobs.filter(t=>t.role===role);

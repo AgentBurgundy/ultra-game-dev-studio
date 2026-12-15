@@ -5,6 +5,8 @@ import type {useBoard} from './deck';
 import {call,type GameIndex} from './game';
 import {ICONS,Icon,usd} from './kit';
 import {modelIssue} from './modelQuality';
+import {digestOf,sourceIssue,trialModelIssue} from './trialModel';
+import {staleReview} from './trials';
 import {modelStatus,providers,type Provider} from './modelRouting';
 import {PermCard} from './panels';
 import {Glyph} from './PixelBrand';
@@ -64,6 +66,12 @@ function LanePicker({side,value,change,choices,catalogs}:{
   </div>;
 }
 
+async function snapshot(t:Trial){
+  const data=await call<ArrayBuffer>('read_trial',{projectId:t.project,id:t.id,side:'A',source:true});
+  if(!t.sourceDigest||(await digestOf(data)).join()!==t.sourceDigest.join())throw Error('The saved input changed. Choose the source again.');
+  return data;
+}
+
 function useResult(t:Trial,side:Side,job:Job|undefined){
   const lane=t[side];
   const status=job?.status??lane.receipt?.status;
@@ -75,9 +83,9 @@ function useResult(t:Trial,side:Side,job:Job|undefined){
     async function load(){
       const data=await call<ArrayBuffer>('read_trial',{projectId:t.project,id:t.id,side});
       if(closed)return;
-      const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)));
+      const digest=await digestOf(data);
       if(closed)return;
-      if(t.sourceDigest&&digest.join()===t.sourceDigest.join())throw Error('This result is an unchanged copy of the source.');
+      if(!needsModel(t.kind)&&t.sourceDigest&&digest.join()===t.sourceDigest.join())throw Error('This result is an unchanged copy of the source.');
       if(t.kind==='concept'){
         if(data.byteLength<24||new DataView(data).getUint32(0)!==0x89504e47)throw Error('Expected a PNG image.');
         const image=new Image();
@@ -86,10 +94,12 @@ function useResult(t:Trial,side:Side,job:Job|undefined){
         await image.decode();
         if(!closed)set({url,data,digest,info:image.naturalWidth+' × '+image.naturalHeight+' · '+size(data.byteLength)});
       }else{
-        const issue=modelIssue(data,tests[t.kind].role);
+        const issue=t.kind==='animation'||t.kind==='rig'
+          ?await trialModelIssue(await snapshot(t),data,t.kind):modelIssue(data,tests[t.kind].role);
+        if(closed)return;
         // A valid static mesh can still explain why a rig or motion failed.
         if(issue&&(!needsModel(t.kind)||modelIssue(data,'model-3d')))throw Error(issue);
-        set({data,digest,issue,info:size(data.byteLength)+' · '+(issue?'Mesh only':t.kind==='animation'?'Weighted motion verified':t.kind==='rig'?'Skin weights verified':'Mesh verified')});
+        set({data,digest,issue,info:size(data.byteLength)+' · '+(issue?'Preview only':t.kind==='animation'?'Weighted motion verified':t.kind==='rig'?'Skin and deformation verified':'Mesh verified')});
       }
     }
     void load().catch(e=>{if(!closed)set({issue:errorText(e)})});
@@ -106,10 +116,11 @@ function Lane({side,t,job,result,board,busy,update,importResult,follow}:{
   const stats=job&&!active?receipt(job):lane.receipt;
   const model=job?modelStatus(job):stats;
   const issue=lane.error||result.issue;
-  const valid=!!result.data&&!issue;
-  const status=active?activity(job).summary:valid?'Ready to compare':issue?'Needs attention':
+  const stale=staleReview(t,side,result.digest);
+  const valid=!!result.data&&!issue&&!stale;
+  const status=active?activity(job).summary:valid?'Ready to compare':stale?'Needs fresh review':issue?'Needs attention':
     stats?.status==='review'||lane.job&&!stats?'Checking output…':stats?.status||'Starting…';
-  const picked=t.pick===side;
+  const picked=t.pick===side&&valid;
   const changedModel=lane.model&&model?.label==='Session'&&model.model!==lane.model;
   const next=t.kind==='rig'?'animation':t.kind==='character'||t.kind==='model'?'rig':undefined;
   return <section className="trial-lane" data-side={side} data-picked={picked} aria-label={'Result '+side}>
@@ -123,6 +134,12 @@ function Lane({side,t,job,result,board,busy,update,importResult,follow}:{
     <div className="lab-state" role="status" data-ready={valid} data-error={!!issue}>
       {valid&&<Icon d={ICONS.check}/>}{issue&&<Icon d={ICONS.warn}/>}{status}{result.info?' · '+result.info:''}</div>
     {issue&&<p className="lab-problem">{issue}</p>}
+    {stale&&<div className="lab-problem" role="alert">The file changed or its earlier review has no fingerprint. Past scores do not apply.
+      {!issue&&<button type="button" className="deck-btn" disabled={busy} onClick={()=>update({
+        [side]:{...lane,ratings:undefined,reviewed:undefined},
+        pick:t.pick===side||t.pick==='tie'?undefined:t.pick
+      })}>Start fresh review</button>}
+    </div>}
     {changedModel&&<p className="lab-problem">Requested {lane.model}. The session reported {model?.model}.</p>}
     {job?.approvals.map(p=><PermCard key={p.requestId} perm={p} onRespond={(requestId,optionId)=>void board.command('answer_job',job.id,{requestId,optionId})}/>)}
     {job?.warnings?.length?valid?<details className="lab-report lab-warning"><summary>{job.warnings.length} provider {job.warnings.length===1?'warning':'warnings'}</summary>
@@ -130,7 +147,7 @@ function Lane({side,t,job,result,board,busy,update,importResult,follow}:{
       job.warnings.map((w,i)=><p key={i} className="lab-problem">{w}</p>):null}
     <div className="lab-line">
       <button className="deck-btn pick-trial" aria-pressed={picked} disabled={(!valid&&!picked)||busy}
-        title={picked?'Clear this selection':'Select a winner before importing'} onClick={()=>update({pick:picked?undefined:side})}>{picked?'Winner · '+side:'Choose '+side}</button>
+        title={picked?'Clear this selection':'Select a winner before importing'} onClick={()=>update(picked?{pick:undefined}:{pick:side,[side]:{...lane,reviewed:result.digest}})}>{picked?'Winner · '+side:'Choose '+side}</button>
       {picked&&valid&&!lane.imported&&<button className="launch import-trial" disabled={busy} onClick={importResult}>Import to game</button>}
       {lane.imported&&next&&<button className="deck-btn" disabled={busy} onClick={()=>follow(next,lane.imported!)}>{next==='rig'?'Test rigging':'Test animation'}</button>}
       {(stats||job?.reply)&&<details className="lab-report"><summary>Agent report</summary><pre>{job?.reply||stats?.report||job?.activity}</pre></details>}
@@ -159,17 +176,25 @@ function Comparison({t,board,busy,update,importResult,follow}:{t:Trial;board:Boa
   update:(p:Partial<Trial>)=>void;importResult:(side:Side,expected:number[])=>void;follow:(kind:Kind,source:string)=>void}){
   const jobs={A:trialJob(t,'A',board.trials),B:trialJob(t,'B',board.trials)};
   const results={A:useResult(t,'A',jobs.A),B:useResult(t,'B',jobs.B)};
+  const stale=(s:Side)=>staleReview(t,s,results[s].digest);
+  function rate(patch:Partial<Trial>){
+    for(const s of sides)if(patch[s]||patch.pick==='tie'){
+      patch[s]={...(patch[s]??t[s]),reviewed:results[s].digest};
+    }
+    update(patch);
+  }
   return <>
     <details className="lab-summary"><summary><Glyph name={tests[t.kind].glyph}/>{tests[t.kind].name}<span>{t.brief}</span></summary>
       <p>{t.brief}</p><small>{date(t.created)} · {t.source||'No source file'} · {output(t.kind)}</small>
       <details><summary>Shared agent prompt</summary><pre>{trialSpec(t,'A').prompt}</pre></details>
     </details>
     <div className="lab-pair lab-top">{sides.map(s=><Lane key={s} side={s} t={t} job={jobs[s]} result={results[s]} board={board} busy={busy}
-      update={update} importResult={()=>importResult(s,results[s].digest!)} follow={follow}/>)}</div>
+      update={update} importResult={()=>importResult(s,t[s].reviewed!)} follow={follow}/>)}</div>
     {results.A.digest&&results.A.digest.join()===results.B.digest?.join()&&<p className="lab-problem">Both agents returned identical files.</p>}
     {t.kind==='concept'?<div className="lab-pair lab-art">{sides.map(s=><div key={s}>{stamp(s)}{results[s].url?
       <img src={results[s].url} alt={'Concept '+s}/>:<span>Awaiting image {s}</span>}</div>)}</div>:view(results.A.data,results.B.data)}
-    <Scorecard t={t} update={update} busy={busy} enabled={s=>!!results[s].data&&!results[s].issue}/>
+    <Scorecard t={t.pick==='tie'&&sides.some(stale)?{...t,pick:undefined}:t} update={rate} busy={busy}
+      enabled={s=>!busy&&!!results[s].data&&!results[s].issue&&!stale(s)}/>
   </>;
 }
 
@@ -217,6 +242,7 @@ export default function TestLab({project,board,game,agents,catalogs,director,set
   const [error,setError]=useState('');
   const [busy,setBusy]=useState('');
   const [selected,select]=useState('');
+  const [reread,checkAgain]=useState(0);
   const [filesOnly,setFilesOnly]=useState(false);
   const [kind,setKind]=useState<Kind>('model');
   const [brief,setBrief]=useState<string>(tests.model.examples[0][1]);
@@ -291,6 +317,10 @@ export default function TestLab({project,board,game,agents,catalogs,director,set
       const lane=({agent,model,effort}:Choice)=>({agent,model,effort});
       const t:Trial={project:pid,id,kind,brief:brief.trim(),created:Date.now(),source:source||upload?.name||prior?.source,
         file:prepared.source,sourceDigest:prepared.digest,A:lane(pair.A),B:lane(pair.B)};
+      if(kind==='animation'||kind==='rig'){
+        const issue=sourceIssue(await snapshot(t),kind);
+        if(issue)throw Error('Source GLB · '+issue+' Neither agent was started.');
+      }
       saveTrial(t);
       redraw(n=>n+1);open(id);setBusy('Starting both agents…');
       await Promise.all(sides.map(async side=>{
@@ -303,13 +333,13 @@ export default function TestLab({project,board,game,agents,catalogs,director,set
     finally{setBusy('')}
   }
   async function importResult(t:Trial,s:Side,expected:number[]){
-    if(busy||t.pick!==s||t[s].imported)return;
+    if(busy||t.pick!==s||t[s].imported||!expected||expected.length!==32||staleReview(t,s,expected))return;
     setBusy('Importing '+s+'…');setError('');
     try{
       const imported=await call<string>('import_trial',{projectId:t.project,id:t.id,side:s,expected});
       update(t.id,{[s]:{...t[s],imported}});
       refresh();
-    }catch(e){setError(errorText(e))}
+    }catch(e){setError(errorText(e));checkAgain(n=>n+1)}
     finally{setBusy('')}
   }
   const problem=error||history.error||board.error;
@@ -334,7 +364,7 @@ export default function TestLab({project,board,game,agents,catalogs,director,set
     {problem&&!filesOnly&&<div className="lab-problem lab-alert" role="alert"><Icon d={ICONS.warn} size={18}/><span>{problem}</span>
       {!!error&&<button className="iconbtn" aria-label="Dismiss error" onClick={()=>setError('')}><Icon d={ICONS.x}/></button>}</div>}
     {!!busy&&<div role="status" className="lab-sub">{busy}</div>}
-    {filesOnly?<FileComparison/>:current?<Comparison key={current.id} t={current} board={board} busy={!!busy}
+    {filesOnly?<FileComparison/>:current?<Comparison key={current.id+'-'+reread} t={current} board={board} busy={!!busy}
       update={patch=>update(current.id,patch)} importResult={(s,hash)=>void importResult(current,s,hash)} follow={startDraft}/>:<>
       <p className="lab-sub">Compare two agents on one brief. Score the results side by side and import your favorite.</p>
       {!project&&<div className="lab-line lab-card"><strong>Choose a game for AI tests</strong>

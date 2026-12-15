@@ -50,6 +50,22 @@
 .tour-response b {font-size:14px;font-weight:620;color:#d8c1ff}
 .tour-response p {margin:5px 0 0;font-size:15px;line-height:1.55;text-wrap:pretty}
 .tour-response .portrait {flex:none}
+.tour-rooftop {display:flex;flex:1;flex-direction:column;min-height:0;align-items:center;gap:8px;padding:0 0 13px;background:#19162a}
+.tour-rooftop:focus-visible {outline-offset:-2px}
+.tour-rooftop svg {flex:1;min-height:0;width:100%;background:#171130}
+.tour-rooftop strong {font-size:13px;font-weight:550;color:#97e8d8}
+.tour-rooftop>div,.tour-rooftop label {display:flex;align-items:center;justify-content:center;gap:8px;font-size:13px}
+.studio-tour .tour-rooftop button,.studio-tour .tour-changes button {padding:6px 10px;color:#f4ebff;border-radius:7px;background:#413462;border:1px solid #766398;white-space:nowrap}
+.studio-tour .tour-rooftop button[aria-disabled=true] {color:#b9accf;background:#29233b;border-color:#43395f;cursor:default}
+.studio-tour .tour-rooftop button[aria-disabled=false]:hover {background:#5b4593}
+.tour-rooftop kbd {font:12px var(--mono);color:#f4ce88}
+.tour-rooftop input {accent-color:#cdb6ff;width:145px}
+.tour-rooftop label b {width:45px}
+.tour-pitch .tour-response {padding:13px 16px}
+.tour-pitch .tour-response p {margin-top:2px;font-size:13.5px;line-height:1.45}
+.studio-tour .tour-changes {margin:0 0 10px;color:#ffd6a5}
+.studio-tour .tour-changes span {flex:1}
+.tour-pitch:has(.tour-changes) .tour-sky {min-height:60px}
 .tour-plan {display:flex;flex-direction:column;background:linear-gradient(135deg,#312649,#1e1b31 49%)}
 .tour-plan header {display:flex;align-items:baseline;gap:12px;padding:56px 22px 14px;border-bottom:1px solid #ffffff18}
 .tour-plan header strong {font-size:23px;letter-spacing:-.6px}

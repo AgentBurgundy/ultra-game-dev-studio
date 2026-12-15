@@ -5,14 +5,41 @@ use serde::Serialize;
 use std::{collections::VecDeque,ffi::OsStr,fs,path::{Path,PathBuf},process::Command,time::{SystemTime,Duration}};
 use tokio::{net::TcpListener,io::{AsyncBufReadExt,AsyncWriteExt,BufReader},sync::Mutex,task::JoinHandle};
 
-#[derive(Serialize,Debug,PartialEq)]
+mod unreal;
+mod unity;
+mod web;
+pub(crate) mod share;
+pub(crate) use unreal::{verified_unreal_build,verify_pending_archive};
+
+#[derive(Clone,Default,Serialize,Debug,PartialEq)]
 pub struct Target {
-    path:String,
-    kind:&'static str,
+    pub(crate) path:String,
+    pub(crate) kind:&'static str,
     // A Unity player executable is often a reusable engine stub. Its mtime
     // alone cannot establish when the shipped game content was built.
-    assets_at:Option<u64>,
-    code_at:Option<u64>,
+    pub(crate) assets_at:Option<u64>,
+    pub(crate) code_at:Option<u64>,
+    // Archive choices come exclusively from native discovery. The renderer
+    // can select a known variant, but cannot supply a program to execute.
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub(crate) archive:Option<String>,
+    #[serde(skip_serializing_if="Vec::is_empty")]
+    pub(crate) archives:Vec<String>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub(crate) stale_reason:Option<String>,
+    // Content digests are computed on demand, never on every focus change.
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub(crate) build_id:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub(crate) engine_version:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub(crate) code_id:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub(crate) content_id:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub(crate) source_id:Option<String>,
+    #[serde(skip)]
+    pub(crate) runtime:Option<PathBuf>,
 }
 #[derive(Default)]
 pub struct Preview(Mutex<Option<(PathBuf,u16,JoinHandle<()>)>>);
@@ -114,55 +141,18 @@ fn unity_player(path:&Path)->bool {
     real_folder(&path.with_file_name(data))&&nonempty(&path.with_file_name(runtime))
 }
 
-// Only an actual package alongside its cooked project content outranks the editor.
-fn unreal_target(root:&Path)->Result<Option<Target>,String>{
-    let Ok(project)=crate::unreal::descriptor(root) else{return Ok(None)};
-    let name=project.file_stem().unwrap().to_str().unwrap();
-    let mut packages=Vec::new();
-    for base in ["Builds","Builds/Windows","Builds/Linux","Builds/Mac","Builds/Windows/Windows","Builds/Linux/Linux","Builds/Mac/Mac",
-        "Saved/StagedBuilds/Windows","Saved/StagedBuilds/Linux","Saved/StagedBuilds/Mac"]{
-        let dir=root.join(base);
-        let mut current=root.to_owned();
-        if !base.split('/').all(|part|{current.push(part);real_folder(&current)}){continue}
-        #[cfg(windows)]
-        let candidates=[format!("{name}.exe"),format!("{name}/Binaries/Win64/{name}-Win64-Shipping.exe"),format!("{name}/Binaries/Win64/{name}.exe")];
-        #[cfg(target_os="linux")]
-        let candidates=[format!("{name}/Binaries/Linux/{name}"),format!("{name}/Binaries/Linux/{name}-Linux-Shipping")];
-        #[cfg(target_os="macos")]
-        let candidates=[format!("{name}.app")];
-        #[cfg(not(target_os="macos"))]
-        {
-            let pak=dir.join(name).join("Content/Paks");
-            if !real_folder(&dir.join(name))||!real_folder(&dir.join(name).join("Content"))||!real_folder(&pak)||
-                !pak.read_dir().is_ok_and(|files|files.flatten().any(|e|e.path().extension()==Some(OsStr::new("pak"))&&nonempty(&e.path()))){continue}
-        }
-        for candidate in candidates{
-            let rel=format!("{base}/{candidate}");
-            let path=root.join(&rel);
-            #[cfg(target_os="macos")]
-            if !real_folder(&path)||!real_folder(&path.join("Contents/UE"))||!nonempty(&path.join("Contents/Info.plist")){continue}
-            #[cfg(not(target_os="macos"))]
-            {
-                let mut part=dir.clone();
-                if !candidate.split('/').all(|s|{
-                    part.push(s);
-                    if part==path{nonempty(&part)}else{real_folder(&part)}
-                }){continue}
-            }
-            let kind=if cfg!(windows){"Windows"}else if cfg!(target_os="macos"){"macOS"}else{"Linux"};
-            packages.push((path.metadata().and_then(|m|m.modified()).unwrap_or(SystemTime::UNIX_EPOCH),rel,kind));
-            break;
-        }
-    }
-    let (_,path,kind)=packages.into_iter().max().unwrap_or_else(||(SystemTime::UNIX_EPOCH,project.file_name().unwrap().to_string_lossy().into_owned(),"Unreal project"));
-    Ok(Some(Target{path,kind,assets_at:None,code_at:None}))
-}
+#[cfg(test)]
 fn discover(root:&Path,engine:&str)->Result<Option<Target>,String>{
+    select(root,engine,None,false,None)
+}
+
+fn select(root:&Path,engine:&str,archive:Option<&str>,verify:bool,since:Option<u64>)->Result<Option<Target>,String>{
     if !root.is_dir()||!root.is_absolute()||root.parent().is_none(){return Err("Game folder is unavailable.".into())}
     let version="ProjectSettings/ProjectVersion.txt";
     if engine=="Unreal"||((engine=="Auto"||engine.is_empty())&&crate::unreal::descriptor(root).is_ok()){
-        return unreal_target(root)
+        return if verify{verified_unreal_build(root,archive,since).map(Some)}else{unreal::discover(root,archive)}
     }
+    if archive.is_some(){return Err("The selected archive needs an Unreal project.".into())}
     let has_project=real_folder(&root.join("Assets"))&&sources::resolve(root,version).is_ok_and(|p|nonempty(&p));
     let web=engine=="Unity Web";
     let unity=engine=="Unity"||((engine=="Auto"||engine.is_empty())&&crate::jobs::inspect(root).engine=="Unity");
@@ -216,20 +206,53 @@ fn discover(root:&Path,engine:&str)->Result<Option<Target>,String>{
         }
     }
     if found.is_empty()&&unity&&has_project {
-        return Ok(Some(Target{path:version.into(),kind:"Unity project",assets_at:None,code_at:None}));
+        return Ok(Some(Target{path:version.into(),kind:"Unity project",..Target::default()}));
     }
-    Ok(found.into_iter().max().map(|(_,_,_,path,kind)|{
+    // Prefer an existing static export. A dev-server page cannot run on
+    // the local preview server, which only serves files as written.
+    found.sort_unstable();
+    let mut pending=None;
+    let mut reads=0;
+    for (_,_,_,path,kind) in found.into_iter().rev(){
+        if kind=="Browser"&&!web{
+            if reads==32{continue}
+            reads+=1;
+            if web::needs_bundle(&root.join(&path))?{
+                pending.get_or_insert(path);
+                continue;
+            }
+        }
         let (assets_at,code_at)=if unity||web{unity_times(&root.join(&path),web)}else{(None,None)};
-        Target{path,kind,assets_at,code_at}
-    }))
+        let mut target=Target{path,kind,assets_at,code_at,..Target::default()};
+        if verify&&(unity||web){
+            if let Err(reason)=unity::identify(root,&mut target,web){target.stale_reason=Some(reason)}
+        }
+        return Ok(Some(target))
+    }
+    if let Some(entry)=pending{
+        return Err(format!("{entry} needs a web build. Review the project's build command, export JavaScript to dist/index.html and retry. Studio never runs package scripts during discovery."))
+    }
+    Ok(None)
 }
 
-async fn latest(root:PathBuf,engine:String)->Result<Option<Target>,String>{
-    tokio::task::spawn_blocking(move||discover(&root,&engine)).await.map_err(|e|e.to_string())?
+/// Completion-time verification is strict. An ordinary discovery target or
+/// source project cannot establish that the reviewed export is unchanged.
+pub(crate) fn verified_unity_build(root:&Path,engine:&str)->Result<Target,String>{
+    if !matches!(engine,"Unity"|"Unity Web"){return Err("Expected a Unity player.".into())}
+    let target=select(root,engine,None,true,None)?.ok_or("No Unity player is available.")?;
+    if target.build_id.is_none(){
+        return Err(target.stale_reason.unwrap_or_else(||"Export a Unity player before testing.".into()))
+    }
+    Ok(target)
+}
+
+async fn latest(root:PathBuf,engine:String,archive:Option<String>,verify:bool,since:Option<u64>)->Result<Option<Target>,String>{
+    tokio::task::spawn_blocking(move||select(&root,&engine,archive.as_deref(),verify,since)).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
-pub async fn latest_build(store:tauri::State<'_,Store>,project_id:i64,engine:Option<String>)->Result<Option<Target>,String>{
-    latest(PathBuf::from(store.project(project_id)?.path),engine.unwrap_or_else(||"Auto".into())).await
+pub async fn latest_build(store:tauri::State<'_,Store>,project_id:i64,engine:Option<String>,
+    archive:Option<String>,verify:Option<bool>,since:Option<u64>)->Result<Option<Target>,String>{
+    latest(PathBuf::from(store.project(project_id)?.path),engine.unwrap_or_else(||"Auto".into()),archive,verify.unwrap_or(false),since).await
 }
 pub(crate) fn open(value:&OsStr)->Result<(),String>{
     #[cfg(windows)]
@@ -248,10 +271,11 @@ pub fn open_game_folder(store:tauri::State<'_,Store>,project_id:i64)->Result<(),
 }
 
 #[tauri::command]
-pub async fn launch_latest(store:tauri::State<'_,Store>,preview:tauri::State<'_,Preview>,checks:tauri::State<'_,crate::verify::Running>,project_id:i64,expected:String,engine:Option<String>)->Result<(),String>{
+pub async fn launch_latest(store:tauri::State<'_,Store>,preview:tauri::State<'_,Preview>,checks:tauri::State<'_,crate::verify::Running>,project_id:i64,expected:String,engine:Option<String>,archive:Option<String>,build_id:Option<String>)->Result<(),String>{
     let root=PathBuf::from(store.project(project_id)?.path);
-    let target=latest(root.clone(),engine.unwrap_or_else(||"Auto".into())).await?.ok_or("No playable game found yet.")?;
-    if target.path!=expected {return Err("The latest build changed. Click Play latest again.".into())}
+    let verify=archive.is_some()||build_id.is_some();
+    let target=latest(root.clone(),engine.unwrap_or_else(||"Auto".into()),archive,verify,None).await?.ok_or("No playable game found yet.")?;
+    if target.path!=expected || build_id.is_some()&&target.build_id!=build_id {return Err("The latest build changed. Click Play latest again.".into())}
     let interactive=||crate::unreal::background::Mode::load(&store,project_id).allow_interactive();
     if target.kind=="Unreal project"{
         interactive()?;
@@ -281,14 +305,40 @@ pub async fn launch_latest(store:tauri::State<'_,Store>,preview:tauri::State<'_,
         });
         return Ok(());
     }
+    if matches!(target.kind,"macOS"|"Windows"|"Linux"){return launch_native(&root,&target)}
+    let url=preview.url(&root,&target.path,None).await?;
+    open(OsStr::new(&url))
+}
+
+#[tauri::command]
+pub async fn launch_saved(store:tauri::State<'_,Store>,checks:tauri::State<'_,crate::verify::Running>,
+    project_id:i64,plan_id:i64,build_id:String)->Result<(),String>{
+    let root=PathBuf::from(store.project(project_id)?.path);
+    let _check=checks.reserve(&root)?;
+    // Use only saved project history. The UI selects a receipt by identity,
+    // never the program to execute or the hashes to accept.
+    let raw:String=store.conn.lock().map_err(|e|e.to_string())?.query_row(
+        "SELECT COALESCE(json_extract(state,'$.savedPlayer'),
+            CASE WHEN json_extract(state,'$.complete')=1 THEN json_extract(state,'$.player') END)
+         FROM build_checkpoints WHERE project_id=?1 AND plan_id=?2",
+        rusqlite::params![project_id,plan_id],|row|row.get(0)
+    ).map_err(|_|"The saved player could not be found for this project.")?;
+    let receipt:serde_json::Value=serde_json::from_str(&raw).map_err(|_|"Invalid player receipt.")?;
+    if receipt["build_id"]!=build_id{return Err("The selected player changed. Open the project library again.".into())}
+    tokio::task::spawn_blocking(move||{
+        let target=unreal::saved_player(&root,&receipt)?;
+        launch_native(&root,&target)
+    }).await.map_err(|e|e.to_string())?
+}
+
+fn launch_native(root:&Path,target:&Target)->Result<(),String>{
     let file=root.join(&target.path);
     if target.kind=="macOS" { return open(file.as_os_str()); }
     if matches!(target.kind,"Windows"|"Linux"){
         let mut cmd=Command::new(&file);
         return spawn::hide_window(&mut cmd).current_dir(file.parent().unwrap()).spawn().map(|_|()).map_err(|e|e.to_string());
     }
-    let url=preview.url(&root,&target.path,None).await?;
-    open(OsStr::new(&url))
+    Err("Choose a native game build.".into())
 }
 
 impl Preview {
@@ -440,7 +490,7 @@ impl Recorder{
 }
 
 pub async fn for_qa(root:&Path,id:i64,engine:&str)->Option<(Preview,String)>{
-    let target=latest(root.to_owned(),engine.to_owned()).await.ok()??;
+    let target=latest(root.to_owned(),engine.to_owned(),None,false,None).await.ok()??;
     if target.kind!="Browser"{return None}
     let server=Preview::default();
     let recorder=std::sync::Arc::new(Recorder::new(root.to_owned(),id));
@@ -463,7 +513,7 @@ mod tests{
         {
             fs::create_dir_all(root.join("Builds/Windows/Sky/Content/Paks")).unwrap();
             fs::write(root.join("Builds/Windows/Sky/Content/Paks/Sky.pak"),"fixture").unwrap();
-            assert_eq!(discover(&root,"Unreal").unwrap().unwrap().kind,"Windows");
+            assert_eq!(discover(&root,"Unreal").unwrap().unwrap().kind,"Unreal project");
         }
         fs::remove_dir_all(root).unwrap();
     }
@@ -545,9 +595,79 @@ mod tests{
         }
         assert_eq!(discover(&root,"Unity Web").unwrap().unwrap().path,"Builds/Web/index.html");
         assert_eq!(discover(&root,"Unity Web").unwrap().unwrap().assets_at,timestamp(&web.join("Build/game.data")));
+        assert!(discover(&root,"Unity").unwrap().unwrap().build_id.is_none());
+        assert!(discover(&root,"Unity Web").unwrap().unwrap().build_id.is_none());
+        let script=root.join("Assets/Game.cs");
+        fs::write(&script,"class A {}").unwrap();
+        for (engine,code,content) in [("Unity",dll.clone(),assets),("Unity Web",web.join("Build/game.wasm"),web.join("Build/game.data"))]{
+            let check=||verified_unity_build(&root,engine).unwrap();
+            let first=check();
+            assert_eq!(first.engine_version.as_deref(),Some("6000.0.1f1"));
+            assert!(first.build_id.is_some());
+            fs::create_dir_all(root.join("Library")).unwrap();
+            fs::write(root.join("Library/cache.bin"),"cache").unwrap();
+            assert_eq!(check(),first);
+            // Change bytes without changing size, timestamp, executable or revision.
+            let change=|path:&Path|{
+                let at=path.metadata().unwrap().modified().unwrap();
+                let mut data=fs::read(path).unwrap();
+                data[0]^=1;
+                fs::write(path,data).unwrap();
+                fs::File::options().write(true).open(path).unwrap().set_modified(at).unwrap();
+            };
+            change(&content);
+            let repacked=check();
+            assert_ne!(repacked.content_id,first.content_id);
+            assert_eq!(repacked.code_id,first.code_id);
+            assert_ne!(repacked.build_id,first.build_id);
+            change(&code);
+            let recompiled=check();
+            assert_ne!(recompiled.code_id,repacked.code_id);
+            assert_ne!(recompiled.build_id,repacked.build_id);
+            change(&script);
+            let edited=check();
+            assert_ne!(edited.source_id,recompiled.source_id);
+            assert_ne!(edited.build_id,recompiled.build_id);
+            assert_eq!(edited.code_id,recompiled.code_id);
+            let qa=serde_json::json!({"target":first.path,"buildId":first.build_id});
+            let result=crate::evidence::package_identity("Unity package identity",&qa,Ok(edited));
+            assert_eq!(result.status,"Skipped");
+        }
+        fs::remove_file(dll).unwrap();
+        assert!(verified_unity_build(&root,"Unity").is_err());
+        assert!(select(&root,"Unity",None,true,None).unwrap().unwrap().stale_reason.is_some());
+        assert!(discover(&root,"Unity").unwrap().unwrap().stale_reason.is_none());
         fs::remove_dir_all(&root).unwrap();
     }
 
+    #[tokio::test]
+    async fn browser_source_needs_a_build_and_dist_runs_offline(){
+        let root=std::env::temp_dir().join(format!("ugds-web-{:x}",getrandom::u64().unwrap()));
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("index.html"),"<SCRIPT type='module' SRC='/src/main.tsx'></SCRIPT>").unwrap();
+        fs::write(root.join("package.json"),r#"{"scripts":{"build":"echo ran > script-output.txt"}}"#).unwrap();
+        for engine in ["three.js","Browser","Auto"]{
+            assert!(discover(&root,engine).unwrap_err().contains("dist/index.html"));
+        }
+        assert!(for_qa(&root,1,"three.js").await.is_none());
+        let dist=root.join("dist");
+        fs::create_dir_all(dist.join("assets")).unwrap();
+        fs::write(dist.join("index.html"),"<script type='module' src='/assets/main.js'></script>").unwrap();
+        fs::write(dist.join("assets/main.js"),"window.started = true").unwrap();
+        let t=discover(&root,"three.js").unwrap().unwrap();
+        assert_eq!(t.path,"dist/index.html");
+        let preview=Preview::default();
+        let url=preview.url(&root,&t.path,None).await.unwrap();
+        assert!(url.starts_with("http://127.0.0.1:")&&url.ends_with("/index.html"));
+        let guard=preview.0.lock().await;
+        let (base,_,server)=guard.as_ref().unwrap();
+        assert_eq!(base,&dist);
+        assert!(get(base,"/index.html",false).await.contains("/assets/main.js"));
+        assert!(get(base,"/assets/main.js",false).await.ends_with("window.started = true"));
+        server.abort();
+        assert!(!root.join("script-output.txt").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
     #[tokio::test]
     async fn nested_game_preview_and_qa_are_separate_and_local(){
         let discover=|root:&Path|super::discover(root,"Auto");

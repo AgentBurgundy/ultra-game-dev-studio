@@ -7,9 +7,12 @@ import {starter,library,loadAsset,release} from './assets';
 import Viewport,{type RigStats} from './Viewport';
 import {exportWorld} from './export';
 import {handoff,type WorldRequest} from './request';
+import {blankRoute,erase,quantize,trace,type Ground,type Pen} from './route';
+import {drop,historyStep,members,remember,rootKey,spacing,transform,type History,type PlacementGrid} from './placements';
+import type {MapTools,PaletteDrag,View} from './mapTools';
 import './workshop.css';
 
-const pages=['Layout','Asset kit','Motion','Checks'] as const;
+const pages=['Layout','Route','Asset kit','Motion','Checks'] as const;
 type Page=typeof pages[number];
 type Props={project:number;name:string;index:GameIndex|null;request:WorldRequest;close:()=>void;refresh:()=>void;ask:(text:string)=>void};
 type State={settings:Settings;edits:Edits;extras:string[];engine:string};
@@ -32,11 +35,16 @@ function NumberField({label,value,set,min,max,step=1}:{label:string;value:number
 const fmt=(s:string)=>s.replace(/_/g,' ');
 export default function Workshop({project,name,index,request,close,refresh,ask}:Props){
   const key='ultra-world-v1/'+project;
-  const [state,save]=useState(()=>restore(key,index?.profile.engine??''));
+  const [history,save]=useState<History<State>>(()=>({present:restore(key,index?.profile.engine??''),undo:[],redo:[]}));
+  const state=history.present;
   const {settings:s,engine,edits,extras}=state;
   const [page,tab]=useState<Page>(request.source?'Asset kit':'Layout');
   const [starterKit,setStarter]=useState<Asset[]>([]),[custom,setCustom]=useState<Asset[]>([]);
-  const [selected,select]=useState(''),[choice,choose]=useState('cart_a'),[rig,setRig]=useState('figure_vanguard_light');
+  const [selection,setSelection]=useState<string[]>([]),[choice,choose]=useState('cart_a'),[rig,setRig]=useState('figure_vanguard_light');
+  const [placing,arm]=useState(''),[grid,setGrid]=useState<PlacementGrid>('0.5 m'),[paletteSearch,filterPalette]=useState('');
+  const [pen,setPen]=useState<Pen>('path'),[cursor,mark]=useState(''),[size,zoneSize]=useState(4);
+  const [view,inspect]=useState<View>({walk:false}),[coverage,showCoverage]=useState(true);
+  const palette=useRef<PaletteDrag>(),gesture=useRef<{x:number;y:number;drag:boolean}>();
   const [libraryId,setLibrary]=useState('figure_anims_humanoid'),[clip,setClip]=useState('run');
   const [stats,setStats]=useState<RigStats>(),[skeleton,bones]=useState(false),[speed,setSpeed]=useState(4),[pause,setPause]=useState(false);
   const [costs,setCosts]=useState<Record<string,number>>({}),[q,query]=useState(''),[path,pickPath]=useState('');
@@ -48,9 +56,11 @@ export default function Workshop({project,name,index,request,close,refresh,ask}:
   const assets=useMemo(()=>new Map([...starterKit,...custom].map(a=>[a.piece.id,a])),[starterKit,custom]);
   const kit=useMemo(()=>new Map([...assets].map(([id,a])=>[id,a.piece])),[assets]);
   const world=useMemo(()=>generate(s,kit,edits),[s,kit,edits]);
-  const report=useMemo(()=>audit(world,costs),[world,costs]);
+  const report=useMemo(()=>audit(world,costs,true),[world,costs]);
+  const route=s.route??blankRoute;
+  const selected=selection[0]??'';
   const target=world.items.find(p=>p.key===selected);
-  const sockets=target?.kind==='building'?facade:kit.get(target?.id??'')?.sockets??[];
+  const sockets=(target?.kind==='building'?facade:kit.get(target?.id??'')?.sockets??[]).filter(a=>!world.items.some(p=>p.parent===selected&&p.socket===a.name));
   const entry=kit.get(choice);
   const current=stats?.clips.find(c=>c.name===clip)??stats?.clips[0],timing=current&&playback(current,speed);
   const projectFiles=index?.entries.filter(e=>/\.glb$/i.test(e.path)&&!/(^|\/)UltraWorlds\//.test(e.path))??[];
@@ -60,9 +70,15 @@ export default function Workshop({project,name,index,request,close,refresh,ask}:
   const gear=[...kit.values()].filter(p=>p.slot==='figure_gear'&&p.skeleton===kit.get(rig)?.skeleton);
   const visible=page==='Motion'?rig:page==='Asset kit'?choice:undefined;
   const complete=saved&&saved.state===state&&saved.custom===custom?saved.path:'';
-  const update=(v:Partial<State>)=>{save(prev=>({...prev,...v}));tested('');note('')};
+  const update=(v:Partial<State>)=>{save(h=>remember(h,{...h.present,...v}));tested('');note('')};
   const settings=(v:Partial<Settings>)=>update({settings:{...s,...v}});
-  const changeTab=(p:Page)=>{tab(p);setPause(false);setStats(undefined)};
+  function select(id:string,extend=false){
+    setSelection(prev=>!id?[]:!extend?[id]:prev.includes(id)?prev.filter(k=>k!==id):[id,...prev]);
+  }
+  function undo(dir:'undo'|'redo'){
+    save(h=>historyStep(h,dir));select('');mark('');tested('');note('');inspect({walk:false});
+  }
+  const changeTab=(p:Page)=>{tab(p);arm('');inspect({walk:false});setPause(false);setStats(undefined)};
   async function run(label:string,action:()=>Promise<void>){
     work(label);fail('');note('');
     try{await action()}catch(e){fail(String(e))}finally{work('')}
@@ -101,10 +117,23 @@ export default function Workshop({project,name,index,request,close,refresh,ask}:
     try{localStorage.setItem(key,JSON.stringify(state))}catch{fail('Local storage is full. Export this layout before closing.')}
   },[key,state]);
   useEffect(()=>{
-    const esc=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!busy){e.preventDefault();e.stopPropagation();close()}};
+    const esc=(e:KeyboardEvent)=>{
+      if(busy)return;
+      if(e.key==='Escape'){
+        e.preventDefault();e.stopPropagation();
+        if(placing)arm('');
+        else if(view.walk)inspect({...view,walk:false});
+        else if(page==='Route'&&cursor)mark('');
+        else close();
+      }else if((e.ctrlKey||e.metaKey)&&['z','y'].includes(e.key.toLowerCase())&&
+        !(e.target as HTMLElement).closest('textarea,input,[contenteditable=true]')){
+        e.preventDefault();e.stopPropagation();
+        undo(e.shiftKey||e.key.toLowerCase()==='y'?'redo':'undo');
+      }
+    };
     window.addEventListener('keydown',esc,true);
     return ()=>window.removeEventListener('keydown',esc,true);
-  },[busy,close]);
+  },[busy,close,placing,view,page,cursor]);
   async function importFolder(files:File[]){
     const read=await readKit(files.filter(f=>/(\.glb|kit\.json)$/i.test(f.name)).map(file=>({path:file.webkitRelativePath||file.name,file})));
     const ids=new Set([...assets.keys()].map(id=>id.toLowerCase()));
@@ -112,21 +141,31 @@ export default function Workshop({project,name,index,request,close,refresh,ask}:
     if(add.length){setCustom(await library(project,add));choose(add[0].piece.id);query('')}
     note('Added '+add.length+' models · '+(read.assets.length-add.length)+' already in kit · '+read.issues.length+' skipped. '+read.issues.slice(0,2).join(' / '));
   }
-  function edit(next:Place|null){
-    const changes:Edits={...edits,[selected]:next};
-    for(const child of world.items.filter(p=>p.parent===selected)){
-      const anchor=sockets.find(a=>a.name===child.socket);
-      changes[child.key]=!next?null:anchor?snap(next,anchor,child):{...child,x:next.x,y:next.y,z:next.z,turn:next.turn};
-    }
-    update({edits:changes});if(!next)select('');
+  function capture(ids:string[]){
+    return Object.fromEntries(members(world.items,ids).map(p=>[p.key,p]));
   }
-  function add(snapToHost=false){
-    if(!entry)return;
-    const key='custom_'+Date.now(),p=place(entry,key,0,5);
-    const anchor=sockets.find(v=>v.name===socket)??sockets[0];
-    const next=snapToHost&&target&&anchor?snap(target,anchor,p):p;
-    update({edits:{...edits,[key]:next}});select(key);changeTab('Layout');
+  function edit(next:Place|null,keys=selection){
+    const base=next?.parent?capture([next.parent]):{};
+    update({edits:{...edits,...base,...transform(world.items,kit,keys,next)}});
+    setSelection(!next?[]:next.parent?[rootKey(world.items,next.parent)]:keys);
   }
+  function add(id:string,at:Ground,attach=false){
+    const item=kit.get(id);if(!item)return;
+    const key='custom_'+Date.now(),anchor=sockets.find(v=>v.name===socket)??sockets[0];
+    const next=attach&&target&&anchor?snap(target,anchor,place(item,key,0,0)):drop(world.items,kit,item,key,at,grid);
+    const host=next.parent?rootKey(world.items,next.parent):'';
+    update({edits:{...edits,...(host?capture([host]):{}),[key]:next}});
+    select(host||key);choose(id);
+  }
+  function draw(at:Ground){
+    const p=quantize(at,spacing(grid));
+    if(Math.abs(p.x)>=world.half||Math.abs(p.z)>=world.half){note('Keep the route inside the map. Increase the block radius for more space.');return}
+    const next=trace(route,pen,cursor,p,size);
+    mark(next.cursor);settings({route:next.route});
+    if(pen==='spawn'||pen==='objective'||pen==='move')setPen('path');
+  }
+  const tools:MapTools={mode:page==='Route'||page==='Checks'?page:'Layout',kit,grid,placing,cursor,view,survey:report,coverage,
+    selection,select,move:(keys,next)=>edit(next,keys),place:add,draw,palette};
   function toggle(id:string){
     update({extras:extras.includes(id)?extras.filter(x=>x!==id):[...extras,id]});
   }
@@ -140,6 +179,11 @@ export default function Workshop({project,name,index,request,close,refresh,ask}:
   }
   const recent=filtered.slice(0,100);
   const rotate=(change:number)=>settings({turn:(s.turn+change+8)%8});
+  const brushes=[...kit.values()].filter(p=>!['figure_anims','figure_gear'].includes(p.slot)&&
+    fmt(p.id).toLowerCase().includes(fmt(paletteSearch.trim()).toLowerCase()));
+  const point=[...route.points,...route.zones].find(p=>p.id===cursor);
+  const pointLabel=(p:typeof route.points[number])=>p.kind==='spawn'?'Spawn':(p.kind==='objective'?'Objective ':'Point ')+p.id.split('_').pop();
+  const anchorGroup=members(world.items,selection);
   return <div className="uw-backdrop"><section className="uw-panel" role="dialog" aria-modal="true" aria-label="World Workshop">
     <header><div><small>ULTRA STUDIO　/　{name}</small><h2>World Workshop</h2></div>
       <nav>{pages.map(t=><button key={t} aria-pressed={page===t} onClick={()=>changeTab(t)}>{t}{t==='Checks'&&report.findings.length?' · '+report.findings.length:''}</button>)}</nav>
@@ -151,15 +195,65 @@ export default function Workshop({project,name,index,request,close,refresh,ask}:
           <span>{world.camera.elevation}° elevation · {world.camera.ppu} px/unit</span>
           <button onClick={()=>rotate(-1)} aria-label="Rotate left">↶</button>{s.turn*45}°<button onClick={()=>rotate(1)} aria-label="Rotate right">↷</button>
         </div>
+        {!visible&&<div className="uw-line uw-toolbar">
+          <button title="Ctrl+Z" disabled={!history.undo.length} onClick={()=>undo('undo')}>Undo</button>
+          <button title="Ctrl+Shift+Z" disabled={!history.redo.length} onClick={()=>undo('redo')}>Redo</button>
+          {page!=='Checks'&&<label>Snap<select value={page==='Route'&&grid==='Sockets'?'Free':grid}
+            onChange={e=>setGrid(e.target.value as PlacementGrid)}>{['Free','0.5 m','1 m',...page==='Layout'?['Sockets']:[]].map(g=><option key={g}>{g}</option>)}</select></label>}
+          {page==='Layout'&&placing?<button aria-pressed="true" onClick={()=>arm('')}>Placing {fmt(placing)} ×</button>:
+            page==='Layout'&&target?<button onClick={()=>edit({...target,turn:(target.turn+1)%8})}>Turn {anchorGroup.length>1?anchorGroup.length+' pieces ':''}45°</button>:
+            page==='Route'?<span>{pen==='path'?(point&&'kind' in point?'Draw from '+pointLabel(point):'Start a path'):pen==='reserve'?'Mark a no-build area':pen==='move'?'Move selected point':'Place '+pen}</span>:
+            page==='Checks'?<button aria-pressed={view.walk} onClick={()=>inspect({...view,walk:!view.walk})}>{view.walk?'Map view':'Player view'}</button>:null}
+        </div>}
         {starterKit.length>0?<Viewport world={world} assets={assets} solo={visible} library={page==='Motion'?libraryId:undefined} clip={page==='Motion'?clip:''}
-          pause={pause} skeleton={page==='Motion'&&skeleton} speed={speed} selected={selected} onSelect={id=>{select(id);if(id)changeTab('Layout')}}
+          pause={pause} skeleton={page==='Motion'&&skeleton} speed={speed} tools={tools}
           onCosts={setCosts} onRig={setStats}/>:<div className="uw-viewport"/>}
         <div className="uw-line"><span>Seed <b>{s.seed}</b></span><span>{world.items.length} placements</span>
-          <span>{report.reachable}/{report.goals} routes</span><span>{Object.keys(costs).length?report.triangles.toLocaleString()+' triangles':'Geometry pending'}</span></div>
+          <span>{report.reachable}/{report.goals} reachable · estimate</span><span>{Object.keys(costs).length?report.triangles.toLocaleString()+' triangles':'Geometry pending'}</span></div>
       </div>
       <aside>
         {page==='Layout'&&<>
-          <div className="uw-line"><h3>District</h3><button onClick={()=>settings({seed:Math.floor(Math.random()*2147483647)})}>Shuffle seed</button></div>
+          <div className="uw-line"><h3>Place assets</h3><button onClick={()=>changeTab('Asset kit')}>Asset kit →</button></div>
+          <input type="search" value={paletteSearch} placeholder="Find a piece to place" aria-label="Filter placement palette" onChange={e=>filterPalette(e.target.value)}/>
+          <div className="uw-palette">{brushes.map(p=><button key={p.id} aria-pressed={placing===p.id} title={fmt(p.id)+' · '+p.width+' × '+p.depth}
+            onPointerDown={e=>{
+              if(e.button!==0)return;
+              gesture.current={x:e.clientX,y:e.clientY,drag:false};e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={e=>{
+              const g=gesture.current;if(!g||!e.currentTarget.hasPointerCapture(e.pointerId))return;
+              if(!g.drag&&Math.hypot(e.clientX-g.x,e.clientY-g.y)<5)return;
+              g.drag=true;palette.current?.(p.id,e.clientX,e.clientY,false);
+            }}
+            onPointerCancel={()=>{gesture.current=undefined;palette.current?.('',0,0,false)}}
+            onPointerUp={e=>{if(gesture.current?.drag){arm('');palette.current?.(p.id,e.clientX,e.clientY,true)}}}
+            onClick={e=>{if(!e.detail||!gesture.current?.drag){choose(p.id);arm(placing===p.id?'':p.id)}gesture.current=undefined}}>
+            {fmt(p.id)}</button>)}{!brushes.length&&<small>No matching assets</small>}</div>
+          <small>{grid==='Sockets'?'Drop near a teal socket to attach. A drop elsewhere stays free.':'Drag a piece to the map, or click to place copies. Shift-click to group.'}</small>
+          {target&&<div className="uw-inspector">
+            <b>{fmt(target.id||target.kind)}{anchorGroup.length>1?' · '+anchorGroup.length+' pieces':''}</b>
+            <div className="uw-pair">{(['x','y','z'] as const).map(k=><NumberField key={k} label={k.toUpperCase()} min={-100} max={100} step={.25} value={target[k]}
+              set={v=>edit({...target,[k]:v})}/>)}
+              <button onClick={()=>edit({...target,turn:(target.turn+1)%8})}>Turn 45°</button></div>
+            <div className="uw-line"><button onClick={()=>edit({...target,solid:!target.solid})}>{target.solid?'Solid':'Passable'}</button>
+              <button onClick={()=>edit({...target,solid:true,kind:target.kind==='jump'?'prop_ground':'jump'})}>{target.kind==='jump'?'Remove jump':'Mark jump'}</button>
+              <button onClick={()=>edit(null)}>Remove{selection.length>1?' group':''}</button></div>
+            {anchorGroup.some(p=>!(p.key in edits))?<button onClick={()=>edit(target)}>Lock on shuffle</button>:
+              <div className="uw-line"><small>Locked on shuffle</small>
+                {selection.every(k=>!k.startsWith('custom_'))&&<button onClick={()=>{
+                  const next={...edits};for(const p of anchorGroup)delete next[p.key];
+                  update({edits:next});select('');
+                }}>Restore generated</button>}</div>}
+            {!!sockets.length&&<><Select label="Snap to socket" choices={sockets.map(a=>a.name)} value={socket||sockets[0].name} set={setSocket}/>
+              <button disabled={!entry} onClick={()=>{arm('');add(choice,target,true)}}>Attach {fmt(choice)}</button></>}
+            {anchorGroup.filter(p=>p.parent).map(p=><button key={p.key} onClick={()=>{
+              update({edits:{...edits,...capture(selection),[p.key]:{...p,parent:undefined,socket:undefined}}});
+              select(p.key);arm('');
+            }}>Detach {fmt(p.id)}</button>)}
+          </div>}
+          <label>Find a placement<select value={target?selected:''} onChange={e=>{arm('');select(e.target.value)}}><option value="">Choose a placement</option>
+            {world.items.filter(p=>p.kind!=='floor'&&!p.parent).map(p=><option key={p.key} value={p.key}>{p.key} · {fmt(p.id||p.kind)}</option>)}</select></label>
+          <div className="uw-line"><h3>District</h3><button onClick={()=>{settings({seed:Math.floor(Math.random()*2147483647)});select('')}}>Shuffle seed</button></div>
           <div className="uw-pair">
             <NumberField label="Seed" value={s.seed} min={0} max={4294967295} set={seed=>settings({seed})}/>
             <NumberField label="Block radius" value={s.radius} min={1} max={5} set={radius=>settings({radius})}/>
@@ -172,22 +266,33 @@ export default function Workshop({project,name,index,request,close,refresh,ask}:
           </div>
           {Object.entries(s.replacements??{}).map(([kind,id])=>id&&<button key={kind} title="Restore default"
             onClick={()=>settings({replacements:{...s.replacements,[kind]:undefined}})}>{kind} · {fmt(id)}　×</button>)}
-          <h3>Placement</h3>
-          <label>Pick in the scene or choose an object<select value={selected} onChange={e=>select(e.target.value)}><option value="">Choose a placement</option>
-            {world.items.filter(p=>p.kind!=='floor').map(p=><option key={p.key} value={p.key}>{p.key} · {fmt(p.id||p.kind)}</option>)}</select></label>
-          {target&&<>
-            <div className="uw-pair">{(['x','y','z'] as const).map(k=><NumberField key={k} label={k.toUpperCase()} min={-100} max={100} step={.25} value={target[k]}
-              set={v=>edit({...target,[k]:v,parent:undefined,socket:undefined})}/>)}
-              <button onClick={()=>edit({...target,turn:(target.turn+1)%8})}>Turn 45°</button></div>
-            <div className="uw-line"><button onClick={()=>edit({...target,solid:!target.solid})}>{target.solid?'Solid':'Passable'}</button>
-              <button onClick={()=>edit({...target,solid:true,kind:target.kind==='jump'?'prop_ground':'jump'})}>{target.kind==='jump'?'Remove jump':'Mark jump'}</button>
-              <button onClick={()=>edit(null)}>Remove</button></div>
-            {!!sockets.length&&<><Select label="Snap to socket" choices={sockets.map(a=>a.name)} value={socket||sockets[0].name} set={setSocket}/>
-              <button onClick={()=>add(true)}>Attach {fmt(choice)}</button></>}
-          </>}
-          <button onClick={()=>changeTab('Asset kit')}>Browse {assets.size} kit pieces</button>
           {!!Object.keys(edits).length&&<details><summary>Manual edits stay when shuffling</summary>
             <button onClick={()=>{update({edits:{}});select('')}}>Reset placements to seed</button></details>}
+        </>}
+        {page==='Route'&&<>
+          <h3>Sketch a route</h3>
+          <small>Click the map to set spawn and extend the path. End a stroke, then start on an existing point to fork. Connect two points for a shortcut.</small>
+          <div className="uw-pair">{([['path','Path'],['objective','Objective'],['spawn','Set spawn'],['reserve','No-build square']] as const).map(([id,label])=>
+            <button key={id} aria-pressed={pen===id} onClick={()=>setPen(id)}>{label}</button>)}</div>
+          <div className="uw-pair">
+            <NumberField label="Path width (m)" min={1} max={8} step={.5} value={route.width} set={width=>settings({route:{...route,width}})}/>
+            <NumberField label="Square size (m)" min={1} max={30} value={size} set={zoneSize}/>
+          </div>
+          <div className="uw-line"><b>{route.points.length} points · {route.edges.length} links</b>
+            <button onClick={()=>{mark('');setPen('path')}}>End stroke</button></div>
+          <div className="uw-list">{[...route.points,...route.zones].map(p=><button key={p.id} aria-pressed={cursor===p.id}
+            onClick={()=>{mark(p.id);setPen('kind' in p?'path':'move')}}>{'kind' in p?pointLabel(p):'No-build '+p.size+' m'} <small>{p.x}, {p.z}</small></button>)}</div>
+          {point&&<>
+            <div className="uw-line"><button aria-pressed={pen==='move'} onClick={()=>setPen('move')}>Move on map</button>
+              <button onClick={()=>{settings({route:erase(route,cursor)});mark('');setPen('path')}}>Remove</button></div>
+            {route.edges.filter(e=>e.from===cursor||e.to===cursor).map(e=>{
+              const other=route.points.find(p=>p.id===(e.from===cursor?e.to:e.from));
+              return <button key={e.from+e.to} onClick={()=>settings({route:{...route,edges:route.edges.filter(a=>a!==e)}})}>Unlink {other&&pointLabel(other)}</button>;
+            })}
+          </>}
+          <small>Teal paths and pink squares stay clear of generated scenery. Manual placements stay put. Lock landmarks in Layout before drawing.</small>
+          <button onClick={()=>settings({seed:Math.floor(Math.random()*2147483647)})}>Shuffle surrounding district</button>
+          {s.route&&<button onClick={()=>{settings({route:undefined});mark('');setPen('path')}}>Restore town streets</button>}
         </>}
         {page==='Asset kit'&&<>
           <h3>Project kit · {assets.size}</h3>
@@ -207,7 +312,7 @@ export default function Workshop({project,name,index,request,close,refresh,ask}:
             {filtered.length>100&&<small>First 100 matches. Refine your search.</small>}{!filtered.length&&<small>No matching pieces.</small>}</div>
           {entry&&<>
             <b>{fmt(choice)}</b><small>{assets.get(choice)?.source} · {entry.width} × {entry.depth} · {entry.sockets.length} sockets</small>
-            <div className="uw-line"><button className="uw-primary" onClick={()=>add()}>Place in world</button>
+            <div className="uw-line"><button className="uw-primary" onClick={()=>{changeTab('Layout');arm(choice)}}>Place in world</button>
               <button onClick={()=>toggle(choice)}>{extras.includes(choice)?'Included ✓':'Pack as extra'}</button></div>
             <div className="uw-line">
               <Select label="Use across district" value={category} choices={[...categories]} set={v=>setCategory(v as Category)}/>
@@ -245,22 +350,36 @@ export default function Workshop({project,name,index,request,close,refresh,ask}:
             {stats.issues.map((t,i)=><small className="uw-warn" key={i}>{t}</small>)}
             <details><summary>Joint names</summary><pre>{stats.bones.join('\n')}</pre></details>
             <button onClick={()=>update({extras:[...new Set([...extras,rig,libraryId])]})}>Include rig and clips in export</button>
-            <button onClick={()=>{const p=place(kit.get(rig)!,'actor_'+Date.now(),0,5);update({edits:{...edits,[p.key]:p},extras:[...new Set([...extras,libraryId])]});select(p.key);changeTab('Layout')}}>Place character in world</button>
+            <button onClick={()=>{update({extras:[...new Set([...extras,libraryId])]});changeTab('Layout');arm(rig)}}>Place character in world</button>
             <small>Animation metadata travels with the GLBs. Bind native character prefabs or Roblox tracks in the project.</small>
           </>}
         </>}
         {page==='Checks'&&<>
-          <h3>Spatial checks</h3>
+          <h3>Spatial estimates</h3>
+          <div className="uw-line">
+            <button onClick={()=>inspect({walk:true})}>Walk from spawn</button>
+            <button aria-pressed={coverage} onClick={()=>showCoverage(!coverage)}>Coverage</button>
+          </div>
+          <small>Teal is reachable from spawn. Amber is cut off. Red marks obstacles and blocked jumps. These estimates need in-engine verification.</small>
+          {view.finding&&<div className="uw-inspector">
+            <b>{view.finding.message}</b>
+            {view.finding.blocker&&<small>First obstruction · {view.finding.blocker}</small>}
+            {view.finding.key&&<button onClick={()=>{
+              const f=view.finding!;select(rootKey(world.items,f.key));changeTab('Layout');
+              const p=world.items.find(p=>p.key===f.key);inspect({walk:false,finding:p?{...f,x:p.x,z:p.z}:f});
+            }}>{view.finding.blocker?'Move obstruction':'Edit placement'}</button>}
+          </div>}
           <div className="uw-pair">
             <NumberField label="Player radius" value={s.clearance} min={.1} max={2} step={.05} set={clearance=>settings({clearance})}/>
             <NumberField label="Max jump gap" value={s.jump} min={0} max={12} step={.25} set={jump=>settings({jump})}/>
           </div>
           <NumberField label="Triangle budget" value={s.budget} min={0} max={1e8} step={1000} set={budget=>settings({budget})}/>
           <b>{report.reachable} / {report.goals} destinations · {report.walkableArea} m² reachable</b>
-          <small>Half-unit ground grid and rectangular bounds. Jump markers are tested in placement order. Confirm in-engine.</small>
-          <div className="uw-list">{report.findings.map((f,i)=><button key={i} onClick={()=>{select(f.key);changeTab('Layout')}}>{f.message} · {f.x}, {f.z}</button>)}
+          <small>0.5 m grid · rectangular bounds · 1 m jump arc between pads in placement order. Select a finding to see it at player height.</small>
+          <div className="uw-list">{report.findings.map((f,i)=><button key={i} aria-pressed={f===view.finding}
+            onClick={()=>inspect({walk:true,finding:f})}>{f.message} · {f.x}, {f.z}</button>)}
             {!report.findings.length&&<span>No estimated layout conflicts</span>}</div>
-          <b>Square visibility</b>
+          <b>{report.lookout.name} visibility</b>
           <div className="uw-angles">{report.views.map(v=><button key={v.turn} aria-pressed={s.turn===v.turn} title={v.blockedBy.join(', ')||'Clear'} onClick={()=>settings({turn:v.turn})}>{v.turn*45}°{v.blockedBy.length?' ●':''}</button>)}</div>
           <small>● Potential obstruction at player height</small>
           <button onClick={()=>{

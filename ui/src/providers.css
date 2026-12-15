@@ -38,6 +38,9 @@
 .provider-dialog :is(button,select,input,summary):focus-visible{outline:2px solid #c4a8ff;outline-offset:2px}
 .provider-detail{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:12px 2px 14px;border-top:1px solid #ffffff16}
 .provider-detail p{margin:0}
+.provider-proof{display:grid;gap:4px}
+.provider-proof summary{font-size:13px;cursor:pointer;color:#d1b5ff}
+.provider-proof details>*+*{margin-top:8px}
 .provider-detail p.provider-privacy{display:flex;gap:8px;color:#bdb6d4;font-size:12px}
 .provider-privacy svg{flex:none;margin-top:2px;color:#b99fed}
 .provider-step{display:grid;gap:6px;grid-template-columns:minmax(0,1fr)}

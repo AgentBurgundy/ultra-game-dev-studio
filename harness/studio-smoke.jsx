@@ -3,6 +3,7 @@ import {Mobile,PairCode,pairingLink} from '../ui/src/Mobile';
 // Render without a desktop, real projects or agent connections. The
 // scheduler uses the regular plan parser and a simulated native bridge.
 import {renderToStaticMarkup} from 'react-dom/server';
+import {createHash} from 'node:crypto';
 import {PlanningCard} from '../ui/src/PlanningCard';
 import {TeamModels} from '../ui/src/TeamModels';
 import {Connections} from '../ui/src/Connections';
@@ -20,7 +21,7 @@ import {activity,activityReply,duration,noteText} from '../ui/src/activity';
 import {DirectorAssets,ProjectFiles} from '../ui/src/DirectorAssets';
 import {Cinematics} from '../ui/src/SceneRoom';
 import {QuickFind} from '../ui/src/QuickFind';
-import {useDirector} from '../ui/src/useDirector';
+import {carryConcept,useDirector} from '../ui/src/useDirector';
 import {useBuilds} from '../ui/src/useBuilds';
 import {directorAction} from '../ui/src/directorAction';
 import {nextSteps} from '../ui/src/iteration';
@@ -30,7 +31,7 @@ const render=renderToStaticMarkup;
 const discovered=Object.entries(builtinNames).map(([id,name])=>({id,name,installed:id!=='deepseek',auth:'unknown'}));
 const welcome=render(<Connections setup={{open:true,agents:discovered,links:{},details:'deepseek',automatic:true}}
   catalogs={{grok:{models:['test']}}} first current="grok"/>);
-for(const label of ['Connect your AI','1 ready','Codex','Claude Code','MiniMax','DeepSeek','Grok','Gemini','Ollama',
+for(const label of ['Connect your AI','1 model list ready','Codex','Claude Code','MiniMax','DeepSeek','Grok','Gemini','Ollama',
   'Add server','aria-label="Model Grok"','>Connect<','Install OpenCode','Automatically connect configured providers'])assert.ok(welcome.includes(label),label);
 const otherReady=render(<Connections setup={{open:true,agents:discovered,links:{},automatic:true}}
   catalogs={{grok:{models:['test']}}} first current="codex"/>);
@@ -70,6 +71,73 @@ assert.ok(work.includes('observed')&&work.includes('requested'));
 
 const storage=new Map();
 globalThis.localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+// Mirror the host's optimistic checkpoint and permission reset on the board
+// returned by refresh(). Each scenario owns its remaining native commands.
+function buildHost(board,invoke,event){
+  const checkpoints=new Map();
+  const core={invoke:async(cmd,args)=>{
+    if(cmd==='team_preflight'){
+      assert.equal(args.projectId,project.id);
+      assert.ok(Array.isArray(args.reads)&&Array.isArray(args.writes));
+      return board.preflight?.(args)??{pointers:[],missing:[],conflicts:[],reserved:[]};
+    }
+    if(cmd==='output_digests'){
+      assert.equal(args.projectId,project.id);
+      assert.ok(args.paths.length>0&&args.paths.length<=512);
+      const {entries}=await invoke('inspect_game',{projectId:args.projectId});
+      return Object.fromEntries(args.paths.map(path=>{
+        const entry=entries.find(f=>f.path===path);
+        assert.ok(entry,'Only hash files on disk: '+path);
+        const content=JSON.stringify([path,entry.bytes,entry.fixtureVersion]);
+        return [path,createHash('sha256').update(content).digest('hex')];
+      }));
+    }
+    if(cmd==='check_history')return [];
+    if(cmd==='checkpoint_begin'||cmd==='checkpoint_finish'){
+      const {projectId,planId}=args;
+      assert.ok(board.rows.some(j=>j.id===planId&&j.spec.project_id===projectId&&j.spec.role==='orchestrator'));
+      if(cmd==='checkpoint_begin'){
+        assert.ok(Array.isArray(args.scopes));
+        checkpoints.set(planId,{stamp:crypto.randomUUID(),skipped:0,files:0,sealed:false});
+      }else{
+        assert.equal(checkpoints.get(planId).stamp,args.stamp);
+        checkpoints.get(planId).sealed=true;
+      }
+      return {...checkpoints.get(planId)};
+    }
+    if(cmd==='save_build_state'||cmd==='set_worker_auto_approve'){
+      const id=cmd==='save_build_state'?args.planId:args.buildId;
+      const plan=board.rows.find(j=>j.id===id&&j.spec.project_id===args.projectId&&j.spec.role==='orchestrator');
+      assert.ok(plan,'a build operation must refer to this project’s plan');
+      if(cmd==='set_worker_auto_approve'){
+        assert.equal(args.enabled,false);
+        return false;
+      }
+      assert.equal(args.expected,plan.run_state?.revision??0,'checkpoint revision');
+      assert.equal(args.state.id,plan.id);
+      assert.equal(args.state.project,args.projectId);
+      plan.run_state={revision:args.expected+1,state:structuredClone(args.state)};
+      return plan.run_state.revision;
+    }
+    return invoke(cmd,args);
+  }};
+  return {__TAURI__:{core,event},dispatchEvent(){return true}};
+}
+function unrealTarget(name){
+  return {kind:'Windows',path:'Builds/Windows/'+name+'.exe',archive:'Builds/Windows',build_id:name+'-verified'};
+}
+function verifiedUnreal(args,target){
+  assert.equal(args.engine,'Unreal');
+  assert.equal(args.verify,true);
+  if(args.since!==undefined){
+    assert.equal(args.since,10,'verify freshness against the Integration start time');
+    assert.equal(args.archive,undefined);
+  }else{
+    assert.ok(target);
+    assert.equal(args.archive,target.archive,'QA must select the same archive as Integration');
+  }
+  return target;
+}
 const project={name:'Snow Day',id:14,path:'/games/snow'};
 const index={profile:{engine:'Unity',markers:[],checks:[]},entries:[{kind:'Scene',bytes:88,path:'Assets/Town.unity'},{kind:'Script',bytes:99,path:'Assets/Jump.cs'},{kind:'Image',bytes:2000,path:'Playtests/Captures/task-44/frame-01.png'}]};
 const builds={board:{rows:[],running:[]}};
@@ -166,12 +234,14 @@ const composer=render(<TestChat project={project} index={index}/>);
 assert.ok(composer.includes('send-director')&&!composer.includes('Discussion only'));
 storage.set('chat-only-14','yes');
 assert.equal(render(<TestChat project={project} index={index}/>),composer,'an obsolete chat-only flag cannot disable the Director');
-const qa={...child,id:44,spec:{...child.spec,role:'review'},status:'review',reply:'FAIL: jump stalls\nMore details'};
+const qa={...child,id:44,spec:{...child.spec,role:'review'},status:'review',reply:'FAIL: jump stalls\nMore details\nCaptures: frame-01.png',
+  evidence:['Playtests/Captures/task-44/frame-01.png']};
 const finished={...stub,board:{rows:[job,qa]},get:()=>({complete:true,links:{0:44},linked:true}),steps:()=>[{role:'review',slot:0,goal:'Test jump',scope:'',dependsOn:[]}]};
 const review=render(<DirectorPlan inChat prepare={()=>{}} showFrames={()=>{}} job={job} builds={finished}/>);
 assert.ok(review.includes('Review evidence')&&review.includes('Player observations'));
 assert.ok(review.includes('Needs fixes')&&review.includes('Draft fixes')&&review.includes('Full report')&&review.includes('Screenshots')&&review.includes('Show assignments')&&!review.includes('More details'));
-const gallery=render(<DirectorAssets id={14} index={index} tests gallery={{task:44,plan:42}}/>);
+const gallery=render(<DirectorAssets id={14} index={index} tests gallery={{task:44,plan:42,job:qa}}/>);
+assert.ok(gallery.includes('cited gameplay (1)'));
 assert.match(render(<Cinematics id={14} index={index}/>),/Draft a storyboard request/);
 const timed=render(<Cinematics id={14} index={{entries:[{kind:'Image',bytes:99,path:'Cinematics/plan-5/Storyboard/shot-001.png'}]}}/>);
 assert.match(timed,/Timed storyboard/);
@@ -188,6 +258,49 @@ function animatedRig(){
   doc.nodes[0].skin=0;doc.skins=[{joints:[1]}];
   doc.animations=[{name:'Walk',samplers:[{input:3,output:4}],channels:[{sampler:0,target:{node:1,path:'rotation'}}]}];
   return glb(doc);
+}
+async function checkoutScenario(){
+  storage.clear();
+  const tasks=[
+    {role:'rigging',goal:'Rig the character.',reads:['Art/Hero.glb','Models/Extras'],scope:'Art/Rig.glb'},
+    {role:'materials',goal:'Design an unrelated surface.',scope:'Art/Tile.shader'},
+  ];
+  const plan={...job,started:5,models:[],spec:{...job.spec,project_id:project.id,prompt:'Rig and cue.',model:null},reply:JSON.stringify({tasks})};
+  const rows=[plan],sent=[],local={...index,entries:[]};
+  let team,fixed=false;
+  const board={rows,running:[],refresh:async()=>rows,preflight:({reads})=>({
+    pointers:!fixed&&reads.includes('Art/Hero.glb')?['Art/Hero.glb']:[],
+    missing:!fixed&&reads.includes('Models/Extras')?['Models']:[],conflicts:[],reserved:[],
+  }),launch:async spec=>{
+    sent.push(spec.role);
+    local.entries.push({path:spec.scope,bytes:animatedRig().byteLength,modified:15});
+    const child={id:50+sent.length,spec,status:'review',reply:'Verified.',started:10,ended:20,models:[],warnings:[],approvals:[]};
+    rows.unshift(child);return child;
+  }};
+  globalThis.window=buildHost(board,async cmd=>{
+    if(cmd==='inspect_game')return local;
+    if(cmd==='read_asset')return animatedRig();
+    throw Error(cmd);
+  });
+  function Team(){
+    team=useBuilds(project,board,local,[{id:'p',name:'Demo',installed:true,auth:'signed in'}],{current:{}});
+    return null;
+  }
+  render(<Team/>);
+  async function start(){
+    team.begin(plan,{staff:{automatic:false,roles:[]},ui:false,post:false});
+    const run=team.get(plan);
+    for(let i=0;run.active&&i<100;i++)await new Promise(resolve=>setTimeout(resolve,5));
+    assert.equal(run.active,false);
+    return run;
+  }
+  const waiting=await start();
+  assert.deepEqual(sent,['materials'],waiting.issue);
+  assert.match(waiting.issue,/Git LFS.*Hero.glb.*submodules.*Models.*Continue build/);
+  fixed=true;
+  const finished=await start();
+  assert.deepEqual(sent,['materials','rigging'],finished.issue);
+  assert.equal(finished.complete,true,finished.issue);
 }
 async function rigScenario(mode){
   const bytes=animatedRig();
@@ -213,16 +326,19 @@ async function rigScenario(mode){
     if(previousRun&&spec.role==='rigging')assert.equal(autoReview,mode==='upgrade');
     sent.push(spec);
     const j=result(spec,43+rows.length,mode==='repeat'||(!previousRun&&sent.length===1));
+    if(j.status==='review'){
+      for(const f of entries)if(spec.scope.split(',').some(folder=>f.path.startsWith(folder+'/')))f.fixtureVersion=j.id;
+    }
     rows.unshift(j);return j;
   }};
-  globalThis.window={__TAURI__:{core:{invoke:async(cmd,args)=>{
+  globalThis.window=buildHost(board,async(cmd,args)=>{
     if(cmd==='inspect_game')return local;
     assert.equal(cmd,'read_asset');
     assert.ok(!args.path.includes('Unrelated'));
     if(mode==='damaged'&&!args.path.includes('PoseCheck'))return new ArrayBuffer(15);
     if(mode==='partial'&&sent.length===2&&args.path.endsWith('/B_Rig.glb'))return new ArrayBuffer(15);
     return bytes;
-  }}}};
+  });
   storage.clear();
   const agents=['p','claude'].map(id=>({id,name:id,installed:true,auth:'signed in'}));
   let team;
@@ -298,16 +414,17 @@ async function revisionScenario(complete){
     assert.ok(sent.length<6,'revision must not loop');
     sent.push(spec);
     const entry=local.entries.find(f=>f.path===spec.scope);
-    if(entry)entry.modified=31;
+    if(entry){entry.modified=31;entry.fixtureVersion=1}
     const child={...returned(spec,70+sent.length),started:30,ended:35,reply:'Fresh handoff from '+spec.role};
     rows.unshift(child);return child;
   }};
-  globalThis.window={__TAURI__:{core:{invoke:async cmd=>{
+  globalThis.window=buildHost(board,async(cmd,args)=>{
     if(cmd==='inspect_game')return local;
+    if(cmd==='read_asset'&&args.path.startsWith('Playtests/Captures/'))return new TextEncoder().encode(args.path).buffer;
     if(cmd==='read_asset')return bytes;
     if(cmd==='latest_build')return {kind:'Windows',path:'Builds/Snow.exe',assets_at:55,code_at:44};
     throw Error(cmd);
-  }}}};
+  });
   let team;
   function Team(){
     team=useBuilds(project,board,local,[{id:'p',name:'Demo',installed:true,auth:'signed in'}],{current:{}});
@@ -323,6 +440,15 @@ async function revisionScenario(complete){
     rows.push(returned({...plan.spec,...item},43+i));
   }
   const saved={...run.links};
+  if(complete){
+    const prior=rows.find(j=>j.id===saved[items.at(-1).slot]);
+    prior.reply='FAIL: foot drift\nInputs: turn at the third tile\nCaptures: load.png hit.png finish.png\n'+
+      'Motion: toe slides at frame 19 @ turn-2 | load 1f load.png | contact 19f hit.png | recovery 25f finish.png';
+    prior.evidence=['load.png','hit.png','finish.png'].map(name=>'Playtests/Captures/task-'+prior.id+'/'+name);
+    prior.evidence_meta=prior.evidence.map(path=>({path,task:prior.id,width:320,height:180,sha256:createHash('sha256').update(path).digest('hex')}));
+    // A newer unrelated test must not replace the exact one being revised.
+    rows.unshift({...prior,id:64,reply:'FAIL: unrelated test'});
+  }
   const revise='Keep planted feet through recovery. Check at quarter speed.';
   await assert.rejects(team.revise(older,items[1].slot,revise),/latest game build/i);
   assert.match(await team.control({roles:['rigging','shaders'],revise}),/No matching assignment/i);
@@ -332,7 +458,7 @@ async function revisionScenario(complete){
   const request=directorAction('I want a revision',{project:true,active:false,paused:!complete,pending:false,started:true,planned:false,
     revisable:!!team.lastBuild,history:[{who:'you',text:revise},{who:'director',text:'Improve the hand deformation and full-body animation. Verify at normal speed.'}]});
   assert.equal(request.label,'Revise tasks');
-  const proposal=team.amendPlan(plan,['rigging','animation'],revise);
+  const proposal=await team.amendPlan(plan,['rigging','animation'],revise);
   assert.equal(typeof proposal.expected,'string','active and completed assignments offer a revision');
   run.links[items[3].slot]++;
   assert.equal(team.revisionState(plan,['rigging','animation']),proposal.expected,'unrelated job may continue');
@@ -359,6 +485,15 @@ async function revisionScenario(complete){
   assert.match(sent[1].prompt,/Fresh handoff from rigging/);
   assert.match(sent.at(-2).prompt,/Fresh handoff from animation/);
   assert.match(sent.at(-1).prompt,/Read only except for new game screenshot files/);
+  if(complete){
+    assert.equal(next.baselineId,saved[items.at(-1).slot]);
+    for(const spec of sent){
+      assert.match(spec.prompt,/turn at the third tile/);
+      assert.match(spec.prompt,/toe slides at frame 19/);
+      assert.ok(spec.prompt.includes('Playtests/Captures/task-'+next.baselineId+'/hit.png'));
+      assert.doesNotMatch(spec.prompt,/unrelated test/);
+    }
+  }
   for(const i of [0,3])assert.equal(next.links[items[i].slot],saved[items[i].slot]);
 }
 
@@ -393,11 +528,11 @@ async function unrealHudRetryScenario(){
     const child=result(43+sent.length,spec,report);
     rows.unshift(child);return child;
   }};
-  globalThis.window={__TAURI__:{core:{invoke:async cmd=>{
+  globalThis.window=buildHost(board,async(cmd,args)=>{
     if(cmd==='inspect_game')return local;
-    if(cmd==='latest_build')return {kind:'Windows',path:'Builds/Windows/Sky.exe'};
+    if(cmd==='latest_build')return verifiedUnreal(args,unrealTarget('Sky'));
     throw Error(cmd);
-  }}}};
+  });
   let team;
   function Team(){
     team=useBuilds(demo,board,local,[{id:'p',name:'Demo',installed:true,auth:'signed in'}],{current:{}});
@@ -484,18 +619,28 @@ async function unrealSourceRetryScenario(){
   const sent=[];
   const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
     sent.push(spec);
-    assert.ok(sent.length<=6,'only Integration should repeat after a missing package');
+    assert.ok(sent.length<=6,'only the changed player needs another review');
     for(const path of files[spec.role]??[])local.entries.push({path,kind:'Script',bytes:2048,modified:15});
     const child=result(44+sent.length,spec,'Checks passed.');
     rows.unshift(child);return child;
   }};
   let packaged=null,team;
-  globalThis.window={__TAURI__:{core:{invoke:async cmd=>{
+  const tickets=new Set();
+  globalThis.window=buildHost(board,async(cmd,args)=>{
     if(cmd==='inspect_game')return local;
     if(cmd==='unreal_installations')return [];
-    if(cmd==='latest_build')return packaged;
+    if(cmd==='latest_build')return verifiedUnreal(args,packaged);
+    if(cmd==='package_unreal'){
+      assert.equal(args.projectId,demo.id);
+      assert.equal(args.automatic,true);
+      assert.ok(args.ticket&&!tickets.has(args.ticket));
+      tickets.add(args.ticket);
+      if(tickets.size===1)throw Error('No packaged Unreal game on disk.');
+      packaged=unrealTarget('Sky');
+      return packaged;
+    }
     throw Error(cmd);
-  }}}};
+  });
   function Team(){
     team=useBuilds(demo,board,local,[{id:'p',name:'Demo',installed:true,auth:'signed in'}],{current:{}});
     return null;
@@ -525,15 +670,28 @@ async function unrealSourceRetryScenario(){
   assert.doesNotMatch(integration,/Use the final animated GLBs/);
   assert.equal(waiting.complete,false);
   assert.match(waiting.issue,/packaged Unreal game/);
-  packaged={kind:'Windows',path:'Builds/Windows/Sky.exe'};
+  assert.equal(tickets.size,1);
+  assert.equal(packaged,null);
   const finished=await resume();
-  assert.deepEqual(sent.map(s=>s.role),['rigging','interface','animation','code','code','review'],finished.issue);
+  assert.deepEqual(sent.map(s=>s.role),['rigging','interface','animation','code','review'],finished.issue);
+  assert.equal(tickets.size,2);
   assert.equal(finished.complete,true,finished.issue);
+  assert.equal(sent.at(-1).qa.buildId,packaged.build_id);
+  assert.equal(sent.at(-1).qa.archive,packaged.archive);
+  assert.equal(sent.at(-1).qa.target,packaged.path);
   assert.ok(sent.at(-1).prompt.includes(packaged.path));
   assert.match(sent.at(-1).prompt,/attachment drift/);
+  const unchanged=await resume();
+  assert.equal(unchanged.complete,true,unchanged.issue);
+  assert.equal(sent.length,5,'same player can retain the review');
+  packaged={...packaged,build_id:'b'.repeat(64)};
+  const replaced=await resume();
+  assert.equal(replaced.complete,true,replaced.issue);
+  assert.deepEqual(sent.slice(5).map(s=>s.role),['review'],'reuse the writers and retest only the changed archive');
+  assert.equal(sent.at(-1).qa.buildId,packaged.build_id);
 }
 
-async function unrealBatchScenario(lockedDll=false){
+async function unrealBatchScenario(lockedDll=false,replacePlayer=false){
   storage.clear();
   const demo={...project,name:'Sky',path:'/games/sky'};
   const tasks=[
@@ -564,20 +722,21 @@ async function unrealBatchScenario(lockedDll=false){
     {path:'Sky.uproject',kind:'Project',bytes:680},...scripts.map(path=>({path,kind:'Script',bytes:2048,modified:15})),
   ]};
   const paths=['Content/Sky/Mesh.uasset','Content/Sky/hero.motion'];
-  const target={kind:'Windows',path:'Builds/Windows/Sky.exe'};
+  if(!lockedDll)rows[0].reply+='\nREQUIRED_CONTENT: '+JSON.stringify(paths);
+  const target=unrealTarget('Sky');
   const sent=[],checks=[];
-  let team,allowVerify=false,verified=false,packaged=false;
+  let team,allowVerify=false,verified=false,packaged=false,rechecked=false;
   const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
     sent.push(spec);
     assert.ok(sent.length<=5,'asset preparation must not loop');
     const stage=spec.prompt.startsWith('Role - Unreal asset preparation');
     if(!lockedDll&&!stage)assert.ok(verified,'no runtime, integration or QA before native verification');
-    if(spec.role==='review')assert.ok(packaged,'no QA before package verification');
+    if(spec.role==='review')assert.ok(packaged&&rechecked,'no QA before package verification');
     if(spec.scope===tasks[2].scope)local.entries.push({path:'Source/Sky/Runtime/SkyRuntime.cpp',kind:'Script',bytes:3024,modified:15});
-    const child=result(rows[0].id+1,spec,stage?'Imports ready.\nSTAGED_FILES: '+JSON.stringify(paths):'Checks passed.');
+    const child=result(rows[0].id+1,spec,stage?'Imports ready.\nLOADED_FILES: '+JSON.stringify(Object.fromEntries(paths.map(p=>[p,4096])))+'\nSTAGED_FILES: '+JSON.stringify(paths):'Checks passed.');
     rows.unshift(child);return child;
   }};
-  globalThis.window={__TAURI__:{core:{invoke:async(cmd,args)=>{
+  globalThis.window=buildHost(board,async(cmd,args)=>{
     if(cmd==='inspect_game')return local;
     if(cmd==='unreal_installations')return [];
     if(cmd==='verify_unreal_content'){
@@ -588,10 +747,15 @@ async function unrealBatchScenario(lockedDll=false){
     }
     if(cmd==='latest_build'){
       assert.equal(sent.at(-1)?.scope,tasks[3].scope,'verify the package after Integration');
-      packaged=true;return target;
+      if(args.since!==undefined)packaged=true;
+      else{
+        assert.ok(packaged,'Integration must verify the new build before QA selects an archive');
+        rechecked=true;
+      }
+      return verifiedUnreal(args,replacePlayer&&rechecked?{...target,build_id:'replacement'}:target);
     }
     throw Error(cmd);
-  }}}};
+  });
   function Team(){
     team=useBuilds(demo,board,local,[{id:'p',name:'Demo',installed:true,auth:'signed in'}],{current:{}});
     return null;
@@ -611,6 +775,12 @@ async function unrealBatchScenario(lockedDll=false){
     team.begin(plan);
     const finished=await settled();
     assert.equal(finished.links[2],147,'Continue preserves the completed runtime task');
+    if(replacePlayer){
+      assert.equal(finished.complete,false);
+      assert.match(finished.issue,/packaged game changed after integration/i);
+      assert.deepEqual(sent.map(s=>s.role),['code'],'a replaced executable must never reach QA');
+      return;
+    }
     assert.deepEqual(sent.map(s=>[s.role,s.scope,s.unreal_batch]),[
       ['code',tasks[3].scope,'integration'],['review','',undefined],
     ],finished.issue);
@@ -634,7 +804,7 @@ async function unrealBatchScenario(lockedDll=false){
   assert.match(sent[0].prompt,/STAGED_FILES/);
   for(const tool of ['import_skeleton.py','import_motion.py'])assert.ok(sent[0].prompt.includes(tool));
   assert.doesNotMatch(sent[0].prompt,/RunUAT|Bind clips to real simulation|Trace animation playback/);
-  const expected={projectId:demo.id,scope:'Content/Sky',paths};
+  const expected={projectId:demo.id,scope:'Content/Sky',paths,loadedBytes:[4096,4096]};
   assert.deepEqual(checks,[expected]);
   assert.match(waiting.issue,/hero\.motion/);
   assert.equal(waiting.complete,false);
@@ -661,7 +831,7 @@ async function draftAmendmentScenario(){
   const rows=[plan],sent=[];
   const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{sent.push(spec);throw Error('Unexpected specialist')}};
   const agents=[{id:'p',name:'Demo',installed:true,auth:'signed in'}];
-  globalThis.window={__TAURI__:{core:{invoke:async()=>{throw Error('Unexpected native command')}}}};
+  globalThis.window=buildHost(board,async cmd=>assert.fail(cmd));
   let team;
   function Test(){
     team=useBuilds(project,board,local,agents,{current:{}});
@@ -676,7 +846,7 @@ async function draftAmendmentScenario(){
   plan.status='review';
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(run.active,true,'the draft waits for the outstanding Director turn');
-  assert.equal(team.amendPlan(plan,['animation'],'Check landings.'),'pending');
+  assert.equal(await team.amendPlan(plan,['animation'],'Check landings.'),'pending');
   release();
   for(let i=0;run.active&&i<60;i++)await new Promise(resolve=>setTimeout(resolve,25));
   assert.equal(run.active,false);
@@ -684,13 +854,15 @@ async function draftAmendmentScenario(){
   assert.equal(run.planOnly,true);
   const animator=team.steps(plan,run).find(t=>t.role==='animation');
   assert.equal(run.revisions[animator.slot],'Check landings.');
-  assert.equal(team.amendPlan(plan,['animation'],'Check takeoff too.'),'saved');
+  assert.equal(await team.amendPlan(plan,['animation'],'Check takeoff too.'),'saved');
+  assert.equal(plan.run_state.state.revisions[animator.slot],'Check landings.\nCheck takeoff too.');
+  storage.clear(); // A fresh window must restore the native checkpoint.
   render(<Test/>);
   const restored=team.get(plan);
   assert.equal(restored.revisions[animator.slot],'Check landings.\nCheck takeoff too.');
   assert.equal(restored.planOnly,true);
   assert.equal(sent.length,0);
-  assert.throws(()=>team.startWhenReady(plan),/no longer being drafted/);
+  await assert.rejects(team.startWhenReady(plan),/no longer being drafted/);
 }
 
 async function readinessScenario(recovery){
@@ -718,7 +890,7 @@ async function readinessScenario(recovery){
     storage.set('run-plan-14-42-5',JSON.stringify({...options,linked:true,links,complete:true,references,review:'approved',
       issue:'QA is waiting. I found no game entry point under the project root.'}));
   }
-  const target={kind:'Windows',path:'Builds/Windows/Demo.exe'};
+  const target=unrealTarget('Demo');
   const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
     sent.push(spec);
     if(recovery){
@@ -731,15 +903,12 @@ async function readinessScenario(recovery){
     const child=result(42+sent.length,spec,'Done.');
     rows.unshift(child);return child;
   }};
-  globalThis.window={__TAURI__:{core:{invoke:async(cmd,args)=>{
+  globalThis.window=buildHost(board,async(cmd,args)=>{
     if(cmd==='inspect_game')return local;
     if(cmd==='unreal_installations')return recovery?[install]:[];
-    if(cmd==='latest_build'){
-      assert.equal(args.engine,'Unreal');
-      return local.entries.length?target:null;
-    }
+    if(cmd==='latest_build')return verifiedUnreal(args,local.entries.length?target:null);
     throw Error(cmd);
-  }}}};
+  });
   let team;
   function Team(){
     team=useBuilds(demo,board,local,[{id:'p',name:'Demo',installed:true,auth:'signed in'}],{current:{}});
@@ -796,7 +965,7 @@ async function readinessScenario(recovery){
 
 // Exercise the public Director entry point, including the live turn token.
 // The provider decides on the action. The harness never routes by wording.
-function scriptedDirector(action){
+function scriptedDirector(action,projectId=project.id){
   let listener;
   const api=window.__TAURI__;
   const invoke=api.core.invoke;
@@ -806,9 +975,58 @@ function scriptedDirector(action){
     if(cmd!=='acp_prompt')return invoke(cmd,args);
     const context=JSON.parse(args.text.match(/Tool context (.+)\n/)[1]);
     const text=typeof action==='string'?action:'<<<STUDIO>>>'+JSON.stringify({...context,...action});
-    listener({payload:{agentId:'director',projectId:14,kind:'agent_message_chunk',update:{content:{text}}}});
+    listener({payload:{agentId:'director',projectId,kind:'agent_message_chunk',update:{content:{text}}}});
     return {stop_reason:'end_turn'};
   };
+}
+async function directionScenario(){
+  const direction='Keep the arc and the landing bell.';
+  const agents=[{id:'p',name:'Demo',installed:true,auth:'signed in'}];
+  const calls=[];
+  const team={board:{rows:[]},currentPlanId:()=>0,request:async(...args)=>calls.push(args)};
+  let director;
+  function Chat({game=null}){
+    director=useDirector(game,agents,()=>{},team,null,-7);
+    return null;
+  }
+  for(const outcome of ['cancel','failed','created','pivot','existing']){
+    storage.clear();calls.length=0;
+    const existing=outcome==='existing';
+    const tool=existing?'build':'plan';
+    const request=outcome==='pivot'?'Actually, I want a climbing game where bells mark ledges. Plan it.':'Yes, use the second one.';
+    if(outcome==='pivot')storage.set('director--7',JSON.stringify({lines:[{who:'you',text:'A kart racing game.'}]}));
+    storage.set(existing?'director-draft-14':'director-draft--7',request);
+    globalThis.window={__TAURI__:{core:{invoke:async cmd=>assert.fail(cmd)}}};
+    scriptedDirector({tool,direction},existing?project.id:0);
+    render(<Chat game={existing?project:null}/>);
+    await director.send({},'Unity');
+    if(!existing){
+      assert.ok(JSON.parse(storage.get('director--7')).lines.at(-1).queued);
+      assert.ok(![...storage.values()].some(s=>s.includes(direction)));
+      assert.equal(calls.length,0);
+      if(outcome==='cancel')director.cancelCreation();
+      carryConcept(-7,project.id,outcome==='failed'?'Could not transfer art':undefined);
+      render(<Chat game={{...project,id:15}}/>);
+      assert.ok(!director.takeHandoff(request));
+      render(<Chat game={project}/>);
+      assert.ok(!director.takeHandoff('Another request'));
+      const queued=director.takeHandoff(request);
+      assert.ok(!director.takeHandoff(request));
+      if(outcome==='cancel'||outcome==='failed'){
+        assert.ok(!queued);
+        assert.equal(director.thread.draft,request);
+        continue;
+      }
+      assert.ok(queued);
+      await director.send({},'Unity',{queued});
+    }
+    assert.equal(calls.length,1);
+    assert.deepEqual(calls[0].slice(0,2),[tool,request]);
+    if(outcome==='pivot')assert.deepEqual(calls[0][2],[]);
+    assert.equal(calls[0][5],'Unity');
+    assert.equal(calls[0][11],direction);
+    assert.ok(!JSON.stringify(calls[0].slice(0,11)).includes(direction));
+  }
 }
 async function stopScenario(style){
   storage.clear();
@@ -820,10 +1038,10 @@ async function stopScenario(style){
   const board={rows,running:rows.slice(1),refresh:async()=>rows};
   const agents=[{id:'codex',name:'Demo',installed:true,auth:'signed in'}];
   const calls=[];
-  globalThis.window={__TAURI__:{core:{invoke:async(cmd,args)=>{
+  globalThis.window=buildHost(board,async(cmd,args)=>{
     calls.push([cmd,args]);
     if(cmd==='cancel_job'&&style!=='unconfirmed')rows[1].status='cancelled';
-  }}}};
+  });
   const key='run-plan-14-42-10';
   storage.set(key,JSON.stringify({links:{1:78,2:79},references:[],artFirst:false,ui:false}));
   let director,team;
@@ -883,7 +1101,7 @@ async function designScenario(){
   }};
   let listener;
   globalThis.createImageBitmap=async()=>({width:512,height:512,close(){}});
-  globalThis.window={__TAURI__:{event:{listen:async(_,fn)=>{listener=fn;return()=>{}}},core:{invoke:async(cmd,args)=>{
+  globalThis.window=buildHost(board,async(cmd,args)=>{
     if(cmd==='director_connect')return {session_id:'s'};
     if(cmd==='acp_prompt'){
       assert.ok(args.text.includes('Developer message\nmake our game an icy fair.')&&!args.text.includes('Hey Director'));
@@ -895,7 +1113,7 @@ async function designScenario(){
     if(cmd==='read_asset')return new TextEncoder().encode(args.path.split('/').pop()).buffer;
     if(cmd==='latest_build')return {kind:'Windows',path:'Builds/Snow.exe'};
     throw Error(cmd);
-  }}}};
+  },{listen:async(_,fn)=>{listener=fn;return()=>{}}});
   let team,director;
   function Team(){
     team=useBuilds(project,board,local,agents,{current:{}});
@@ -937,11 +1155,14 @@ async function designScenario(){
 }
 import {assetDraft} from '../ui/src/assetInstall.ts';
 import {motionDraft,motionPacks,motionPath} from '../ui/src/motionLibraryData.ts';
+import {motionCredit} from '../ui/src/teamDispatch.ts';
 async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=[],attachments=[],lines=[]){
-  const local={...index,entries:[...index.entries],profile:{...index.profile,markers:['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json']}};
+  const local={...index,entries:structuredClone(index.entries),profile:{...index.profile,markers:['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json']}};
   if(request.includes('Recipe · motion-clip'))local.entries.push({kind:'GLB',path:motionPath(motionPacks[0]),bytes:motionPacks[0].bytes});
   const rows=[];
   const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
+    const output=local.entries.find(f=>f.path===spec.scope);
+    if(output)output.fixtureVersion=rows.length+1;
     if(spec.role==='animation'&&spec.scope.startsWith('Assets/Animations/'))
       local.entries.push({path:spec.scope+'/Walk.anim',kind:'Animation',bytes:2400,modified:3});
     const file={narrative:'script.json','cinematic-director':'shots.json',storyboard:'shot-001.png',cinematography:'Shots.playable','cinematic-animation':'Turn.anim','cinematic-engineering':'Intro.cs'}[spec.role];
@@ -949,7 +1170,7 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
     const j={id:rows.length+1,started:1,status:'review',reply:spec.role==='orchestrator'?JSON.stringify({tasks}):spec.role==='review'?'PASS: loop and retry tested':'done',approvals:[],models:[],spec};
     rows.unshift(j);return j;
   }};
-  globalThis.window={__TAURI__:{core:{invoke:async(cmd,args)=>{
+  globalThis.window=buildHost(board,async(cmd,args)=>{
     if(cmd==='install_motion'){
       assert.equal(args.projectId,14);
       assert.equal(args.packId,motionPacks[0].id);
@@ -969,7 +1190,7 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
       if(cmd==='read_asset'&&args.path.endsWith('/Walk.anim'))return new TextEncoder().encode('--- !u!74 &7400000\nAnimationClip:\n  m_FloatCurves:\n  - curve:\n      m_Curve:\n      - time: 0\n        value: 0\n      - time: 1\n        value: 1\n').buffer;
       assert.ok(cmd==='inspect_game'||cmd==='latest_build');
     return cmd==='inspect_game'?local:player?{kind:'Windows',path:player,assets_at:5,code_at:4}:{kind:'Unity project',path:'ProjectSettings/ProjectVersion.txt'};
-  }}}};
+  });
   let team,director;
   const agents=[{id:'p',name:'Demo',installed:true,auth:'signed in'}];
   function Team(){
@@ -1007,16 +1228,27 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   for(let i=0;run.active&&i<40;i++)await new Promise(resolve=>setTimeout(resolve,10));
   assert.equal(run.issue,'');
   assert.equal(run.complete,true);
+  if(request.includes('Recipe · motion-clip')){
+    const output=local.entries.find(f=>f.path.endsWith('/Walk.anim'));
+    const digest=createHash('sha256').update(JSON.stringify([output.path,output.bytes,output.fixtureVersion])).digest('hex');
+    const suggestion=motionCredit(rows,project.id,output.path,digest);
+    assert.equal(suggestion?.source,motionPath(motionPacks[0]));
+    assert.equal(suggestion?.clip,'Sprint_Loop');
+    assert.equal(motionCredit(rows,project.id,output.path,'changed'),undefined);
+  }
   return [...rows].reverse().map(j=>j.spec);
 }
 (async()=>{
+  await directionScenario();
   await designScenario();
   await draftAmendmentScenario();
+  await checkoutScenario();
   for(const mode of ['upgrade','restart','auto','stale','damaged','partial','repeat'])await rigScenario(mode);
   for(const complete of [false,true])await revisionScenario(complete);
   await unrealHudRetryScenario();
   await unrealSourceRetryScenario();
   await unrealBatchScenario(true);
+  await unrealBatchScenario(true,true);
   await unrealBatchScenario();
   for(const recovery of ['build','resume',undefined])await readinessScenario(recovery);
   const tasks=[{role:'review',scope:'',goal:'Check the level.'}];

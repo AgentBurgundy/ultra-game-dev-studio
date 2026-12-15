@@ -116,7 +116,17 @@
   accent-color: #b9a2ff;
   margin: 0;
 }
-.trial-timeline output {font: 12px var(--mono);color: #9de2d6;text-align: right;width: 4ch}
+.trial-timeline output {font: 12px var(--mono);color: #9de2d6;text-align: right;min-width: 4ch;white-space:nowrap}
+.trial-stats output {color:#9de2d6}
+.trial-distance {padding:10px 14px;border-top:1px solid var(--trial-line);font-size:12px}
+.trial-distance summary {cursor:pointer;color:#d9caff}
+.trial-distance p {margin:8px 0;color:#bab4ce}
+.trial-distance .trial-grid>div {min-width:0;background:#191826}
+.trial-measure {display:grid;gap:6px;margin:0;min-width:0;padding:10px;border:0}
+.trial-measure legend {color:#a7f2da;padding-top:6px}
+.trial-measure button {font:12px var(--sans);background:#302744;border:1px solid #5e4b80;padding:6px 9px;color:#efe8ff;border-radius:6px;margin:2px}
+.trial-measure button:hover {background:#4c396b}
+.trial-measure [role=alert] {color:#ffbfaf}
 @media(max-height:750px) {
   .trial-viewer .trial-pane {grid-template-rows: clamp(220px,34vh,270px) auto}
 }

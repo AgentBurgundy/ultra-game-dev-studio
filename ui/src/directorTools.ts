@@ -10,15 +10,20 @@ export const studioPages=(project:boolean)=>[
   ...destinations.filter(key=>project||key==='Details'||key==='Models').map(key=>({key,label:key})),
 ];
 const editable=ROLES.filter(r=>!advisory(r.id)&&!['concept','branding'].includes(r.id));
+export type EditOptions={
+  slots?:number[];version?:number;start?:boolean;exclude?:string[];replace?:string;
+  mechanicFrom?:string;mechanicTo?:string;
+};
 export type StudioTool=
   |{tool:'inspect';source:'files'|'jobs'|'build'|'motion'|'characters'|'blender'|'prerequisites';query:string}
   |{tool:'open';page:Destination}
-  |{tool:'engine';engine:string}
+  |{tool:'engine';engine:string;fromEngine?:string}
   |{tool:'remove';step:number;role:string}
-  |{tool:'edit';roles:string[];brief:string}
-  |{tool:'build'|'plan'|'test'|'resume';engine?:string}
+  |({tool:'edit';roles:string[];brief:string}&EditOptions)
+  |{tool:'build'|'plan';engine?:string;direction?:string;fromEngine?:string}
+  |{tool:'test'|'resume';engine?:never;direction?:never}
   |{tool:'cancel'|'play'|'reviewArt'};
-export type ActionContext={turn:string;project:number;plan:number};
+export type ActionContext={turn:string;project:number;plan:number;version?:number};
 export const roleNames=(roles:string[])=>roles.map(id=>roleOf(id).name).join(' + ');
 
 export function studioInstructions(c:ActionContext,native=false){
@@ -31,11 +36,15 @@ export function studioInstructions(c:ActionContext,native=false){
       'For an ordinary answer omit the tool line. Never append an empty action or quote a tool example. For an action choose ONE tool. Studio displays the result.',
     'open with page chosen from the keys before parentheses in '+available+'.',
     'engine with engine chosen from '+ENGINES.filter(e=>e!=='Auto').join(', ')+'. Save an explicit engine decision or correction, including one given as a short follow-up. When they also ask a question or brainstorm, answer it before the tool line. A project in another engine is evidence of prior work, never a reason to change their choice.',
+    'For an explicit migration use engine for the destination and fromEngine for the source on engine, build or plan. Comparisons are questions. Never infer a switch from a file, earlier pitch or example.',
     'build starts development, including a replacement for an incompatible paused build. plan creates a draft for review ONLY if the developer requests planning without implementation. Optional engine on either tool when explicitly specified. Keep their game direction and prioritize a playable result. A design preference alone does not authorize production.',
+    'For build or plan, add optional direction (string, up to 1200 characters) when the planner needs context beyond the latest message. Resolve short approvals to the chosen idea. Capture the player action, the distinctive cue or feel, what must stay intact and a way to tell in play. Include relevant findings from this turn’s inspections, distinguishing observations from ideas. Omit discarded alternatives, raw tool output, commands and permissions. This is design context only.',
     'inspect with source '+(c.project?'files, jobs, build, characters, motion, ':'')+'blender or prerequisites and optional query (string, up to 150 characters). You can inspect '+(native?'four times':'twice')+' before answering or acting. Check actual evidence before diagnosing missing work. Use blender for local Blender availability and version.',
     'For engine setup use prerequisites to check the selected engine. If Auto, ask which engine to use. Explain what is installed, what is missing and the shortest next step. Distinguish optional integrations from actual requirements. Unity batch mode works without MCP.',
     c.project&&'test starts a playtest. play offers a verified local player launch.',
     c.plan&&'edit with roles (array of one to four specialist ids) and brief (a concrete change and how to verify it, up to 1400 characters). Use it for additions and corrections, including while planning, before assignments exist. Carry forward relevant prior feedback. Stay within the developer’s requested change. Never invent file paths, commands, permissions or steps. Roles: '+editable.map(r=>r.id+' ('+r.name+')').join(', ')+'.',
+    c.plan&&'When editing, copy version '+(c.version??0)+' and use slots (one to four stable integer IDs shown next to the assignments) for specific tasks or repeated roles. Never use displayed step numbers as slots. Before tasks exist use roles alone. Keep roles unique and include exactly the roles selected by slots.',
+    c.plan&&'If asked to start a draft WITH changes, use ONE edit with start true. Put excluded features in exclude (up to four short names). Never use remove for a feature. To supersede an existing constraint set replace to its exact previous line. For a shared mechanic change provide mechanicFrom and mechanicTo as the exact old and new phrase or timing from the shared design. The developer reviews the affected tasks together. Omit these fields for ordinary edits.',
     c.plan&&'remove with step (the displayed number) and role (the exact specialist id) offers to stop or skip that single assignment. Never remove the whole team for an individual change.',
     c.plan&&'resume starts or continues the current plan. Use build instead if the selected engine conflicts with the existing plan. cancel offers a stop control. reviewArt opens the developer’s review. Never grant permissions or approve artwork yourself.',
     c.plan&&'If a task is blocked, compare the reported obstacle with the actual deliverable and file scope. Explain the shortest recovery that preserves finished work. A native Unreal HUD can use AHUD without UMG. For an in-scope correction use edit when requested. If a shared file is essential, explain who owns it and any available approval control. Repeating the same task cannot expand its permissions.',
@@ -75,9 +84,15 @@ function validate(tool:string,a:Record<string,any>,c:ActionContext):StudioTool {
     return true;
   };
   const engine=typeof a.engine==='string'&&a.engine!=='Auto'&&ENGINES.includes(a.engine);
+  const migration=a.fromEngine===undefined?{}:{fromEngine:a.fromEngine};
+  if(a.fromEngine!==undefined&&(!engine||a.fromEngine==='Auto'||!ENGINES.includes(a.fromEngine)||a.fromEngine===a.engine))return invalid();
   if(tool==='open'&&keys('page')&&studioPages(!!c.project).some(p=>p.key===a.page))return {tool,page:a.page};
-  if(tool==='engine'&&keys('engine')&&engine)return {tool,engine:a.engine};
-  if((tool==='build'||tool==='plan')&&keys('engine')&&(engine||a.engine===undefined))return {tool,engine:a.engine};
+  if(tool==='engine'&&keys('engine','fromEngine')&&engine)return {tool,engine:a.engine,...migration};
+  if((tool==='build'||tool==='plan')&&keys('engine','fromEngine','direction')&&(engine||a.engine===undefined)){
+    if(a.direction===undefined)return {tool,engine:a.engine,...migration};
+    if(typeof a.direction==='string'&&a.direction.trim()&&a.direction.length<=1200&&!a.direction.includes('<<<'))
+      return {tool,engine:a.engine,...migration,direction:a.direction.trim()};
+  }
   if(tool==='inspect'&&keys('source','query')&&(['blender','prerequisites'].includes(a.source)||c.project&&['files','jobs','build','motion','characters'].includes(a.source))&&
     (a.query===undefined||typeof a.query==='string'&&a.query.length<=150))return {tool,source:a.source,query:a.query??''};
   if(c.project&&(tool==='play'||tool==='test')&&keys())return {tool};
@@ -85,9 +100,20 @@ function validate(tool:string,a:Record<string,any>,c:ActionContext):StudioTool {
     if((tool==='resume'||tool==='cancel'||tool==='reviewArt')&&keys())return {tool};
     if(tool==='remove'&&keys('step','role')&&Number.isSafeInteger(a.step)&&a.step>0&&editable.some(r=>r.id===a.role))
       return {tool,role:a.role,step:a.step};
-    if(tool==='edit'&&keys('roles','brief')&&Array.isArray(a.roles)&&a.roles.length>0&&a.roles.length<=4&&
-      new Set(a.roles).size===a.roles.length&&a.roles.every((role:unknown)=>editable.some(r=>r.id===role))&&
-      typeof a.brief==='string'&&a.brief.trim()&&a.brief.length<=1400&&!a.brief.includes('<<<'))return {tool,roles:a.roles,brief:a.brief.trim()};
+    if(tool==='edit'&&keys('roles','brief','slots','version','start','replace','exclude','mechanicFrom','mechanicTo')){
+      const list=(v:unknown,valid:(item:any)=>boolean)=>Array.isArray(v)&&v.length>0&&v.length<=4&&new Set(v).size===v.length&&v.every(valid);
+      const line=(s:unknown,n:number)=>typeof s==='string'&&s.trim()&&s.length<=n&&!/[\r\n]|<<</.test(s);
+      const {roles,brief,...options}=a;
+      if(a.version!==undefined&&a.version!==(c.version??0))throw new InvalidAction('That edit refers to an earlier plan version. Check the current assignments.');
+      if(list(roles,r=>editable.some(item=>item.id===r))&&typeof brief==='string'&&brief.trim()&&brief.length<=1400&&!brief.includes('<<<')&&
+        (!Object.keys(options).length||Number.isSafeInteger(a.version))&&
+        (a.slots===undefined||list(a.slots,n=>Number.isSafeInteger(n)&&n>=0))&&
+        (a.start===undefined||typeof a.start==='boolean')&&
+        (a.replace===undefined||line(a.replace,1400))&&
+        (a.exclude===undefined||list(a.exclude,s=>!!line(s,100)))&&
+        (a.mechanicFrom===undefined&&a.mechanicTo===undefined||line(a.mechanicFrom,120)&&line(a.mechanicTo,120)&&a.mechanicFrom!==a.mechanicTo))
+        return {tool,roles,brief:brief.trim(),...options};
+    }
   }
   if(['open','engine','build','plan','inspect'].includes(tool)||c.project&&c.plan&&['remove','edit'].includes(tool))
     throw new InvalidAction('Studio could not verify the tool arguments.',tool);

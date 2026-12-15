@@ -13,7 +13,7 @@ export const chapters:{title:string;questions:Question[]}[]=[
     {key:'portal',label:'Web host',ask:'Where should the web version live?',choices:['CrazyGames','itch.io','My website','Other portal'],when:web},
     {key:'desktop',label:'Desktop systems',ask:'Which desktop systems should we target?',choices:['Windows','Windows + macOS','Windows + macOS + Linux'],custom:true,when:steam},
     {key:'mobile',label:'Mobile platforms',ask:'Which mobile stores are you targeting?',choices:['iOS','Android','Both'],when:a=>a.release==='Mobile'},
-    {key:'engine',label:'Engine',ask:'Which engine do you want to use?',choices:['Auto','Unity','Unreal','three.js','Roblox']},
+    {key:'engine',label:'Engine',ask:'Which engine do you want to use?',choices:['Auto','Unity','Unreal','three.js','Roblox','Godot']},
   ]},
   {title:'Audience and business model',questions:[
     {key:'audience',label:'Audience',ask:'Who are we making this for?',choices:['Casual players','Genre fans','Competitive players','Families'],custom:true},
@@ -77,16 +77,32 @@ export function planningBrief(input:Answers){
   return lines.join('\n');
 }
 
+// Keep the fallback for older sessions narrow. A comparison, a source name
+// or a quoted example is not a migration. This never authorizes a dispatch.
+export function explicitSwitch(input:string){
+  const names=String.raw`(unity(?:\s*[356])?|unreal(?:\s+engine)?(?:\s*5(?:\.\d+)?)?|ue\s?5(?:\.\d+)?|roblox|three\.js|godot(?:\s*4(?:\.\d+)*)?)`;
+  const pair=new RegExp(String.raw`^(?:please\s+)?(?:switch|migrate|port|move)\s+(?:(?:the|this|our) (?:game|project) )?from\s+${names}\s+to\s+${names}[.!]?$`,'i').exec(input.trim());
+  if(!pair)return;
+  const engine=(s:string)=>/^unity/i.test(s)?'Unity':/^u/i.test(s)?'Unreal':/^roblox/i.test(s)?'Roblox':/^godot/i.test(s)?'Godot':'three.js';
+  const fromEngine=engine(pair[1]),target=engine(pair[2]);
+  if(fromEngine!==target)return {fromEngine,engine:target};
+}
+
 export function requestedEngine(input:string){
   if(assetOrder(input))return;
   const s=input.trim().toLowerCase().replace(/[’]/g,"'");
   if(/\b(?:unreal(?:\s+engine)?|ue\s?5)(?:\s*5)?(?:\.\d+)?\b/.test(s)){
-    if(/^(?:what|which|why|can unreal|does|how|should|is |would)|\b(?:compare|vs|unity|roblox|three\.js)\b/.test(s))return;
+    if(/^(?:what|which|why|can unreal|does|how|should|is |would)|\b(?:compare|vs|unity|roblox|godot|three\.js)\b/.test(s))return;
     if(/\b(?:avoid|without|skip|not|don't|no|instead of|from)\s+(?:(?:use|using|build|building|in|with|the|a|an)\s+)*(?:unreal|ue\s?5)\b/.test(s))return;
     if(/^(?:unreal|ue\s?5)\b|\b(?:in|using|use|with|to|for|on|engine\s*[:=-]?)\s+(?:the\s+)?(?:unreal|ue\s?5)\b|\bunreal(?: engine)?(?: 5(?:\.\d+)?)? (?:game|project|prototype)\b/.test(s))return 'Unreal';
     return;
   }
   if(!s||/^(?:why|what|which|would|should|is |does |do |how |can unity|could unity)|\b(?:whether|compare|maybe|instead of|from unity|vs)\b/.test(s))return;
+  if(/\bgodot\b/.test(s)){
+    if(/\b(?:without|not|avoid|no|skip|don't|unity|roblox|three\.js)\b/.test(s))return;
+    if(/^(?:godot(?:\s*4(?:\.\d+)*)?)[.!]?$|\b(?:use|in|with|using|to)\s+godot\b/.test(s))return 'Godot';
+    return;
+  }
   if(/\b(?:not|avoid|without|skip|don't|do not|no)\s+(?:(?:use|using|in|the)\s+)*(?:unity|three\.js|roblox)\b/.test(s))return;
   const match=s.match(/\b(unity(?:\s*[356])?|three\.js|roblox)\b/g);
   if(!match||match.length!==1)return;
@@ -95,7 +111,7 @@ export function requestedEngine(input:string){
   return match[0].startsWith('unity')?'Unity':match[0]==='roblox'?'Roblox':'three.js';
 }
 export function seedAnswers(input:string,preference:string,answers?:Answers):Answers{
-  const a={...answers,engine:requestedEngine(input)||preference} as Answers;
+  const a={...answers,engine:explicitSwitch(input)?.engine||requestedEngine(input)||preference} as Answers;
   if(!/\b(?:no|not|without|skip|avoid|don't|instead of)\s+(?:a |the |use )?(?:web|webgl|steam|browser|crazygames)\b/i.test(input)){
     const desktop=/\bsteam\b/i.test(input);
     const browser=/\b(?:web|webgl|browser|crazygames)\b/i.test(input);

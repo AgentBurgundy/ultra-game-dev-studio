@@ -16,7 +16,7 @@ const options={ui:false,post:false,assets:[],staff:{automatic:false,roles:[]}};
 const result=(id,spec,reply='Verified.')=>({id,spec,reply,status:'review',started:10,ended:11,approvals:[],models:[],warnings:[]});
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 
-function scenario({engine='Unity',paused=false,prepared=false,setup='success',player=true,testOnly=false}={}){
+function scenario({engine='Unity',paused=false,prepared=false,setup='success',player=true,testOnly=false,fullCache=false}={}){
   const steps=testOnly?[{...tasks.at(-1),dependsOn:[]}]:tasks;
   const plan=result(1,{project_id:project.id,role:'orchestrator',agent:'p',engine,goal:'Build Hills',prompt:''},JSON.stringify({tasks:steps}));
   const rows=[plan],sent=[],calls=[],storage=new Map();
@@ -30,12 +30,44 @@ function scenario({engine='Unity',paused=false,prepared=false,setup='success',pl
       file(step.scope);
     }
   }
-  globalThis.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  globalThis.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>{
+    if(fullCache)throw Error('Browser quota exceeded');
+    storage.set(k,v);
+  },removeItem:k=>storage.delete(k)};
   const target=engine==='Unity Web'?{kind:'Browser',path:'Builds/Web/index.html'}:{kind:'Windows',path:'Builds/Hills.exe'};
-  let release;
+  let release,failSave=false;
   globalThis.window={__TAURI__:{core:{invoke:async(cmd,args)=>{
     calls.push({cmd,args});
+    if(cmd==='team_preflight')return {pointers:[],missing:[],conflicts:[],reserved:[]};
+    if(cmd==='save_build_state'){
+      assert.equal(args.projectId,project.id);
+      assert.equal(args.planId,plan.id);
+      assert.equal(args.expected,plan.run_state?.revision??0);
+      if(failSave)throw Error('Simulated full disk');
+      plan.run_state={revision:args.expected+1,state:structuredClone(args.state)};
+      return plan.run_state.revision;
+    }
+    if(cmd==='set_worker_auto_approve'){
+      assert.deepEqual(args,{projectId:project.id,enabled:false,buildId:plan.id});
+      return false;
+    }
     if(cmd==='inspect_game')return structuredClone(index);
+    if(cmd==='output_digests'){
+      assert.equal(args.projectId,project.id);
+      const digests={};
+      for(const path of args.paths){
+        assert.ok(index.entries.some(file=>file.path===path));
+        const changes=sent.filter(task=>task.scope===path).length;
+        digests[path]=String(changes).padStart(64,'0');
+      }
+      return digests;
+    }
+    if(cmd==='checkpoint_begin'||cmd==='checkpoint_finish'){
+      assert.equal(args.projectId,project.id);
+      assert.equal(args.planId,plan.id);
+      if(cmd==='checkpoint_finish')assert.equal(args.stamp,'unity-backup');
+      return {stamp:'unity-backup',skipped:0,files:index.entries.length,sealed:cmd==='checkpoint_finish'};
+    }
     if(cmd==='latest_build')return player&&index.entries.some(e=>e.kind==='Scene')?target:null;
     if(cmd!=='prepare_unity_project')throw Error('Unexpected command '+cmd);
     if(args.cancel){release();return}
@@ -61,15 +93,38 @@ function scenario({engine='Unity',paused=false,prepared=false,setup='success',pl
   renderToStaticMarkup(<Team/>);
   const run=()=>team.get(plan);
   async function settled(){
-    for(let i=0;run().active&&i<50;i++)await tick();
+    // File checks now include asynchronous WebCrypto digests. Yield to the
+    // worker pool even on hosts compiling an engine during the test.
+    const until=Date.now()+3500;
+    while(run().active&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,5));
     assert.equal(run().active,false,'the build must settle');
     return run();
   }
   return {team,plan,run,sent,calls,target,settled,saved:()=>JSON.parse(storage.get(key)),
+    reopen:()=>renderToStaticMarkup(<Team/>),failSave:()=>{failSave=true},
     preparations:()=>calls.filter(c=>c.cmd==='prepare_unity_project').map(c=>c.args)};
 }
 
 async function checkBuilds(){
+  {
+    const s=scenario({fullCache:true});
+    s.team.begin(s.plan,{...options,planOnly:true});
+    await s.settled();
+    const note='Collect rings only while airborne.';
+    await s.team.revise(s.plan,1,note);
+    const revision=s.plan.run_state.revision;
+    assert.match(s.plan.run_state.state.revisions[1],/only while airborne/);
+    s.failSave();
+    await assert.rejects(s.team.revise(s.plan,1,'Remove rings.'),/Simulated full disk/);
+    assert.match(s.run().issue,/could not save/);
+    assert.doesNotMatch(s.run().revisions[1],/Remove rings/);
+    assert.equal(s.plan.run_state.revision,revision);
+    s.reopen();
+    assert.match(s.run().revisions[1],/only while airborne/);
+    assert.doesNotMatch(s.run().revisions[1],/Remove rings/);
+    assert.equal(s.run().active,false);
+    assert.deepEqual(s.sent,[],'restart never replays an assignment');
+  }
   for(const engine of ['Unity','Unity Web']){
     const s=scenario({engine});
     s.team.begin(s.plan,{...options,planOnly:true});

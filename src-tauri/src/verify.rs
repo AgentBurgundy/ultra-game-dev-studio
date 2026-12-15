@@ -1,5 +1,6 @@
-//! Project checks run on demand or at the start of a native playtest. Only numeric observations and outcomes
-//! are retained. Never persist arbitrary process output, which can contain secrets.
+//! Project checks run on demand or at the start of a native playtest.
+//! Retain metrics, outcomes and bounded test identifiers with classified causes.
+//! Never persist arbitrary process output, which can contain secrets.
 use crate::{sources,store::Store,spawn,detect,process_tree};
 use serde::{Serialize,Deserialize};
 use std::{collections::{BTreeMap,HashSet},path::{Path,PathBuf},time::{Instant,Duration,SystemTime,UNIX_EPOCH},process::Stdio,sync::Mutex};
@@ -7,12 +8,12 @@ use tokio::{io::AsyncReadExt,process::Command};
 use crate::unreal::background::{self,Mode};
 pub(crate) mod roblox;
 mod unity_setup;
-pub(crate) use unity_setup::{default_unity_editor,unity_setup_editor,unity_setup_missing};
+pub(crate) use unity_setup::{default_unity_editor,unity_setup_editor,unity_setup_missing,unity_files_valid};
 #[cfg(test)]
 mod unity_live;
 
 #[derive(Default)]
-pub struct Running(std::sync::Arc<Mutex<HashSet<PathBuf>>>,unity_setup::Tickets);
+pub struct Running(std::sync::Arc<Mutex<HashSet<PathBuf>>>,unity_setup::Tickets,roblox::Sessions);
 
 #[tauri::command]
 pub(crate) async fn prepare_unity_project(
@@ -20,6 +21,13 @@ pub(crate) async fn prepare_unity_project(
     project_id:i64,ticket:String,cancel:bool
 )->Result<(),String>{
     unity_setup::prepare(&store,&running,&hub,project_id,ticket,cancel).await
+}
+#[tauri::command]
+pub(crate) async fn repair_unity_project(
+    store:tauri::State<'_,Store>,running:tauri::State<'_,Running>,hub:tauri::State<'_,crate::jobs::Hub>,
+    project_id:i64,confirmation:String,ticket:String
+)->Result<(),String>{
+    unity_setup::prepare_checked(&store,&running,&hub,project_id,ticket,false,Some(confirmation)).await
 }
 impl Running {
     pub fn busy(&self)->bool{self.0.lock().map_or(true,|active|!active.is_empty())}
@@ -45,6 +53,16 @@ impl Drop for Guard{
 pub struct Run {
     check:String, seed:u32, at:u64, ms:u64, status:String, detail:String,
     metrics:BTreeMap<String,f64>, revision:String,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    failures:Vec<Failure>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    target:Option<String>,
+}
+#[derive(Serialize,Deserialize,Debug)]
+struct Failure{
+    name:String,
+    reason:String,
+    targeted:bool,
 }
 #[derive(Clone,Serialize,Deserialize,Debug)]
 pub struct NativeCheck {
@@ -152,11 +170,95 @@ fn unity_passed(xml:&str)->Option<u32>{
         }
     }
 }
-fn unity_result(output:&Path)->Option<u32>{
+fn unity_report(output:&Path)->Option<String>{
     let report=output.join("results.xml");
     let metadata=report.symlink_metadata().ok()?;
     if !metadata.is_file()||!sources::regular(&metadata)||metadata.len()>64*1024*1024{return None}
-    unity_passed(&std::fs::read_to_string(report).ok()?)
+    std::fs::read_to_string(report).ok()
+}
+
+fn case_name(name:&str)->bool{
+    !name.is_empty()&&name.len()<=144&&name.split('.').all(|part|
+        !part.is_empty()&&part.len()<=64&&part.starts_with(|c:char|c.is_ascii_alphabetic()||c=='_')&&
+        part.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')&&
+        !["ghp_","github_pat_","sk_","AKIA","Bearer","password","token_"].iter().any(|prefix|part.starts_with(prefix)))
+}
+fn short_reason(message:&[u8])->&'static str{
+    let text=String::from_utf8_lossy(&message[..message.len().min(4096)]).to_ascii_lowercase();
+    if text.contains("nullreferenceexception"){"Null reference"}
+    else if text.contains("timeout")||text.contains("timed out"){"Test timed out"}
+    else if text.contains("outofrangeexception")||text.contains("out of bounds"){"Index out of bounds"}
+    else if text.contains("expected")||text.contains("assert"){"Assertion failed"}
+    else if text.contains("exception"){"Unhandled exception"}
+    else if text.contains("missing")||text.contains("not found"){"Missing input or dependency"}
+    else{"Test failed"}
+}
+// Do not retain arbitrary NUnit parameter strings, stack traces, logs or paths.
+// A filtered pass must prove exactly one matching case ran, even if the
+// installed framework ignores the filter or treats it as a pattern.
+fn case_report(xml:&str,target:Option<&str>)->(Vec<Failure>,bool){
+    use quick_xml::{events::Event,Reader};
+    let mut reader=Reader::from_str(xml);
+    let mut failures=Vec::new();
+    let mut total=0;
+    let mut matches=false;
+    let mut current=None;
+    let mut in_failure=false;
+    let mut in_message=false;
+    loop{
+        match reader.read_event(){
+            Ok(Event::Start(ref tag)|Event::Empty(ref tag)) if tag.name().as_ref()=="test-case"=>{
+                current=None;
+                total+=1;
+                let attribute=|key:&str|tag.try_get_attribute(key).ok().flatten()
+                    .and_then(|a|(a.value.len()<=256).then(||a.value.to_string()));
+                let full=attribute("fullname").filter(|s|case_name(s));
+                let result=attribute("result");
+                matches=target.is_some()&&full.as_deref()==target&&result.as_deref()==Some("Passed");
+                if result.as_deref()==Some("Failed")&&failures.len()<8{
+                    let targeted=full.as_ref().is_some_and(|s|s.contains('.'));
+                    let name=full.or_else(||attribute("name").filter(|s|case_name(s)))
+                        .unwrap_or_else(||format!("Case {total}"));
+                    current=Some(failures.len());
+                    failures.push(Failure{name,reason:"Test failed".into(),targeted});
+                }
+            }
+            Ok(Event::Start(tag)) if tag.name().as_ref()=="failure"=>in_failure=true,
+            Ok(Event::Start(tag)) if tag.name().as_ref()=="message"&&in_failure=>in_message=true,
+            Ok(Event::End(tag))=>match tag.name().as_ref(){
+                "message"=>in_message=false,
+                "failure"=>in_failure=false,
+                "test-case"=>current=None,
+                _=>{}
+            },
+            Ok(Event::Text(text)) if in_message=>{
+                if let Some(i)=current{failures[i].reason=short_reason(text.as_bytes()).into()}
+            }
+            Ok(Event::CData(text)) if in_message=>{
+                if let Some(i)=current{failures[i].reason=short_reason(text.as_bytes()).into()}
+            }
+            Ok(Event::Eof)=>return (failures,total==1&&matches),
+            Err(_)=>return (failures,false),
+            _=>{}
+        }
+    }
+}
+
+fn automation_failures(output:&Path)->Vec<Failure>{
+    let path=output.join("index.json");
+    if !path.symlink_metadata().is_ok_and(|m|m.is_file()&&sources::regular(&m)&&m.len()<=16*1024*1024){return vec![]}
+    let Some(report)=std::fs::read(path).ok().and_then(|bytes|serde_json::from_slice::<serde_json::Value>(&bytes).ok()) else{return vec![]};
+    report["tests"].as_array().into_iter().flatten()
+        .filter(|test|matches!(test["state"].as_str(),Some("Fail"|"Failed"))).take(8).enumerate().map(|(i,test)|{
+            let name=test["fullTestPath"].as_str().filter(|s|case_name(s))
+                .map(str::to_owned).unwrap_or_else(||format!("Automation failure {}",i+1));
+            let reason=test["entries"].as_array().into_iter().flatten().take(64)
+                .find_map(|entry|{let event=&entry["event"];
+                    if event["type"]!="Error"{return None}
+                    Some(short_reason(event["message"].as_str()?.as_bytes()))
+                }).unwrap_or("Test failed");
+            Failure{name,reason:reason.into(),targeted:false}
+        }).collect()
 }
 struct Scratch(PathBuf);
 impl Drop for Scratch{
@@ -179,19 +281,31 @@ fn plan(engine:&str,mode:Mode,rojo:bool,studio:bool)->Vec<&'static str>{
         _=>vec![],
     }
 }
+fn confirmed_engine<'a>(profile:&'a crate::jobs::Profile,selected:&'a str)->Result<&'a str,&'static str>{
+    let selected=if selected=="Unity Web"{"Unity"}else{selected};
+    let mixed=profile.markers.iter().any(|m|m=="ProjectSettings/ProjectVersion.txt")&&
+        profile.markers.iter().any(|m|m.to_ascii_lowercase().ends_with(".uproject"));
+    match selected{
+        "Auto" if mixed=>Err("Both Unity and Unreal are present. Choose the engine for this root before running native checks."),
+        "Auto"=>Ok(&profile.engine),
+        "Unity"|"Unreal" if mixed=>Ok(selected),
+        engine if profile.engine==engine=>Ok(selected),
+        _=>Err("The project folder does not match the selected engine."),
+    }
+}
 pub async fn automatic(store:&Store,running:&Running,id:i64,engine:&str,mode:Mode,headless_request:bool,mut activity:impl FnMut(&str))->Vec<NativeCheck>{
     if mode==Mode::Manual{return vec![]}
     let Ok(project)=store.project(id) else{return vec![]};
     let root=Path::new(&project.path);
     let profile=crate::jobs::inspect(root);
-    let engine=if engine=="Unity Web"{"Unity"}else{engine};
-    if engine!="Auto" && engine!=profile.engine{
-        return vec![NativeCheck::new(engine,"Skipped","The project folder does not match the selected engine.")]
-    }
+    let engine=match confirmed_engine(&profile,engine){
+        Ok(engine)=>engine,
+        Err(e)=>return vec![NativeCheck::new(engine,"Skipped",e)],
+    };
     let studio=profile.checks.iter().any(|c|c=="Roblox Studio smoke");
     let effective=if headless_request{Mode::Headless}else{mode};
-    let checks=plan(&profile.engine,effective,root.join("default.project.json").is_file(),studio);
-    if profile.engine=="Roblox"&&checks.is_empty(){
+    let checks=plan(engine,effective,root.join("default.project.json").is_file(),studio);
+    if engine=="Roblox"&&checks.is_empty(){
         let reason=if effective==Mode::Headless{"Headless Roblox checks require a Rojo default.project.json."}
             else if roblox::studio().is_none(){"Roblox Studio is unavailable and there is no Rojo default.project.json."}
             else{"Provide a Rojo default.project.json or one local .rbxl or .rbxlx place."};
@@ -205,7 +319,7 @@ pub async fn automatic(store:&Store,running:&Running,id:i64,engine:&str,mode:Mod
             break
         }
         activity(&format!("Running {check}"));
-        let result=match run_inner(store,running,id,check.into(),42,Some(mode)).await{
+        let result=match run_inner(store,running,id,check.into(),42,Some(mode),None).await{
             Ok(run)=>NativeCheck::new(check,&run.status,run.detail),
             Err(e)=>NativeCheck::new(check,"Skipped",e)
         };
@@ -215,7 +329,19 @@ pub async fn automatic(store:&Store,running:&Running,id:i64,engine:&str,mode:Mod
     report
 }
 pub async fn run(store:&Store,running:&Running,id:i64,check:String,seed:u32)->Result<Run,String>{
-    run_inner(store,running,id,check,seed,None).await
+    run_inner(store,running,id,check,seed,None,None).await
+}
+#[tauri::command]
+pub(crate) async fn rerun_failed_test(
+    store:tauri::State<'_,Store>,running:tauri::State<'_,Running>,
+    project_id:i64,check:String,seed:u32,target:String
+)->Result<Run,String>{
+    if !matches!(check.as_str(),"Unity EditMode"|"Unity PlayMode")||!case_name(&target)||
+        !history(&store,project_id)?.iter().any(|r|r.check==check&&r.seed==seed&&r.status=="Failed"&&
+            r.failures.iter().any(|f|f.targeted&&f.name==target)){
+        return Err("This case is unavailable for a targeted rerun. Run the full suite instead.".into())
+    }
+    run_inner(&store,&running,project_id,check,seed,None,Some(target)).await
 }
 fn permit(mode:Mode,automatic:Option<Mode>,check:&str)->Result<(),String>{
     if automatic.is_some_and(|selected|selected!=mode||mode==Mode::Manual){
@@ -226,11 +352,21 @@ fn permit(mode:Mode,automatic:Option<Mode>,check:&str)->Result<(),String>{
     }
     Ok(())
 }
-async fn run_inner(store:&Store,running:&Running,id:i64,check:String,seed:u32,automatic:Option<Mode>)->Result<Run,String>{
+async fn run_inner(store:&Store,running:&Running,id:i64,check:String,seed:u32,automatic:Option<Mode>,target:Option<String>)->Result<Run,String>{
     let root=PathBuf::from(store.project(id)?.path);
     let guard=running.reserve(&root)?;
     let allowed=||permit(Mode::load(store,id),automatic,&check);
     allowed()?;
+    let expected=match check.as_str(){
+        "Unity EditMode"|"Unity PlayMode"=>"Unity",
+        "Unreal Automation"=>"Unreal",
+        "Rojo build"|"Roblox Studio smoke"=>"Roblox",
+        _=>"",
+    };
+    if !expected.is_empty(){
+        let profile=crate::jobs::inspect(&root);
+        if profile.engine!="Auto"{confirmed_engine(&profile,expected)?;}
+    }
     let _offline=if check=="Unreal Automation"{
         crate::unreal::descriptor(&root)?;
         Some(background::offline(&guard.path).await?)
@@ -249,7 +385,8 @@ async fn run_inner(store:&Store,running:&Running,id:i64,check:String,seed:u32,au
         std::fs::copy(source,&place).map_err(|_|"Could not copy the place for verification.")?;
         (true,String::new(),BTreeMap::new())
     }else{
-        let cmd=command(&root,&check,&output)?;
+        let mut cmd=command(&root,&check,&output)?;
+        if let Some(name)=&target{cmd.arg("-testFilter").arg(name);}
         allowed()?;
         let limit=if check.starts_with("Unity ")||check=="Unreal Automation"{600}else{120};
         execute(cmd,seed,Duration::from_secs(limit)).await?
@@ -263,18 +400,32 @@ async fn run_inner(store:&Store,running:&Running,id:i64,check:String,seed:u32,au
             Err(e)=>{passed=false;detail=e;}
         }
     }
-    if passed && check.starts_with("Unity "){
-        if let Some(count)=unity_result(&output){
-            detail=format!("Unity reported {count} passing test{}.",if count==1{""}else{"s"});
-        }else{
-            passed=false;detail="No complete passing Unity test run was reported.".into();
+    let mut failures=vec![];
+    if check.starts_with("Unity "){
+        let xml=unity_report(&output).unwrap_or_default();
+        let (cases,matched)=case_report(&xml,target.as_deref());
+        failures=cases;
+        if passed{
+            if let Some(count)=unity_passed(&xml).filter(|_|failures.is_empty()){
+                if target.is_some()&&(!matched||count!=1){
+                    passed=false;
+                    detail="Unity did not confirm the requested test in isolation. Run the full suite.".into();
+                }else{
+                    detail=format!("Unity reported {count} passing test{}.",if count==1{""}else{"s"});
+                }
+            }else{
+                passed=false;detail="No complete passing Unity test run was reported.".into();
+            }
         }
     }
     if check=="Unreal Automation"{
         if passed&&!crate::unreal::passed(&output){passed=false;detail="No complete passing Project automation suite. Verify that tests are registered.".into();}
-        if output.join("index.json").is_file(){detail.push_str(&format!(" Report folder: {}",output.display()));}
+        if !passed{failures=automation_failures(&output)}
+        if output.join("index.json").is_file(){detail.push_str(" The automation report was retained in the local temporary folder.");}
     }
-    let run=Run{check,seed,at:now.as_secs(),ms:start.elapsed().as_millis() as u64,status:if passed{"Passed"}else{"Failed"}.into(),detail,metrics:values,revision};
+    if let Some(name)=&target{detail=format!("Single case {name}. {detail}")}
+    if let Some(failure)=failures.first(){detail.push_str(&format!(" {} · {}.",failure.name,failure.reason));}
+    let run=Run{check,seed,at:now.as_secs(),ms:start.elapsed().as_millis() as u64,status:if passed{"Passed"}else{"Failed"}.into(),detail,metrics:values,revision,failures,target};
     let payload=serde_json::to_string(&run).map_err(|e|e.to_string())?;
     store.conn.lock().map_err(|e|e.to_string())?.execute("INSERT INTO studio_runs(project_id,payload) VALUES(?1,?2)",rusqlite::params![id,payload]).map_err(|e|e.to_string())?;
     Ok(run)
@@ -324,6 +475,39 @@ fn engine_policy_limits_automatic_work(){
         assert!(permit(Mode::Manual,Some(Mode::Auto),check).is_err());
         assert!(permit(Mode::Headless,Some(Mode::Auto),check).is_err());
     }
+}
+
+#[test]
+fn failures_are_classified_and_filtered_results_cannot_claim_a_full_suite(){
+    let xml=r#"<test-run result="Failed" passed="1" failed="1">
+        <test-case fullname="Sky.TryAgain" result="Passed"/>
+        <test-case fullname="Sky.Respawn" result="Failed"><failure>
+        <message><![CDATA[Expected 3. Actual: 5 /private/local/file]]></message>
+        <stack-trace>private</stack-trace></failure></test-case></test-run>"#;
+    let (failures,matched)=case_report(xml,Some("Sky.TryAgain"));
+    assert!(!matched);
+    assert_eq!(failures.len(),1);
+    assert_eq!(failures[0].name,"Sky.Respawn");
+    assert!(failures[0].targeted);
+    assert_eq!(failures[0].reason,"Assertion failed");
+    assert!(!serde_json::to_string(&failures).unwrap().contains("private"));
+    let one=r#"<test-run result="Passed" passed="1"><test-case fullname="Sky.Respawn" result="Passed"/></test-run>"#;
+    assert!(case_report(one,Some("Sky.Respawn")).1);
+    assert!(!case_report(one,Some("Sky.TryAgain")).1);
+    assert!(!case_name("Sky.Action(secret)"));
+    assert!(!case_name("Sky.Something;Other"));
+}
+
+#[test]
+fn mixed_native_project_requires_the_selected_engine(){
+    let profile=crate::jobs::Profile{engine:"Unreal".into(),markers:vec!["Sky.uproject".into(),
+        "ProjectSettings/ProjectVersion.txt".into()],checks:vec!["Unreal Automation".into()]};
+    assert!(confirmed_engine(&profile,"Auto").is_err());
+    let selected=confirmed_engine(&profile,"Unity").unwrap();
+    assert_eq!(plan(selected,Mode::Auto,false,false),["Unity EditMode","Unity PlayMode"]);
+    assert_eq!(confirmed_engine(&profile,"Unity Web").unwrap(),"Unity");
+    assert_eq!(confirmed_engine(&profile,"Unreal").unwrap(),"Unreal");
+    assert!(confirmed_engine(&profile,"Roblox").is_err());
 }
 
 #[test]

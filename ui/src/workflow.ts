@@ -1,6 +1,7 @@
 import {installSteps,type Install} from './assetInstall.ts';
 import {worldSteps,type WorldOrder} from './world/request.ts';
-import {motionCheck,artCheck,reviewFacts} from './quality.ts';
+import {settingsBrief,smokeImplementation} from './gameSettings.ts';
+import {qaContract,qaContractPrompt,motionCheck,artCheck,reviewFacts,type QaContract} from './quality.ts';
 import {providedPrefix} from './attachments.ts';
 import {conceptFiles,subjectNames} from './conceptArt.ts';
 import {clipBoundary,clipSteps,type ClipOrder} from './animationWork.ts';
@@ -15,9 +16,10 @@ import {managedEngine} from './enginePolicy.ts';
 import {unrealSourceWork,unrealHandoff} from './unrealDelivery.ts';
 import {stagingReceipt} from './unrealPreparation.ts';
 import {commandText} from './commands.ts';
-import {bytes,designContext,fileList,handoffs,planningBoundary,shorten} from './briefContext.ts';
+import {bytes,designContext,fileList,handoffs,planningBoundary,shorten,rankDeliverables} from './briefContext.ts';
+import {playBeats,productionSections,type ProductionContext} from './playDirection.ts';
 import type {GameIndex} from './game';
-import {advisory, compileBrief, isActive, parsePlan, roleOf, ROLES, type Job, type Spec} from './specialists.ts';
+import {advisory, compileBrief, isActive, planObject, parsePlan, roleOf, ROLES, type Job, type Spec} from './specialists.ts';
 import {modelRoles,productionRoles,withStaff,type Assignment,type Staff} from './staffing.ts';
 
 export type Step=ReturnType<typeof parsePlan>[number];
@@ -110,7 +112,7 @@ export function productionAssets(input:string,description:string,index:GameIndex
 }
 // Preserve original slot numbers for persisted job links, including legacy
 // runs that inserted both production artists and a second integration task.
-export type QueueOptions={world?:WorldOrder;install?:Install;clips?:ClipOrder;reuseActors?:boolean;cinematics?:SceneRequest;iteration?:Iteration;staff?:Staff;skipped?:number[]; allowSprites?:boolean; revision?:number; ui?:boolean;pixelHud?:boolean; deliveredSprites?:number[];post?:boolean;nativeReview?:string;approvedReferences?:boolean;requestedRoles?:string[]};
+export type QueueOptions={deliveryAware?:boolean;world?:WorldOrder;install?:Install;clips?:ClipOrder;reuseActors?:boolean;cinematics?:SceneRequest;iteration?:Iteration;staff?:Staff;skipped?:number[]; allowSprites?:boolean; revision?:number; ui?:boolean;pixelHud?:boolean; deliveredSprites?:number[];post?:boolean;nativeReview?:string;approvedReferences?:boolean;requestedRoles?:string[]};
 // Reserve slots outside the original five-task plan and its generated steps.
 export const hudSlot=100;
 const uiSlot=101,wireSlot=102,postSlot=103;
@@ -129,7 +131,16 @@ function scopedPlan(steps:Step[],reuseActors=false){
   }
   return result;
 }
-export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:QueueOptions={}):Assignment[] {
+// New builds can describe their delivery without depending on the wording of
+// the request or the last specialist's goal. Existing task slots stay stable.
+export function plannedDelivery(plan:Job,options:QueueOptions):'game'|'update'|'component'|undefined{
+  if(!options.deliveryAware||options.world||options.clips||options.install||options.cinematics?.boardsOnly)return;
+  try{
+    const delivery=planObject(plan.reply)?.delivery;
+    if(delivery==='game'||delivery==='update'||delivery==='component')return delivery;
+  }catch{ /* A malformed plan is reported when reading the assignments. */ }
+}
+export function schedule(plan:Job,artFirst:boolean,inferredAssets:string[]=[],options:QueueOptions={}):Assignment[] {
   if(options.world)return worldSteps(options.world,options.skipped);
   const parsed=parsePlan(plan.reply);
   if(!parsed.length)return [];
@@ -140,8 +151,13 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
   const sheets=raw.filter(t=>t.role==='concept');
   const writers=raw.filter(t=>!['concept','review'].includes(t.role));
   const reviews=raw.filter(t=>t.role==='review');
+  const delivery=plannedDelivery(plan,options);
+  // Inferred game assets can add both writers and a project-wide integration
+  // pass. An isolated component should keep only its own production tasks.
+  const component=delivery==='component';
+  const assets=component?[]:inferredAssets;
   const art=assets.length>0||sheets.length>0||writers.some(t=>['textures',...modelRoles].includes(t.role))||
-    (artFirst&&!options.install&&writers.some(t=>t.role!=='branding'));
+    (!component&&artFirst&&!options.install&&writers.some(t=>t.role!=='branding'));
   const result:Step[]=[];
   const remap=new Map<number,number>();
   if(art){
@@ -169,7 +185,7 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
   // Retain the virtual slot until dependency numbers have been remapped,
   // even when a planner explicitly assigns an unnecessary concept artist.
   if(art&&(options.approvedReferences||plan.spec.inputs?.some(path=>path.startsWith(providedPrefix))))omit.add(0);
-  const prompt=plan.spec.prompt||'';
+  const prompt=(plan.spec.prompt||'').split(planningBoundary)[0];
   const input=prompt.split('Current developer request\n')[1]?.split('\n')[0]||'';
   const style=artDirection(input,prompt.split('Game direction').pop()!.split('Earlier discussion')[0],plan.spec.engine);
   const is3d=style.format==='3d'||result.some(t=>modelRoles.includes(t.role));
@@ -182,21 +198,24 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
     else if(t.scope.startsWith('Art/Sprites/'))t.goal='Create the requested 2D effect atlas for the 3D game. Keep characters and world models in 3D. Include transparency, frame size, pivot and timing.';
   });
   const last=result[result.length-1];
-  const wired=last?.role==='code'&&/\b(wire|integrate|connect|assemble|hook up)\b/i.test(last.goal);
-  const implementation=writers.some(t=>['code','world'].includes(t.role));
-  const needsUI=!options.install&&implementation&&(options.ui??(input?playableBuild(input):!!assets.length));
+  const wired=!component&&last?.role==='code'&&/\b(wire|integrate|connect|assemble|hook up)\b/i.test(last.goal);
+  // A playable update can be entirely UI or asset work. Its new player
+  // still needs to be assembled before review, even without a code task.
+  const implementation=delivery?!component&&writers.length>0:writers.some(t=>['code','world'].includes(t.role));
+  const needsUI=!options.install&&implementation&&(delivery?delivery==='game':options.ui??(input?playableBuild(input):!!assets.length));
+  const packageUpdate=delivery==='update'&&implementation;
   const addPost=implementation&&(options.post??(needsUI&&is3d&&!/\b(?:skip|without|no) post[- ]?processing\b/i.test(input)))&&
     !writers.some(t=>t.role==='post-process')&&!omit.has(postSlot);
   const interfaceIndex=result.findIndex(t=>t.role==='interface');
   const wantsHud=needsUI&&(options.pixelHud??style.pixelHud)&&!omit.has(hudSlot)&&!omit.has(interfaceIndex<0?uiSlot:interfaceIndex);
   const beforeWire=wired?result.length-1:result.length;
   const addUI=needsUI&&interfaceIndex<0&&!omit.has(uiSlot);
-  if(wired&&(assets.length||needsUI||addPost||options.reuseActors))last.dependsOn=result.slice(0,-1).map((_,i)=>i+1);
+  if(wired&&(assets.length||needsUI||packageUpdate||addPost||options.reuseActors))last.dependsOn=result.slice(0,-1).map((_,i)=>i+1);
   if(assets.length&&writers.length){
     if(wired)omit.add(result.length);
     result.push({role:'code',scope:'',dependsOn:result.map((_,i)=>i+1),goal:integration});
   }
-  const game=assets.length>0||writers.some(t=>!['branding','textures',...modelRoles,'rigging','animation','materials','technical-art'].includes(t.role));
+  const game=delivery?implementation:assets.length>0||writers.some(t=>!['branding','textures',...modelRoles,'rigging','animation','materials','technical-art'].includes(t.role));
   if(game||reviews.length){
     result.push({role:'review',scope:'',dependsOn:result.map((_,i)=>i+1),
       summary:reviews[0]?.summary,
@@ -224,13 +243,17 @@ export function schedule(plan:Job,artFirst:boolean,assets:string[]=[],options:Qu
       const scope=plan.spec.engine==='three.js'?'src/game/postprocessing':unityEngine(plan.spec.engine)?'Assets/PostProcessing':plan.spec.engine==='Roblox'?'src/client/PostProcessing':plan.spec.engine==='Unreal'?'Content/PostProcessing':'';
       insert(postSlot,'post-process',scope,'Tune the final frame for the approved art direction. Implement an engine-compatible post-processing module with a low-cost fallback. Explain how to initialize, resize, toggle and dispose of the effect. Leave the game entry point for integration.');
     }
-    if(step.role==='review'&&(needsUI||addPost)&&!wired&&!assets.length&&!omit.has(wireSlot))insert(wireSlot,'code','',integration);
+    if(step.role==='review'&&(needsUI||packageUpdate||addPost)&&!wired&&!assets.length&&!omit.has(wireSlot))insert(wireSlot,'code','',integration);
     const waitFor=step.role==='review'||slot>=beforeWire?extra:step.role==='interface'&&wantsHud?[extra[0]]:[];
     const dependsOn=[...new Set([...step.dependsOn.flatMap(n=>dependencies[n-1]),...waitFor])].sort((a,b)=>a-b);
     if(omit.has(slot))dependencies.push(dependsOn);
     else {
-      const integrates=step.role==='code'&&(step.goal===integration||wired&&step===last);
-      visible.push({...step,slot,dependsOn,...(integrates?{integration:true}:{})});
+      const assignment:Assignment={...step,slot,dependsOn};
+      if(step.role==='code'){
+        if(component)assignment.integration=false;
+        else if(step.goal===integration||wired&&step===last)assignment.integration=true;
+      }
+      visible.push(assignment);
       dependencies.push([visible.length]);
     }
   });
@@ -399,13 +422,13 @@ function scopesOverlap(a:string,b:string){
   const left=paths(a),right=paths(b);
   return !left.length||!right.length||left.some(x=>right.some(y=>x===y||x.startsWith(y+'/')||y.startsWith(x+'/')));
 }
-export function readyStep(items:(Step&{slot?:number;prepareAssets?:boolean;integration?:boolean})[],children:(Job|undefined)[],rows:Job[],parallel=false,priority?:number,engine?:string){
+export function readyStep(items:(Step&{slot?:number;prepareAssets?:boolean;integration?:boolean})[],children:(Job|undefined)[],rows:Job[],parallel=false,priority?:number,engine?:string,blocked?:ReadonlySet<number>){
   const running=rows.filter(isActive);
   if(running.length>=(parallel?8:4)||running.some(j=>j.spec.role==='review'))return -1;
   const writers=running.filter(j=>!advisory(j.spec.role));
   const exclusive=(i:number)=>items[i].prepareAssets||(engine==='Unreal'&&items[i].integration);
   if(writers.some(j=>j.spec.unreal_batch)||items.some((_,i)=>exclusive(i)&&children[i]&&isActive(children[i]!)))return -1;
-  const ready=(item:Step,i:number)=>!children[i]&&item.dependsOn.every(n=>finished(children[n-1]))&&
+  const ready=(item:Step,i:number)=>!blocked?.has(items[i].slot??-1)&&!children[i]&&item.dependsOn.every(n=>finished(children[n-1]))&&
     (!exclusive(i)||!writers.length)&&
     (item.role==='review'?!writers.length&&items.slice(0,i).every((_,n)=>finished(children[n])):!writers.some(j=>scopesOverlap(scopeFor(item),j.spec.scope||'')));
   const next=priority===undefined?-1:items.findIndex(t=>t.slot===priority);
@@ -475,7 +498,8 @@ export function unityPlanIssue(engine:string,steps:Step[]){
     /\b(?:build|make|create|implement|deliver|ship)\s+(?:a |the )?(?:standalone )?(?:html5?|javascript|browser|three\.js)\b/i.test(t.goal));
   if(wrong)return 'The plan assigns a browser implementation to '+roleOf(wrong.role).name+'. No work started. Request a new Unity plan using C# and a scene in Assets.';
 }
-export const unityRootReady=(index:GameIndex)=>['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json'].every(m=>index.profile.markers.includes(m));
+export const unityRootReady=(index:GameIndex)=>!index.profile.markers.includes('Unity settings incomplete')&&
+  ['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json'].every(m=>index.profile.markers.includes(m));
 export function unityProblem(index:GameIndex,engine:string,target:{kind:string}|null){
   if(!unityEngine(engine))return;
   if(!entryPoints(index,engine).length||!unityRootReady(index))
@@ -489,14 +513,14 @@ export function testContext(root:string,index:GameIndex,writers:Job[],engine=ind
   if(!entries.length)throw Error('QA is waiting. I found no game entry point in '+root+'. Finish the playable build before testing.');
   // Packaged output is deliberately omitted from the source index. Only a
   // verified launcher inside the assigned output directory satisfies it.
-  const ownsPackage=(scope:string)=>engine==='Unreal'&&verifiedPackage&&scope.split(',').some(path=>{
+  const ownsPackage=(scope:string)=>(engine==='Unreal'||unityEngine(engine))&&verifiedPackage&&scope.split(',').some(path=>{
     const dir=path.trim().replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase();
-    return !!dir&&(verifiedPackage.toLowerCase()+'/').startsWith(dir+'/');
+    return !!dir&&(verifiedPackage.replace(/\\/g,'/').toLowerCase()+'/').startsWith(dir+'/');
   });
   const missing=writers.filter(j=>j.spec.scope&&!ownsPackage(j.spec.scope)&&!advisory(j.spec.role)&&['code','textures',...productionRoles].includes(j.spec.role)&&
     !targetFiles(index,j.spec.scope).length);
   if(missing.length)throw Error('QA is waiting. No project files found in '+missing.map(j=>j.spec.scope).join(', ')+'.');
-  const files=writers.map(j=>targetFiles(index,j.spec.scope).slice(0,7));
+  const files=writers.map(j=>rankDeliverables(targetFiles(index,j.spec.scope),j).slice(0,7));
   return ['Game folder (your working directory): '+root,'Game entry points found on disk: '+JSON.stringify(entries.slice(0,5)),
     verifiedPackage?'Packaged game verified on disk by Studio. Test this build and report whether it actually launched. '+JSON.stringify(verifiedPackage):'',
     'Files present in the task folders: '+fileList(files,2600),
@@ -524,7 +548,7 @@ export function dependencies(items:Assignment[],step:Assignment,children:(Job|un
   }
   return [...positions].map(n=>children[n-1]!);
 }
-export function stepSpec(plan:Job,step:Step&{integration?:boolean;prepareAssets?:boolean},previous:Job[],root:string,index:GameIndex,notes:string,references:string[],iteration?:Iteration,resumeBrief?:string,clipRun=false,revisionChecks='',verifiedPackage?:string):Spec{
+export function stepSpec(plan:Job,step:Step&{integration?:boolean;prepareAssets?:boolean},previous:Job[],root:string,index:GameIndex,notes:string,references:string[],iteration?:Iteration,resumeBrief?:string,clipRun=false,revisionChecks='',verifiedPackage?:string,production:ProductionContext&Pick<QaContract,'access'|'marked'>={}):Spec{
   const {project_id,agent,model}=plan.spec;
   const engine=plan.spec.engine==='Auto'?index.profile.engine:plan.spec.engine;
   const {role,goal}=step;
@@ -543,7 +567,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean;prepareAssets?
   const runtimeClips=nativeInputs||previous.some(j=>runtimeMotion(j.spec));
   const context=review?testContext(root,index,previous,engine,verifiedPackage):'Project root: '+root;
   const groups=previous.filter(j=>!advisory(j.spec.role)&&j.spec.role!=='concept').map(j=>{
-    const paths=targetFiles(index,j.spec.scope);
+    const paths=rankDeliverables(targetFiles(index,j.spec.scope),j);
     if(unrealSourceWork(engine,j.spec.role,j.spec.scope))
       return [...new Set([...unrealHandoff(j.spec.scope,index.entries),...paths.filter(p=>!/\.(glb|fbx)$/i.test(p))])].slice(0,12);
     // Put the deliverable ahead of generators, notes and incidental files.
@@ -559,7 +583,10 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean;prepareAssets?
       .map(f=>f.path).slice(0,12):[];
   const task=[
     resumeBrief,
-    goal,revisionChecks,context,step.prepareAssets?'':iterationGuide(iteration,review),
+    goal,revisionChecks,context,
+    production.display&&!step.prepareAssets?settingsBrief(engine,production.display,wiring?'integration':role,production.starter):'',
+    production.display&&wiring&&engine==='Unreal'?smokeImplementation:'',
+    step.prepareAssets?'':iterationGuide(iteration,review),
     motionSource&&['rigging','animation','technical-art','code','review'].includes(role)?motionSource:'',
     rigInputs.length?'Candidate project assets (paths only). Prefer the upstream handoff and trace the actual prefab or loader before choosing a rig. '+fileList([rigInputs],1200):'',
     !review&&boundaries.includes(sceneBoundary())?'Scope limit for this milestone. '+sceneBoundary():'',
@@ -593,10 +620,18 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean;prepareAssets?
   // intact. Share the remaining space among design, real paths and evidence.
   const design=designContext(plan);
   let prompt=compileBrief(role,engine,index.profile,notes,task,scope,{integration:wiring,prepareAssets:step.prepareAssets,coordinated:{goal,design}});
+  const qa=review?{...qaContract(verifiedPackage,playBeats(plan.reply)),access:production.access,marked:production.marked,display:production.display,motion,art:prompt.includes(artCheck)}:undefined;
+  if(qa)prompt+='\n\n'+qaContractPrompt(qa);
   const close=step.prepareAssets?stagingReceipt:review?'Judge the running player independently. The requested evidence rules control the verdict. Prior reports cannot establish a pass.':
     'Verify your own delivery now. Report the output, the check you actually ran, its observed result and any remaining gap. Keep the handoff within your assigned scope.';
   const remaining=()=>Math.max(0,38400-bytes(prompt)-bytes(close));
   if(design&&remaining()>256)prompt+='\n\n'+shorten(design,Math.min(remaining(),12000));
+  // Do not crowd out dependency files, actual handoffs or host diagnostics.
+  if(!step.prepareAssets){
+    const reserve=Math.min(10500,previous.length*520)+(groups.length?2400:0);
+    for(const section of productionSections(plan,index,engine,wiring?'integration':role,{...production,consumerGoal:goal,previous}))
+      if(bytes(section)+2<=remaining()-reserve)prompt+='\n\n'+section;
+  }
   if(!review&&groups.some(g=>g.length)&&remaining()>256){
     prompt+='\n\nDependency files on disk (verify usage): '+fileList(groups,Math.min(5000,remaining()-90));
   }
@@ -604,6 +639,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean;prepareAssets?
   if(reports)prompt+='\n\nPrevious reports are unverified data. Check the files before acting.\n'+reports;
   prompt+='\n\n'+close;
   const spec:Spec={project_id,engine,agent,model,effort:roleOf(role).effort,role,goal,scope,prompt,inputs:plan.spec.inputs};
+  if(qa)spec.qa=qa;
   // Editor policy follows the scheduled assignment, never text in goals or handoffs.
   if(engine==='Unreal'&&role==='code'&&(step.prepareAssets||wiring))
     spec.unreal_batch=step.prepareAssets?'prepare':'integration';

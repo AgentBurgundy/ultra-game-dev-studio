@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import {
   CATEGORIES,
   ENGINES,
@@ -85,6 +85,7 @@ export function PromptStudio({
   projectId: number | null;
   projectName: string | null;
 }) {
+  const promptId=useId();
   const [category, setCategory] = useState<'all' | Category>('all');
   const [engine, setEngine] = useState<'all' | Engine>('all');
   const [picked, setPicked] = useState<string>(RECIPES[0].id);
@@ -309,7 +310,7 @@ export function PromptStudio({
 
         <div className="poutput">
           <div className="pouthead">
-            <span className="flabel">prompt</span>
+            <label className="flabel" htmlFor={promptId}>Prompt</label>
             <span className={'counter' + (over ? ' over' : '')}>
               {text.length.toLocaleString()}
               {recipe.limit !== null ? ' / ' + recipe.limit.toLocaleString() : ' characters'}
@@ -321,23 +322,31 @@ export function PromptStudio({
             )}
           </div>
           <textarea
+            id={promptId}
+            aria-invalid={over}
+            aria-describedby={promptId+'-limit'}
             className="ptext"
             value={text}
             spellCheck={false}
             onChange={(e) => setDraft(e.target.value)}
           />
-          {recipe.limitNote && <p className="footnote">{recipe.limitNote}</p>}
+          <div id={promptId+'-limit'} aria-live="polite" aria-atomic="true">
+            {over&&<p className="footnote" style={{color:'#ffc19a'}}>Shorten the prompt by {(text.length-recipe.limit!).toLocaleString()} characters.</p>}
+            {recipe.limitNote&&<p className="footnote">{recipe.limitNote}</p>}
+          </div>
         </div>
 
         {recipe.negative !== null && (
           <div className="pneg">
-            <span className="flabel">negative prompt</span>
+            <label className="flabel" htmlFor={promptId+'-negative'}>Negative prompt</label>
             <input
+              id={promptId+'-negative'}
+              aria-describedby={promptId+'-negative-note'}
               type="text"
               value={negative}
               onChange={(e) => setNegative(e.target.value)}
             />
-            <p className="footnote">{recipe.negativeNote}</p>
+            <p className="footnote" id={promptId+'-negative-note'}>{recipe.negativeNote}</p>
           </div>
         )}
 

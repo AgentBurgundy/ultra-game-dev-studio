@@ -127,6 +127,9 @@
 .inspector h2{font-size:23px;letter-spacing:-.6px}.inspector h3{overflow-wrap:anywhere;font-size:15px;line-height:1.55}
 .brief-form,.result{display:flex;flex-direction:column;gap:15px}
 .inspector label{display:block;font-weight:550;color:#d8d7ec;font-size:12.5px}
+.inspector label.budget-queue{display:flex;align-items:center;gap:9px;cursor:pointer}
+.inspector .budget-queue input{margin:0;padding:0;width:16px;height:16px;accent-color:#c2abff;flex:none}
+.inspector .budget-queue:has(:disabled){opacity:.65;cursor:default}
 .inspector label small{margin-left:6px;color:#a7a7be;font-weight:400;font-size:11.5px}
 .inspector textarea,.inspector input,.inspector select{width:100%;padding:10px 12px;border:1px solid #38384e;background:#10111c;border-radius:8px;margin-top:7px;font:400 13px/1.5 var(--sans);color:#efeffb;display:block}
 .inspector textarea{resize:vertical;min-height:68px}

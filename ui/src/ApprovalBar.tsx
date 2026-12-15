@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {call} from './game';
 import {Icon,ICONS} from './kit';
 import {PermCard,permissionSummary} from './panels';
+import {WorkerApprovalButton,useApprovalManager} from './WorkerApprovals';
 import {roleOf,type Job} from './specialists';
 import type {Project} from './types';
 import './approval-bar.css';
@@ -17,6 +18,7 @@ type Props={
 
 export function ApprovalBar({pid,projects,jobs,names,channels,answerChat,refresh,reviewArt}:Props){
   const [background,setBackground]=useState<WaitingJob[]>([]);
+  const policy=useApprovalManager();
   const [error,setError]=useState('');
   const [open,setOpen]=useState(false);
   const dialog=useRef<HTMLDialogElement>(null);
@@ -61,9 +63,25 @@ export function ApprovalBar({pid,projects,jobs,names,channels,answerChat,refresh
   ];
   const first=requests[0];
   useEffect(()=>{if(!first)setOpen(false)},[!!first]);
-  if(!first)return reviewArt?<div className="approval-strip art-ready" role="status">
+  const automatic=policy?.grants.length??0;
+  const manage=policy&&(automatic>0||!!policy.error)&&<button type="button" className="worker-approval-manage"
+    onClick={policy.manage} title="Manage automatic approvals and view worker permission history">
+    {automatic?'Auto · '+automatic+(automatic===1?' project':' projects'):'Check permissions'}
+  </button>;
+  if(!first&&reviewArt)return <div className="approval-strip art-ready" role="status">
     <Icon d={ICONS.check}/><strong>Concept art ready</strong><span>Production is waiting for your review.</span>
     <button onClick={reviewArt}>Review art</button>
+    {manage}
+    {policy?.enabled&&<WorkerApprovalButton compact/>}
+  </div>;
+  if(!first)return policy&&(automatic>0||policy.error)?<div className="approval-strip worker-auto-status" role="status">
+    <Icon d={ICONS.shield} size={16}/>
+    <strong>{policy.enabled?'Auto-approval is on':automatic?'Background auto-approval is on':'Check worker permissions'}</strong>
+    <span title={policy.error||policy.name}>{policy.error||(policy.enabled
+      ?policy.name+(policy.buildId?' · Until build #'+policy.buildId+' stops':' · All workers until quit')
+      :'Other projects can still approve worker tools.')}</span>
+    {manage}
+    {policy.enabled&&<WorkerApprovalButton compact/>}
   </div>:null;
   const count=requests.length;
   return <div className="approval-strip">
@@ -72,11 +90,14 @@ export function ApprovalBar({pid,projects,jobs,names,channels,answerChat,refresh
     <span className="permission-owner">{first.title} · {first.context}</span>
     <span className="permission-summary">{permissionSummary(first.perm.params)}</span>
     <button onClick={()=>{setError('');setOpen(true);dialog.current?.showModal()}}>{count===1?'Review request':'Review all ('+count+')'} <Icon d="M9 5l7 7-7 7" size={15}/></button>
+    {manage}
+    {(!!active.length||policy?.enabled)&&<WorkerApprovalButton compact={!!policy?.enabled}/>}
     <dialog className="approval-center" ref={dialog} onClose={()=>setOpen(false)} aria-label="Pending approvals">
       <header><strong>Pending approvals · {count}</strong>
+        {!!active.length&&<WorkerApprovalButton/>}
         <button className="iconbtn" onClick={()=>dialog.current?.close()} aria-label="Close approvals"><Icon d={ICONS.x}/></button>
       </header>
-      {error&&<p role="alert">{error}</p>}
+      {(error||policy?.error)&&<p role="alert">{error||policy?.error}</p>}
       {open&&requests.map(item=><section key={item.key}>
         <h3>{item.title}</h3><small>{item.context}</small>
         <PermCard perm={item.perm} onRespond={async(_,option)=>{

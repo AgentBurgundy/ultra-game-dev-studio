@@ -20,6 +20,11 @@ mod changes;
 mod trials;
 mod verify;
 mod world;
+mod assignment;
+mod godot;
+mod checkpoint;
+mod shader_export;
+mod provider_policy;
 mod unreal;
 mod updates;
 mod bridge;
@@ -43,13 +48,14 @@ async fn list_projects(store: tauri::State<'_, Store>) -> Result<Vec<store::Proj
 
 #[tauri::command]
 async fn remove_projects(store:tauri::State<'_,Store>,hub:tauri::State<'_,jobs::Hub>,
-    checks:tauri::State<'_,verify::Running>,ids:Vec<i64>)->Result<(),String>{
+    checks:tauri::State<'_,verify::Running>,storage:tauri::State<'_,trials::Storage>,
+    ids:Vec<i64>,cleanup:Option<bool>)->Result<(),String>{
     let mut roots=Vec::new();
     for project in store.list_projects()?.iter().filter(|p|ids.contains(&p.id)){
         if checks.includes(std::path::Path::new(&project.path)){return Err("Wait for the current playtest to finish.".into())}
         if let Ok(root)=std::fs::canonicalize(&project.path){roots.push(root);}
     }
-    hub.remove_projects(&store,&ids)?;
+    hub.remove_projects_with(&store,&ids,cleanup.unwrap_or(false).then_some(&*storage))?;
     for root in roots{unreal::background::forget(&root).await;}
     Ok(())
 }
@@ -152,8 +158,8 @@ async fn pick_project_folder(app: tauri::AppHandle) -> Result<Option<String>, St
 }
 
 #[tauri::command]
-async fn get_ledger(store: tauri::State<'_, Store>, project_id: i64) -> Result<store::Ledger, String> {
-    store.ledger(project_id)
+async fn get_ledger(store: tauri::State<'_, Store>, hub: tauri::State<'_,jobs::Hub>, project_id: i64) -> Result<store::Ledger, String> {
+    hub.ledger(&store,project_id)
 }
 
 #[tauri::command]
@@ -175,8 +181,10 @@ async fn account_status(id:String)->String {
 #[tauri::command]
 async fn probe_agent(
     store: tauri::State<'_, Store>,
-    id: String,
+    id: String, project_id:Option<i64>,
 ) -> Result<detect::ProbeResult, String> {
+    if probing_disabled(){return Err("Live test messages are disabled on this device.".into())}
+    if let Some(pid)=project_id{provider_policy::check(&store,pid,&id,None)?}
     let r = detect::probe(&id).await?;
     let _ = store.save_probe(&r.id, r.ok, &r.detail);
     Ok(r)
@@ -533,18 +541,18 @@ async fn project_profile(store:tauri::State<'_,Store>,project_id:i64)->Result<jo
 }
 
 #[tauri::command]
-async fn start_job(app:tauri::AppHandle,store:tauri::State<'_,Store>,hub:tauri::State<'_,jobs::Hub>,spec:jobs::Spec,isolate:Option<bool>,budget:Option<f64>,auto_review:Option<bool>,trial:Option<trials::Trial>)->Result<jobs::Job,String>{
-    if let Some(cap)=budget {
-        let ledger=store.ledger(spec.project_id)?;
-        if cap>0.0 && (ledger.total_cost_usd>=cap || ledger.unpriced_turns>0) {
-            return Err("Project limit reached or unpriced usage exists. Review spending in the game brief.".into());
-        }
-    }
-    let live=if let Some(trial)=trial {
+async fn start_job(app:tauri::AppHandle,store:tauri::State<'_,Store>,hub:tauri::State<'_,jobs::Hub>,spec:jobs::Spec,
+    isolate:Option<bool>,budget:Option<f64>,auto_review:Option<bool>,trial:Option<trials::Trial>,
+    build_id:Option<i64>,build_slot:Option<i64>,conservative:Option<bool>)->Result<jobs::Job,String>{
+    crate::provider_policy::check(&store,spec.project_id,&spec.agent,None)?;
+    let work=if let Some(trial)=trial {
         let folders=app.state::<trials::Storage>().folders(&store,spec.project_id)?;
         let work=tauri::async_runtime::spawn_blocking(move||folders.side(trial)).await.map_err(|e|e.to_string())??;
-        hub.start_with_trial(&store,spec,Some(work))?
-    }else{hub.start(&store,spec)?};
+        Some(work)
+    }else{None};
+    let live=hub.start_dispatch(&store,spec,work,jobs::Dispatch{
+        build_id,build_slot,budget:budget.unwrap_or_default(),conservative:conservative.unwrap_or_default(),
+    })?;
     let snapshot=live.snapshot();
     tauri::async_runtime::spawn(async move {
         let store=app.state::<Store>();
@@ -556,6 +564,11 @@ async fn start_job(app:tauri::AppHandle,store:tauri::State<'_,Store>,hub:tauri::
 }
 
 #[tauri::command]
+async fn save_build_state(store:tauri::State<'_,Store>,hub:tauri::State<'_,jobs::Hub>,project_id:i64,plan_id:i64,expected:i64,state:serde_json::Value)->Result<i64,String>{
+    hub.checkpoint_build(&store,project_id,plan_id,expected,&state)
+}
+
+#[tauri::command]
 async fn list_jobs(store:tauri::State<'_,Store>,hub:tauri::State<'_,jobs::Hub>,project_id:i64)->Result<Vec<jobs::Job>,String>{
     hub.list(&store,project_id)
 }
@@ -563,6 +576,31 @@ async fn list_jobs(store:tauri::State<'_,Store>,hub:tauri::State<'_,jobs::Hub>,p
 #[tauri::command]
 fn background_approvals(hub:tauri::State<'_,jobs::Hub>,project_id:i64)->Vec<jobs::PendingJob>{
     hub.pending_elsewhere(project_id)
+}
+
+#[tauri::command]
+fn worker_auto_approve(hub:tauri::State<'_,jobs::Hub>,project_id:i64)->bool{
+    hub.worker_auto_approve(project_id)
+}
+
+#[tauri::command]
+async fn set_worker_auto_approve(store:tauri::State<'_,Store>,hub:tauri::State<'_,jobs::Hub>,project_id:i64,enabled:bool,build_id:Option<i64>)->Result<bool,String>{
+    hub.set_worker_grant(&store,project_id,enabled,build_id)
+}
+
+#[tauri::command]
+fn worker_approval_projects(hub:tauri::State<'_,jobs::Hub>)->Result<Vec<jobs::ApprovalProject>,String>{
+    hub.worker_approval_projects()
+}
+
+#[tauri::command]
+fn stop_worker_approvals(hub:tauri::State<'_,jobs::Hub>)->Result<(),String>{
+    hub.stop_worker_approvals()
+}
+
+#[tauri::command]
+async fn worker_permission_history(store:tauri::State<'_,Store>,project_id:i64)->Result<Vec<store::WorkerDecision>,String>{
+    store.worker_permission_history(project_id)
 }
 
 #[tauri::command]
@@ -780,6 +818,37 @@ pub fn run() {
         .manage(verify::Running::default())
         .manage(updates::Installer::default())
         .invoke_handler(tauri::generate_handler![
+            assignment::output_digests,
+            godot::godot_pilot,
+            checkpoint::checkpoint_begin,
+            checkpoint::checkpoint_finish,
+            checkpoint::checkpoint_preview,
+            checkpoint::checkpoint_restore,
+            shader_export::export_shader,
+            provider_policy::project_provider_policy,
+            provider_policy::set_project_provider_policy,
+            trials::cleanup::trial_storage,
+            github::team::team_checkout,
+            github::team::preflight::team_preflight,
+            github::team::team_manifest,
+            github::team::team_move,
+            github::team::review::team_packet,
+            github::team::review::team_credits,
+            github::team::reservations::team_reservation,
+            verify::roblox::prepare_roblox_session,
+            verify::rerun_failed_test,
+            verify::repair_unity_project,
+            unreal::unreal_confirm_source,
+            worker_approval_projects,
+            stop_worker_approvals,
+            worker_permission_history,
+            save_build_state,
+            play::launch_saved,
+            play::share::preview_tester_package,
+            play::share::export_tester_package,
+            unreal::package::package_unreal,
+            unreal::package::cancel_package,
+            unreal::smoke::smoke_unreal,
             blender::blender_status,
             github::github_status,
             github::github_repos,
@@ -830,6 +899,8 @@ pub fn run() {
             trials::import_trial,
             list_jobs,
             background_approvals,
+            worker_auto_approve,
+            set_worker_auto_approve,
             cancel_job,
             answer_job,
             detect_agents,

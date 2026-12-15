@@ -3,7 +3,8 @@ import {Portrait} from './pixel';
 import {isActive,roleOf,type Job} from './specialists';
 import {group,groupNames,colors,onboard,rank,type GameIndex,type Draft,type Check,type Entry,type Route,type Adapter} from './game';
 
-export function GameMap({game,refresh,checks,jobs,go,draft,adapter,configure,locked}:{
+export function GameMap({game,refresh,checks,jobs,go,draft,adapter,configure,locked,projectId}:{
+ projectId:number;
  game:GameIndex;refresh:()=>void;checks:Check[];jobs:Job[];go:(page:Route,path?:string)=>void;
  draft:(d:Draft)=>void;adapter?:Adapter|null;configure:(remove:boolean,acp:boolean)=>void;locked:boolean
 }){
@@ -11,23 +12,34 @@ export function GameMap({game,refresh,checks,jobs,go,draft,adapter,configure,loc
  const [filter,setFilter]=useState('');
  const [path,setPath]=useState('');
  const [acp,setAcp]=useState(false);
+ const key='game-map-groups-'+projectId;
+ const [corrections,setCorrections]=useState<Map<string,number>>(()=>{
+   try{return new Map(JSON.parse(localStorage.getItem(key)??'[]'))}catch{return new Map()}
+ });
+ const [unsaved,setUnsaved]=useState(false);
+ function correct(path:string,value:string){
+   const next=new Map(corrections);
+   if(value==='')next.delete(path);else next.set(path,Number(value));
+   setCorrections(next);setArea(-1);
+   try{localStorage.setItem(key,JSON.stringify([...next]));setUnsaved(false)}catch{setUnsaved(true)}
+ }
  const entries=game.entries;
  const groups=useMemo(()=>groupNames.map((name,i)=>{
-   const files=entries.filter(e=>group(e)===i);
+   const files=entries.filter(e=>group(e,corrections)===i);
    const angle=i*Math.PI/4-Math.PI/2;
    return {name,files,x:360+247*Math.cos(angle),y:201+151*Math.sin(angle)};
- }),[entries]);
+ }),[entries,corrections]);
  const edges=useMemo(()=>{
-   const ids=new Map(entries.map(e=>[e.path,group(e)]));
+   const ids=new Map(entries.map(e=>[e.path,group(e,corrections)]));
    const totals=new Map<number,number>();
    for(const e of entries)for(const ref of e.links){
-     const a=group(e),b=ids.get(ref);
+     const a=group(e,corrections),b=ids.get(ref);
      if(b===undefined||a===b)continue;
      const key=Math.min(a,b)*8+Math.max(a,b);
      totals.set(key,(totals.get(key)??0)+1);
    }
    return [...totals].map(([key,n])=>({a:Math.floor(key/8),b:key%8,n}));
- },[entries]);
+ },[entries,corrections]);
  const matches=(area<0?entries:groups[area].files).filter(e=>e.path.toLowerCase().includes(filter.toLowerCase()));
  const selected=entries.find(e=>e.path===path);
  const roles=['code','netcode','code','interface','world','model-3d','review','review'];
@@ -35,7 +47,7 @@ export function GameMap({game,refresh,checks,jobs,go,draft,adapter,configure,loc
    setPath(e.path);
  }
  const pending=jobs.filter(isActive);
- const recommended=rank(game,checks,jobs);
+ const recommended=rank(game,checks,jobs,corrections);
  return <div className="game-page"><div className="game-width">
    <div className="game-heading"><div><small>{game.profile.engine==='Auto'?'Local project':game.profile.engine} / {entries.length} indexed files</small><h1>Game map</h1></div>
     <button className="deck-btn" onClick={refresh}>Rescan</button>
@@ -67,16 +79,21 @@ export function GameMap({game,refresh,checks,jobs,go,draft,adapter,configure,loc
    {pending.length>0&&<section className="glass"><header><strong>Working now</strong><small>{pending.length} active</small></header>{pending.map(j=><p key={j.id}>#{j.id} · {roleOf(j.spec.role).name} · {j.spec.scope||j.spec.goal.slice(0,60)} · {j.activity}</p>)}</section>}
    <div className="game-grid">
     <section className="glass"><header><strong>{area<0?'All files':groupNames[area]} · {matches.length}</strong><input placeholder="Find a file" value={filter} onChange={e=>setFilter(e.target.value)}/></header>
-      <div className="file-stack">{matches.slice(0,250).map(e=><button key={e.path} className={selected===e?'focus':''} onClick={()=>open(e)}><small style={{color:colors[group(e)]}}>{e.kind}</small><span title={e.path}>{e.path}</span><small>{(e.bytes/1024).toFixed(1)} KB</small></button>)}
+      <div className="file-stack">{matches.slice(0,250).map(e=><button key={e.path} className={selected===e?'focus':''} onClick={()=>open(e)}><small style={{color:colors[group(e,corrections)]}}>{e.kind}</small><span title={e.path}>{e.path}</span><small>{(e.bytes/1024).toFixed(1)} KB</small></button>)}
       {!matches.length&&<p>No matches in this system.</p>}{matches.length>250&&<p>Showing the first 250. Search to narrow the results.</p>}</div>
     </section>
     <section className="glass"><header><strong>Inspector</strong></header>
      {selected?<div className="asset-detail"><strong>{selected.path}</strong>
+      {['Script','Web'].includes(selected.kind)&&<label>Map group <select value={corrections.get(path)??''} onChange={e=>correct(path,e.target.value)}>
+        <option value="">Automatic · {groupNames[group(selected)]}</option>
+        {groupNames.map((name,i)=><option key={name} value={i}>{name}</option>)}
+      </select></label>}
+      {unsaved&&<small role="alert">This change could not be saved locally.</small>}
       <div className="game-actions">
        {['Script','Shader'].includes(selected.kind)&&selected.bytes<=262144&&<button className="launch" onClick={()=>go('code',selected.path)}>Open code</button>}
        {selected.kind==='GLB'&&<><button className="launch" onClick={()=>go('3d',path)}>Model</button><button className="deck-btn" onClick={()=>go('rig',path)}>Rig</button></>}
        {selected.kind==='Image'&&<button className="launch" onClick={()=>go('sprite',path)}>View image</button>}
-       <button className="deck-btn" onClick={()=>draft({role:roles[group(selected)],scope:selected.path,goal:'Inspect '+selected.path+' and improve '})}>Assign</button>
+       <button className="deck-btn" onClick={()=>draft({role:roles[group(selected,corrections)],scope:selected.path,goal:'Inspect '+selected.path+' and improve '})}>Assign</button>
       </div><small>Likely references</small>{selected.links.length?selected.links.map(l=><button key={l} className="ref-link" onClick={()=>setPath(l)}>{l}</button>):<p>No unambiguous script references found.</p>}</div>:<p>Select a file to inspect its references, preview supported assets or assign a specialist.</p>}
     </section>
    </div>

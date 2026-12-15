@@ -7,6 +7,9 @@ import {fillDetails,getDetails} from './design';
 import {importDetailsSpec} from './detailJobs';
 import type {Spec} from './specialists';
 import {GitHub} from './GitHub';
+import {CheckoutSummary,BriefPreview,readBrief} from './TeamScan';
+import {importBrief,selectedProfile,type Checkout} from './team';
+import {saveEngine} from './planning';
 import {Icon,ICONS} from './kit';
 
 type Props={
@@ -22,6 +25,15 @@ export function ImportGame({agents,projects,director,done,close,github=false,pro
   const [path,setPath]=useState('');
   const [name,setName]=useState('');
   const [game,setGame]=useState<GameIndex>();
+  const [checkout,setCheckout]=useState<Checkout>();
+  const [teamError,setTeamError]=useState('');
+  const [useBrief,acceptBrief]=useState(false);
+  const [engine,confirmEngine]=useState('');
+  const [parentFolder,setParentFolder]=useState('');
+  const roots=checkout?.roots.filter(r=>!r.folder)??[];
+  const nested=checkout?.roots.filter(r=>r.folder)??[];
+  const mixed=roots.length>1;
+  const brief=readBrief(checkout?.brief);
   const [choice,setAgent]=useState<string>();
   const [acp,setAcp]=useState(false);
   const [busy,setBusy]=useState(false);
@@ -29,7 +41,7 @@ export function ImportGame({agents,projects,director,done,close,github=false,pro
   const pending=useRef(false);
   const [error,setError]=useState('');
   const existing=projects.find(p=>folderKey(p.path)===folderKey(path.trim()));
-  const agent=choice??(director&&!existing?'director':'');
+  const agent=choice??(director&&!existing&&!checkout?.brief&&!mixed&&!nested.length&&!checkout?.missing.length&&!checkout?.pointers.length&&!checkout?.conflicts.length?'director':'');
   useEffect(()=>{
     ref.current?.showModal();
     if(!github)folderInput.current?.focus();
@@ -44,10 +56,15 @@ export function ImportGame({agents,projects,director,done,close,github=false,pro
     catch(e){setError(String(e))}
     finally{pending.current=false;setBusy(false);setActivity('')}
   },[]);
-  async function inspect(folder:string){
+  async function inspect(folder:string,parent=''){
     if(!folder.trim())return;
     setActivity('Scanning folder…');setGame(undefined);setPath(folder);
+    setParentFolder(parent);setCheckout(undefined);setTeamError('');acceptBrief(false);confirmEngine('');
     const result=await call<GameIndex>('inspect_game',{path:folder.trim()});
+    if(!window.__TAURI__?.preview){
+      try{setCheckout(await call<Checkout>('team_checkout',{path:folder.trim()}))}
+      catch(e){setTeamError('Could not check for nested games or a shared brief. '+String(e))}
+    }
     setGame(result);setName(folder.trim().split(/[\\/]/).filter(Boolean).pop()?.slice(0,80)||'');
   }
   async function browse(){
@@ -56,7 +73,7 @@ export function ImportGame({agents,projects,director,done,close,github=false,pro
     if(chosen){setCloned('');await inspect(chosen)}
   }
   async function save(){
-    if(!game||busy)return;
+    if(!game||busy||mixed&&!engine)return;
     if(agent==='director'&&!director){setError('Reconnect the Director or select Local scan only.');return}
     await run(async()=>{
       setActivity(existing?'Opening project…':'Importing project…');
@@ -67,8 +84,13 @@ export function ImportGame({agents,projects,director,done,close,github=false,pro
         try{fillDetails(p.id,{title:current.title||p.name,platform:current.platform||platform})}
         catch{done(p,undefined,'Project imported. Could not save game details.');return}
       }
+      try{
+        if(useBrief&&brief&&checkout)importBrief(p.id,brief,checkout.assets,engine||undefined);
+        else if(engine)saveEngine(p.id,engine);
+      }catch(e){done(p,undefined,'Opened the folder. Review the team brief in GitHub. '+String(e));return}
+      const selected={...game,profile:selectedProfile(p.id,game.profile)};
       if(agent==='director'&&director){
-        done(p,undefined,undefined,importDetailsSpec(p,game,director.provider.id,director.model));return;
+        done(p,undefined,undefined,importDetailsSpec(p,selected,director.provider.id,director.model));return;
       }
       if(agent==='imported'){
         try{
@@ -76,7 +98,7 @@ export function ImportGame({agents,projects,director,done,close,github=false,pro
           if(!adapter){done(p);return}
         }catch(e){done(p,undefined,'Project imported. Agent registration failed. '+String(e));return}
       }
-      done(p,agent?onboard(game,agent):undefined);
+      done(p,agent?onboard(selected,agent):undefined);
     });
   }
   function dismiss(){if(!pending.current)close()}
@@ -93,7 +115,7 @@ export function ImportGame({agents,projects,director,done,close,github=false,pro
         <button data-source="local" disabled={busy} aria-pressed={!remote} onClick={()=>show(false)}><Icon d={ICONS.folder}/>Local folder</button>
         <button data-source="github" disabled={busy} aria-pressed={remote} onClick={()=>show(true)}><Icon d="M6 7v10M6 7a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M6 22a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M18 7a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M18 7c0 7-12 3-12 10"/>GitHub</button>
       </div>
-      {remote?<GitHub project={project} refresh={refresh} busy={busy} run={run} close={dismiss} error={error} clearError={()=>setError('')}
+      {remote?<GitHub project={project} moved={done} refresh={refresh} busy={busy} run={run} close={dismiss} error={error} clearError={()=>setError('')}
         cloned={async(folder,repo)=>{
           setRemote(false);setCloned(repo);setAgent('');setAcp(false);
           await inspect(folder);
@@ -116,6 +138,27 @@ export function ImportGame({agents,projects,director,done,close,github=false,pro
             <div className="markers">{game.profile.markers.map(m=><code key={m}>{m}</code>)}</div>
           </details>}
         </div>
+        {teamError&&<p role="alert">{teamError}</p>}
+        {parentFolder&&<button className="deck-btn" disabled={busy} onClick={()=>run(()=>inspect(parentFolder))}>Back to repository folder</button>}
+        {!!nested.length&&<div className="team-card">
+          <strong>Games inside this folder</strong>
+          <p>Choose a game to rescan its working directory. No files will change.</p>
+          <div className="team-scroll">{nested.map(r=><button className="team-root" key={r.folder+r.engine} disabled={busy}
+            onClick={()=>run(()=>inspect(path.trim().replace(/[\\/]+$/,'')+(path.includes('\\')?'\\':'/')+(path.includes('\\')?r.folder.replace(/\//g,'\\'):r.folder),parentFolder||path))}>
+              <b>{r.folder} · {r.engine}</b><code>{r.marker}</code></button>)}</div>
+        </div>}
+        {mixed&&<div className="team-card">
+          <strong>Several engines share this folder</strong>
+          <p>Choose the game to work on. Keep other engine files as migration sources. Separate folders give the clearest scope.</p>
+          {roots.map(r=><label key={r.engine} className="inline-option"><input type="radio" name="import-engine" checked={engine===r.engine}
+            disabled={busy} onChange={()=>confirmEngine(r.engine)}/>{r.engine} · {r.marker}</label>)}
+        </div>}
+        {checkout&&<CheckoutSummary checkout={checkout}/>}
+        {checkout?.brief&&(brief?<div className="team-card">
+          <BriefPreview brief={brief} project={existing} checkout={checkout}/>
+          <label className="inline-option"><input type="checkbox" disabled={busy} checked={useBrief} onChange={e=>acceptBrief(e.target.checked)}/>
+            Apply this team brief{mixed?' with my engine choice':''} when opening</label>
+        </div>:<p role="alert">StudioBrief.json is invalid. It will be ignored.</p>)}
         {existing?<p>Already added as <strong>{existing.name}</strong>. Studio will reopen that workspace.</p>:<label>Project name<input disabled={busy} value={name} maxLength={80} onChange={e=>setName(e.target.value)}/></label>}
         <label>Import agent<select disabled={busy} value={agent} onChange={e=>setAgent(e.target.value)}>
           {director&&<option value="director">Director · Fill game details with {director.provider.name}</option>}
@@ -128,7 +171,7 @@ export function ImportGame({agents,projects,director,done,close,github=false,pro
       </>}
       {error&&<div className="deck-error" role="alert">{error}</div>}
       <div className="deck-actions"><button className="deck-btn" disabled={busy} onClick={dismiss}>Cancel</button>
-        <button className="launch" aria-live="polite" disabled={busy||!path.trim()||!!game&&!existing&&!name.trim()} onClick={()=>game?save():run(()=>inspect(path))}>{busy?activity||'Working…':!game?'Scan folder':agent==='director'?'Import & fill details':agent?'Open & review brief':'Open in Director'}</button>
+        <button className="launch" aria-live="polite" disabled={busy||!path.trim()||!!game&&(mixed&&!engine||!existing&&!name.trim())} onClick={()=>game?save():run(()=>inspect(path))}>{busy?activity||'Working…':!game?'Scan folder':agent==='director'?'Import & fill details':agent?'Open & review brief':'Open in Director'}</button>
       </div>
       </>}
     </div>

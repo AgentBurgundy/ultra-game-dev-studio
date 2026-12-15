@@ -3,7 +3,8 @@ import {LocalModel} from './assetpreview';
 import {CopyText} from './CopyText';
 import {call,type Entry} from './game';
 import {Icon,ICONS} from './kit';
-import {motionDraft,motionPacks,motionPath,searchMotion,type MotionCopy,type MotionPack} from './motionLibraryData';
+import {isMotionSource,motionDraft,motionPacks,motionPath,searchMotion,type MotionCopy,type MotionPack} from './motionLibraryData';
+import type {Proposal,RootMode} from './retarget';
 import {Glyph} from './PixelBrand';
 import './motion-library.css';
 
@@ -39,6 +40,10 @@ export function MotionLibrary({projectId,entries,initial='',close,refresh,ask}:P
   const [copies,setCopies]=useState<Record<string,MotionCopy>>({});
   const [busy,setBusy]=useState<Request>();
   const [failed,setFailed]=useState<Request&{message:string}>();
+  const [target,setTarget]=useState(''),[root,setRoot]=useState<RootMode>('in-place');
+  const [rig,setRig]=useState<{path:string;projectId:number;data?:ArrayBuffer;issue?:string}>();
+  const [mapped,setMapped]=useState<{key:string;value:Proposal}>();
+  const targets=entries?.filter(e=>/\.glb$/i.test(e.path)&&!isMotionSource(e.path))??[];
   const results=useMemo(()=>{
     const matches=searchMotion(query,packId?motionPacks.filter(p=>p.id===packId):motionPacks);
     if(!query.trim()){
@@ -53,6 +58,20 @@ export function MotionLibrary({projectId,entries,initial='',close,refresh,ask}:P
   const exists=pack&&entries?.some(e=>e.path===motionPath(pack));
   const active=busy?.id===pack?.id?busy?.action:undefined;
   const problem=failed?.id===pack?.id?failed:undefined;
+  const requestKey=JSON.stringify([projectId,pack?.id,clip?.name,target,root]);
+  const proposal=mapped?.key===requestKey?mapped.value:undefined;
+  const character=rig&&rig.path===target&&rig.projectId===projectId?rig:undefined;
+  useEffect(()=>{
+    let live=true;
+    setRig(undefined);
+    if(projectId&&target&&preview){
+      call<ArrayBuffer>('read_asset',{projectId,path:target}).then(data=>{
+        if(live)setRig({path:target,projectId,data});
+      }).catch(e=>{if(live)setRig({path:target,projectId,issue:String(e)})});
+    }
+    return ()=>{live=false};
+  },[target,projectId,preview]);
+  useEffect(()=>setMapped(undefined),[requestKey]);
   useEffect(()=>{
     const el=dialog.current!;
     el.showModal();
@@ -130,7 +149,10 @@ export function MotionLibrary({projectId,entries,initial='',close,refresh,ask}:P
         <CopyText value={clip.name} label="Copy clip name"/>
       </header>
       <div className="motion-stage">
-        {preview?<LocalModel data={preview} key={pack.id} clipName={clip.name} rig={false}/>:
+        {preview?target?!character?.data?<div role="status" className="motion-placeholder">{character?.issue||'Loading character…'}</div>:
+          <LocalModel data={character.data} key={requestKey} clipName={clip.name} rig={false}
+            projection={{source:preview,root,path:target,ready:value=>setMapped({key:requestKey,value})}}/>:
+          <LocalModel data={preview} key={pack.id} clipName={clip.name} rig={false}/>:
           <div className="motion-placeholder">
             <RunCycle/>
             <button disabled={!!busy} className="launch motion-preview-btn" onClick={()=>fetchPack('preview')}>
@@ -140,6 +162,25 @@ export function MotionLibrary({projectId,entries,initial='',close,refresh,ask}:P
           </div>}
       </div>
       <footer className="motion-footer">
+        {preview&&projectId&&(targets.length>0||target)&&<div className="motion-target">
+          <label>Preview on
+            <select aria-label="Target rig" value={target} onChange={e=>setTarget(e.target.value)}>
+              <option value="">Source rig</option>
+              {targets.map(e=><option key={e.path} value={e.path}>{e.path}</option>)}
+            </select>
+          </label>
+          {target&&<label>Root motion
+            <select value={root} onChange={e=>setRoot(e.target.value as RootMode)}>
+              <option value="in-place">In place</option><option value="travel">Keep travel</option>
+            </select>
+          </label>}
+          {proposal&&<details>
+            <summary>{proposal.links.length} mapped joints · {proposal.unmapped.length} unmatched · {proposal.scale.toFixed(2)}× travel</summary>
+            <p>Local rest-pose preview. Check contacts and rotations in the engine.</p>
+            {proposal.links.map(([a,b])=><code key={a}>{a} → {b}</code>)}
+            {proposal.unmapped.length>0&&<p>Unmatched · {proposal.unmapped.join(', ')}</p>}
+          </details>}
+        </div>}
         <div className="motion-pack">
           <div><strong>{pack.name}</strong> <span>{pack.license}</span></div>
           <div title={pack.source}>{pack.author} <CopyText value={pack.source} label="Copy source URL"/></div>
@@ -152,7 +193,7 @@ export function MotionLibrary({projectId,entries,initial='',close,refresh,ask}:P
         <div className="motion-actions">
           {!projectId?<span>Choose a project folder in Director to add a pack. You can preview clips here anytime.</span>:
             saved?<><span title={saved.manifest}>{saved.reused?'Already in this project.':'Saved with the license.'} Review the retargeting request in Director before sending.</span>
-              <button className="deck-btn motion-draft" onClick={()=>{dismiss();ask(motionDraft(pack,clip.name,saved.path))}}>
+              <button className="deck-btn motion-draft" disabled={!!(preview&&target&&!proposal)} onClick={()=>{dismiss();ask(motionDraft(pack,clip.name,saved.path,proposal))}}>
                 <Glyph name="director"/>Draft retarget request
               </button></>:
             <><span>{exists?'This pack is in your project. Verify it before retargeting a clip.':'Add the source GLB and license to your project. Retarget the clips to use them on your character.'}</span>

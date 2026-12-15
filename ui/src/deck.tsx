@@ -11,11 +11,13 @@ import {DirectorPlan,ChangeReview} from './director';
 import {ActivityDetails} from './AgentActivity';
 import {jobWarning} from './activity';
 import {NativeChecks,QualityReview} from './QualityReview';
+import {withAccessChecks} from './qaAccess';
 import type {Draft} from './game';
 import {useEffect, useRef, useState, type CSSProperties} from 'react';
 import {Icon, ICONS, usd} from './kit';
 import {Markdown} from './markdown';
 import {PermCard} from './panels';
+import {WorkerApprovalButton} from './WorkerApprovals';
 import {Portrait} from './pixel';
 import {cinematicIds} from './cinematicRoles';
 import {ROLES, ENGINES, advisory, suggest, compileBrief, roleOf, isActive, type Profile, type Job, type Spec} from './specialists';
@@ -74,9 +76,13 @@ export function useBoard(pid:number|null, onDone:()=>void) {
    const handle=setTimeout(refresh,550);
    return ()=>clearTimeout(handle);
  },[jobs,pid,error]);
- const launch=async(spec:Spec,isolate=false,autoReview=false,trial?:TrialRef)=>{
+ const launch=async(spec:Spec,isolate=false,autoReview=false,trial?:TrialRef,buildId?:number,buildSlot?:number)=>{
+    if(!trial&&spec.role==='review'&&spec.qa?.access===undefined)
+      spec=withAccessChecks(spec,getDetails(spec.project_id).planning?.access);
     const budget=Number(localStorage.getItem('budget-'+spec.project_id)||0);
-    const job:Job=await invoke('start_job',{spec,isolate,budget,autoReview,trial});
+    if(!Number.isFinite(budget)||budget<0)throw Error('Fix the specialist spend limit in Game brief before launching a worker.');
+    const conservative=budget>0&&localStorage.getItem('budget-queue-'+spec.project_id)==='on';
+    const job:Job=await invoke('start_job',{spec,isolate,budget,autoReview,trial,buildId,buildSlot,conservative});
     if(activeProject.current!==pid)return job;
     ++seq.current;
     setJobs(old=>{const list=[job,...old.filter(x=>x.id!==job.id)];prev.current=list;return list;});
@@ -171,11 +177,13 @@ function Roster({project,running,compose}:{project:Project|null;running:Job[];co
  </section>;
 }
 
-export function Deck({builds,art,incoming,consumed,git,refresh,openImport,project,idea=0,agents,board,open,models}:Props){
+export function Deck({builds,art,incoming,consumed,git,refresh,openImport,project,idea=0,agents,board,open,models,target}:Props&{target?:string}){
  const {rows,running,profile,command}=board;
  const [sheet,setSheet]=useState<Sheet|null>(null);
  useEffect(()=>{if(incoming){setSheet({kind:'task',draft:incoming});consumed()}},[incoming]);
  const [budget,setBudget]=useState(()=>localStorage.getItem('budget-'+project?.id)??'');
+ const [conservative,setConservative]=useState(()=>localStorage.getItem('budget-queue-'+project?.id)==='on');
+ const invalidBudget=Number(budget)<0||!Number.isFinite(Number(budget));
  const [filter,setFilter]=useState('All');
  const tasks=useRef<HTMLHeadingElement>(null);
  const [rawNotes,setNotes]=useState(()=>localStorage.getItem('direction-'+project?.id)??'');
@@ -198,6 +206,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
    if(starting)return;
    if(sheet?.kind==='brief'){
      setBudget(localStorage.getItem('budget-'+project?.id)??'');
+     setConservative(localStorage.getItem('budget-queue-'+project?.id)==='on');
      setNotes(localStorage.getItem('direction-'+project?.id)??'');
      setEngine(localStorage.getItem('engine-'+project?.id)??'Auto');
    }
@@ -214,6 +223,14 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
    board.setError('');setSheet({kind:'task',draft});
  }
  function inspect(id:number){setSheet({kind:'result',id});}
+ const requested=useRef<string>();
+ useEffect(()=>{
+   if(!target?.startsWith('task:')||target===requested.current)return;
+   const id=Number(target.split(':')[1]);
+   if(!rows.some(j=>j.id===id&&j.spec.project_id===project?.id))return;
+   requested.current=target;
+   inspect(id);
+ },[project?.id,rows,target]);
  const waiting=running.find(j=>j.approvals.length>0);
  const warning=board.error&&<button className="deck-error" onClick={()=>{board.setError('');void board.refresh()}}>{board.error} ×</button>;
  return <div className="deck">
@@ -257,10 +274,19 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
        <label>Engine<EngineSelect value={engine} change={setEngine} profile={profile}/></label>
        {direction({...details,notes:''})&&<p style={{whiteSpace:'pre-wrap'}}>{direction({...details,notes:''})}</p>}
        <label>Creative notes and constraints<textarea rows={7} maxLength={1800} placeholder="Core loop, target devices, art direction, frame budget, design rules…" value={rawNotes} onChange={e=>setNotes(e.target.value)}/></label>
-       <label>Specialist spend limit in USD<input type="number" min="0" step="0.1" value={budget} onChange={e=>setBudget(e.target.value)} placeholder="No limit"/></label>
-       <p>Blocks new specialist launches once recorded estimates reach the limit or a turn is unpriced. In-flight tasks can exceed it. Leave blank to disable.</p>
+       <label>Specialist spend limit in USD<input type="number" min="0" step="any" value={budget} aria-invalid={invalidBudget}
+         onChange={e=>setBudget(e.target.value)} placeholder="No limit"/></label>
+       {invalidBudget&&<p role="alert">Use a positive amount or clear the field.</p>}
+       <p>Studio pauses new launches when project estimates reach the limit, a usage report is missing or a price is unknown. Running work can exceed the limit. Leave blank or use zero to disable.</p>
+       <label className="budget-queue"><input type="checkbox" disabled={!(Number(budget)>0)} checked={Number(budget)>0&&conservative}
+         onChange={e=>setConservative(e.target.checked)}/>Queue build workers one at a time at 80% of the limit</label>
+       <p>With the queue on, build assignments wait for active workers to finish. Retry standalone tasks and trials manually. Check Usage and cost for pending work.</p>
        <p>Detected files and folders</p><div className="markers">{profile.markers.length?profile.markers.map(f=><code key={f}>{f}</code>):'No known project markers yet'}</div>
-       <div className="deck-actions"><button className="launch" onClick={()=>{localStorage.setItem('budget-'+project?.id,budget);saveDetails(project!.id,{...getDetails(project!.id),notes:rawNotes});saveEngine(project!.id,engine);close()}}>Save brief</button></div>
+       <div className="deck-actions"><button className="launch" disabled={invalidBudget} onClick={()=>{
+         localStorage.setItem('budget-'+project?.id,budget);
+         localStorage.setItem('budget-queue-'+project?.id,Number(budget)>0&&conservative?'on':'off');
+         saveDetails(project!.id,{...getDetails(project!.id),notes:rawNotes});saveEngine(project!.id,engine);close()
+       }}>Save brief</button></div>
      </div>}
      {sheet?.kind==='task'&&project&&<LaunchForm git={git} initial={sheet.draft} {...{project,agents,profile,notes,models,rows,starting}} engine={actual}
        launch={async (s,isolate)=>{if(starting)return;setStarting(true);try{
@@ -278,6 +304,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
        {!planning&&<><div className="job-meta">{pill(selected)} <span>{selected.approvals.length?'Waiting for your decision':isActive(selected)?'Working on the assignment':selected.status==='review'?'Agent report below':selected.activity}</span></div>
        <h3>{taskTitle(selected)}</h3></>}
        {selected.warnings.map(w=><p className="advisory" key={w}>{jobWarning(w)}</p>)}
+       {!planning&&!!selected.approvals.length&&<WorkerApprovalButton/>}
        {!planning&&selected.approvals.map(p=><PermCard key={p.requestId} perm={p} onRespond={(requestId,optionId)=>void command('answer_job',selected.id,{requestId,optionId})}/>)}
        {!planning&&isActive(selected)&&<button className="stop" onClick={()=>void command('cancel_job',selected.id)}>Stop task</button>}
        {selected.tree&&<ChangeReview key={'patch'+selected.id} job={selected} refresh={()=>{void board.refresh();refresh()}}/>}
@@ -287,7 +314,9 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
          {selected.reply&&<div className="deck-reply">{selected.spec.role==='review'&&<b>Playtester report</b>}<Markdown text={selected.spec.role==='import'?parseReply(selected.reply).text:selected.reply}/></div>}
          {!!selected.progress?.updated&&<details><summary>Activity history</summary><ActivityDetails key={selected.id} job={selected}/></details>}
        </>}
-       {selected.outcome&&<p>{selected.outcome.model} · {selected.outcome.input_tokens.toLocaleString()} in / {selected.outcome.output_tokens.toLocaleString()} out · {selected.outcome.cost_usd===null?'Unpriced':usd(selected.outcome.cost_usd)+' est.'}</p>}
+       {selected.outcome&&<p>{selected.outcome.model} · {selected.outcome.missing_usage?'Usage unavailable':<>
+         {selected.outcome.input_tokens.toLocaleString()} in / {selected.outcome.output_tokens.toLocaleString()} out · {selected.outcome.cost_usd===null?'Unpriced':usd(selected.outcome.cost_usd)+' est.'}
+       </>}</p>}
        <details><summary>Sent prompt</summary><pre>{selected.spec.prompt}</pre></details>
        {!planning&&!isActive(selected)&&<div className="deck-actions">
          <button className="deck-btn" onClick={()=>compose(selected.spec)}>Run again…</button>

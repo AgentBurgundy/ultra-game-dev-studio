@@ -3,6 +3,10 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {call} from './game';
+import {SpriteAtlas} from './SpriteAtlas';
+import {WeightInspector,type RigView} from './WeightInspector';
+import {proposeMotion,type Projection} from './retarget';
+import {modelIssue} from './modelQuality';
 
 type AssetProps={projectId:number;path:string;mode:'3d'|'rig'|'sprite'};
 export function AssetPreview({projectId,path,mode}:AssetProps){
@@ -16,56 +20,7 @@ export function AssetPreview({projectId,path,mode}:AssetProps){
  },[projectId,path]);
  if(error)return <p className="deck-error">{error}</p>;
  if(!data)return <div className="previewloading">Loading local asset…</div>;
- return mode==='sprite'?<ImageSheet data={data}/>:<LocalModel data={data} rig={mode==='rig'}/>;
-}
-
-function ImageSheet({data}:{data:ArrayBuffer}){
- const canvas=useRef<HTMLCanvasElement>(null);
- const [cols,setCols]=useState(1),[rows,setRows]=useState(1),[fps,setFps]=useState(8);
- const [play,setPlay]=useState(true);
- const [size,setSize]=useState('');
- const [cell,setCell]=useState(0);
- const [light,setLight]=useState(false);
- const [row,setRow]=useState(-1);
- const frame=useRef(0);
- useEffect(()=>{
-   const image=new Image(),url=URL.createObjectURL(new Blob([data]));
-   let timer=0;
-   image.onerror=()=>setSize('Unsupported image');
-   image.onload=()=>{
-     if(image.width%cols||image.height%rows){
-       setSize('Grid does not divide '+image.width+' × '+image.height+' evenly.');
-       if(canvas.current)canvas.current.width=0;
-       return;
-     }
-     const w=image.width/cols,h=image.height/rows;
-     const scale=Math.min(1,4096/w,4096/h);
-     const el=canvas.current;if(!el)return;
-     el.width=Math.max(1,w*scale);el.height=Math.max(1,h*scale);
-     const ctx=el.getContext('2d')!;ctx.imageSmoothingEnabled=false;
-     setSize(w+' × '+h+' px per cell · '+(rows*cols)+' frames');
-     const start=row<0?0:row*cols,count=row<0?rows*cols:cols;
-     let n=frame.current>=start&&frame.current<start+count?frame.current:start;
-     const draw=()=>{
-        ctx.clearRect(0,0,el.width,el.height);
-        ctx.drawImage(image,n%cols*w,Math.floor(n/cols)*h,w,h,0,0,el.width,el.height);
-        frame.current=n;setCell(n);n=start+(n+1-start)%count;
-     };
-     draw();if(play&&cols*rows>1)timer=window.setInterval(draw,1000/fps);
-   };
-   image.src=url;
-   return ()=>{image.onload=null;image.onerror=null;URL.revokeObjectURL(url);clearInterval(timer)};
- },[data,cols,rows,play,fps,row,play?-1:cell]);
- return <div className="local-asset"><div className="game-actions">
-  <strong>{size}</strong>
-  {([['Columns',cols,setCols],['Rows',rows,setRows],['FPS',fps,setFps]] as const).map(([label,v,set])=><label key={label}>{label}<input type="number" min="1" max="64" value={v} onChange={e=>{if(label==='Rows')setRow(-1);set(Math.max(1,Math.min(64,Math.floor(Number(e.target.value)))));}}/></label>)}
-  {rows>1&&<select aria-label="Sprite animation row" value={row} onChange={e=>setRow(Number(e.target.value))}>
-    <option value={-1}>All rows</option>{Array.from({length:rows},(_,i)=><option key={i} value={i}>Row {i+1}</option>)}
-  </select>}
-  <button className="deck-btn" onClick={()=>setPlay(!play)}>{play?'Pause':'Play'}</button>
-  <button className="deck-btn" onClick={()=>setLight(!light)}>{light?'Dark backdrop':'Light backdrop'}</button>
-  {rows*cols>1&&<label>Cell {cell+1}<input aria-label="Sprite frame" type="range" min={row<0?0:row*cols} max={(row<0?rows:row+1)*cols-1} value={cell} onChange={e=>{setPlay(false);setCell(frame.current=Number(e.target.value))}}/></label>}
- </div><div className="sheet-view" style={light?{background:'#f2f0ea'}:undefined}><canvas ref={canvas}/></div></div>
+ return mode==='sprite'?<SpriteAtlas key={path} projectId={projectId} path={path} data={data}/>:<LocalModel data={data} rig={mode==='rig'}/>;
 }
 
 function dispose(root:THREE.Object3D){
@@ -81,8 +36,9 @@ function dispose(root:THREE.Object3D){
    mat.dispose();
  }
 }
-export function LocalModel({data,rig,clipName}:{data:ArrayBuffer;rig:boolean;clipName?:string}){
+export function LocalModel({data,rig,clipName,projection}:{data:ArrayBuffer;rig:boolean;clipName?:string;projection?:Projection}){
  const host=useRef<HTMLDivElement>(null);
+ const [rigView,setRigView]=useState<RigView>();
  const [info,setInfo]=useState('Parsing GLB…');
  const [clips,setClips]=useState<{name:string;duration:number}[]>([]);
  const [selected,setClip]=useState(0),[play,setPlay]=useState(true),[wire,setWire]=useState(false);
@@ -96,8 +52,11 @@ export function LocalModel({data,rig,clipName}:{data:ArrayBuffer;rig:boolean;cli
  live.current={clip,play,wire,speed,shade,gridOn,rotate,rig:library?bonesOn:rig};
  const scrub=useRef<HTMLInputElement>(null);
  const jump=useRef<number|null>(null);
+ const previewClip=projection?clipName:undefined;
  useEffect(()=>{
    const el=host.current!;
+   setRigView(undefined);setInfo('Parsing GLB…');setClips([]);
+   delete el.dataset.ready;delete el.dataset.clip;
    let closed=false,cleanup=()=>{};
    const manager=new THREE.LoadingManager();
    manager.setURLModifier(url=>{
@@ -109,6 +68,18 @@ export function LocalModel({data,rig,clipName}:{data:ArrayBuffer;rig:boolean;cli
      if(header.getUint32(0,true)!==0x46546c67||header.getUint32(4,true)!==2)throw Error('Expected a GLB 2.0 file.');
      const gltf=await new GLTFLoader(manager).parseAsync(data,'');
      if(closed){dispose(gltf.scene);return;}
+     cleanup=()=>dispose(gltf.scene);
+     let result;
+     if(projection){
+       const source=await new GLTFLoader(manager).parseAsync(projection.source,'');
+       try{
+         if(closed)return;
+         const take=source.animations.find(c=>c.name===previewClip);
+         if(!take)throw Error('This clip is missing from the pack.');
+         result=proposeMotion(source.scene,gltf.scene,take,projection.path,projection.root);
+         gltf.animations=[result.clip];
+       }finally{dispose(source.scene)}
+     }
      const renderer=new THREE.WebGLRenderer({antialias:true});
      renderer.setPixelRatio(Math.min(devicePixelRatio,2));
      el.appendChild(renderer.domElement);
@@ -128,6 +99,11 @@ export function LocalModel({data,rig,clipName}:{data:ArrayBuffer;rig:boolean;cli
      scene.add(key,fill);
      const grid=new THREE.GridHelper(8,24,0x555369,0x252740);grid.position.y=-size.y*group.scale.y/2;scene.add(grid);
      const cam=new THREE.PerspectiveCamera(40,1,.01,100);cam.position.set(2,1.1,3.3);
+     if(rig&&!library){
+       const multiple=gltf.parser.json.meshes?.some((m:any)=>m.primitives.some((p:any)=>p.attributes.JOINTS_1!=null));
+       const unsupported=multiple?'More than four weights per vertex.':modelIssue(data,'rigging');
+       setRigView({asset,cam,canvas:renderer.domElement,unsupported});
+     }
      const controls=new OrbitControls(cam,renderer.domElement);controls.enableDamping=true;
      const mats=new Set<THREE.MeshStandardMaterial>();
      const joints:THREE.Object3D[]=[];
@@ -202,11 +178,15 @@ export function LocalModel({data,rig,clipName}:{data:ArrayBuffer;rig:boolean;cli
        el.dataset.ready='1';frame=requestAnimationFrame(draw);
      }
      frame=requestAnimationFrame(draw);
-     cleanup=()=>{cancelAnimationFrame(frame);ro.disconnect();controls.dispose();mixer.stopAllAction();mixer.uncacheRoot(asset);dispose(scene);silhouette.dispose();renderer.dispose();renderer.domElement.remove()};
+     cleanup=()=>{cancelAnimationFrame(frame);ro.disconnect();controls.dispose();mixer.stopAllAction();mixer.uncacheRoot(asset);dispose(scene);silhouette.dispose();renderer.dispose();renderer.forceContextLoss();renderer.domElement.remove()};
+     if(result)projection!.ready(result.proposal);
    }
-   load().catch(e=>{if(!closed)setInfo(String(e))});
+   load().catch(e=>{
+     if(closed)return;
+     cleanup();cleanup=()=>{};setRigView(undefined);setInfo(String(e));
+   });
    return ()=>{closed=true;cleanup()};
- },[data,library]);
+ },[data,library,rig,projection?.source,projection?.root,projection?.path,previewClip]);
  function step(direction:number){
    setPlay(false);
    jump.current=Math.min(1,Math.max(0,(jump.current??Number(scrub.current?.value||0))+direction/(30*(clips[clip]?.duration||1))));
@@ -232,6 +212,7 @@ export function LocalModel({data,rig,clipName}:{data:ArrayBuffer;rig:boolean;cli
     <button className="deck-btn" aria-label="Advance one thirtieth of a second" onClick={()=>step(1)}>+1/30 s</button></>}
     <output ref={clock} aria-live="off"/>
     <input ref={scrub} type="range" min="0" max="1" step=".001" defaultValue={0} aria-label="Animation time" onInput={e=>{setPlay(false);jump.current=Number(e.currentTarget.value)}}/></>}
+    {!library&&rig&&rigView&&<WeightInspector key={rigView.asset.uuid} view={rigView} flat={shade==='Silhouette'}/>}
    </div>
    <div ref={host} className="model-view"/>
  </div>

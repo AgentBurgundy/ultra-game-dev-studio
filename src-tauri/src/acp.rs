@@ -15,7 +15,10 @@ mod provider_history;
 pub use provider_history::provider_history_entry;
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
-type PermPending = Arc<Mutex<HashMap<u64, oneshot::Sender<String>>>>;
+// The worker event sink can answer immediately while holding its job lock.
+// Only touch this table for insert/remove/clear. Never hold it across I/O,
+// an await or a call to the event sink.
+type PermPending = Arc<std::sync::Mutex<HashMap<u64, oneshot::Sender<String>>>>;
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -297,6 +300,8 @@ mod tests {
 #[derive(Serialize, Clone, Debug)]
 pub struct ConnectInfo {
     pub studio_tools: bool,
+    pub image_input: Option<bool>,
+    pub image_generation: Option<bool>,
     pub agent: String,
     pub session_id: String,
     pub agent_info: Value,
@@ -318,6 +323,8 @@ pub struct PromptOutcome {
     pub cache_write_tokens: i64,
     pub cost_usd: Option<f64>,
     pub priced: bool,
+    #[serde(default)]
+    pub missing_usage: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -346,6 +353,7 @@ impl PermissionPolicy {
 }
 
 struct Conn {
+    provider_endpoint: Option<String>,
     studio: Option<crate::director_mcp::Bridge>,
     pinned_models: Option<Vec<String>>,
     child: tokio::process::Child,
@@ -386,16 +394,24 @@ impl Default for PermissionPolicy {
     }
 }
 
+fn reported_tokens(v: &Value, keys: &[&str]) -> Option<i64> {
+    keys.iter().find_map(|key| {
+        let count = v.get(*key)?.as_f64()?;
+        (count >= 0.0 && count < i64::MAX as f64 && count.fract() == 0.0).then_some(count as i64)
+    })
+}
+
 fn num(v: &Value, keys: &[&str]) -> i64 {
-    for k in keys {
-        if let Some(x) = v.get(*k).and_then(|x| x.as_i64()) {
-            return x;
-        }
-        if let Some(x) = v.get(*k).and_then(|x| x.as_f64()) {
-            return x as i64;
-        }
-    }
-    0
+    reported_tokens(v,keys).unwrap_or(0)
+}
+
+#[test]
+fn reported_token_zero_is_distinct_from_absent_or_invalid_usage() {
+    let keys=&["inputTokens","input_tokens"];
+    assert_eq!(reported_tokens(&json!(null),keys),None);
+    assert_eq!(reported_tokens(&json!({"inputTokens":-1}),keys),None);
+    assert_eq!(reported_tokens(&json!({"inputTokens":"unavailable"}),keys),None);
+    assert_eq!(reported_tokens(&json!({"input_tokens":0}),keys),Some(0));
 }
 
 fn permission_reply(id: u64, chosen: Option<String>) -> Value {
@@ -594,9 +610,18 @@ impl AcpManager {
     }
 
     pub async fn connect_specialist(&self,store:&Store,sink:Arc<dyn EventSink>,opts:ConnectOptions,unreal:Option<crate::unreal::background::Request>)->Result<ConnectInfo,String>{
-        let server=if opts.agent_id=="ollama" {
+        let mut server=if opts.agent_id=="ollama" {
             Some(store.ollama()?.ok_or("Add your Ollama server in AI providers first.")?)
         }else{None};
+        crate::provider_policy::check(store,opts.project_id,&opts.agent_id,server.as_ref().map(|s|s.url.as_str()))?;
+        // OpenCode reflects the configured Ollama model list. Refresh it
+        // from the approved endpoint before any real project session.
+        if let Some(saved)=&server {
+            if opts.project_id>0 && opts.command_override.is_none() && std::env::var_os("UGDS_AGENT_CMD").is_none_or(|s|s.is_empty()) {
+                server=Some(crate::ollama::Server::discover(&saved.url).await?);
+                crate::provider_policy::check(store,opts.project_id,&opts.agent_id,server.as_ref().map(|s|s.url.as_str()))?;
+            }
+        }
         self.connect_inner(sink,opts,server,unreal).await
     }
 
@@ -698,7 +723,7 @@ impl AcpManager {
                                     // reader keeps draining stdout and can still
                                     // notice the agent dying while a card is open.
                                     let (tx, rx) = oneshot::channel::<String>();
-                                    perm_pending.lock().await.insert(id, tx);
+                                    perm_pending.lock().unwrap().insert(id, tx);
                                     sink_reader.emit(
                                         "acp://permission",
                                         json!({ "requestId": id, "params": msg.get("params") }),
@@ -750,6 +775,7 @@ impl AcpManager {
         });
 
         let mut conn = Conn {
+            provider_endpoint:server.as_ref().map(|s|s.url.clone()),
             editor:None,
             pinned_models:None,
             studio:None,
@@ -868,7 +894,17 @@ impl AcpManager {
             opts.model=Some(pin_models(&mut models,server.as_ref(),opts.model.as_deref(),conn.model.as_deref())?);
             model_hints.retain(|id,_|models.contains(id));
             conn.pinned_models=Some(models.clone());
-        }else if let Some(m)=&conn.model { if !models.contains(m) {models.push(m.clone());} }
+        }else if models.is_empty() && sess.pointer("/models/availableModels").is_none()
+            && model_setting(&settings).is_none_or(|s|s.get("options").is_none()){
+            // A provider may expose only its fixed model. A retired selection
+            // must never be added back into a real advertised catalog.
+            if let Some(m)=&conn.model {models.push(m.clone());}
+        }
+        if let Some(selected)=opts.model.as_ref().or(conn.model.as_ref()){
+            if !models.contains(selected){
+                return Err(format!("{} did not offer “{selected}” for this session. Refresh AI providers and choose a replacement in Team models.",opts.agent_id));
+            }
+        }
         let supports = |id: &str| settings.as_array().is_some_and(|a| a.iter().any(|x| x["id"] == id));
         let mode_key = if supports("permissionMode") { "permissionMode" } else if supports("mode") { "mode" } else { "permissionMode" };
         let effort_key = ["thinkingEffort", "effort", "reasoning_effort", "thought_level"]
@@ -1014,6 +1050,10 @@ impl AcpManager {
         }
         Ok(ConnectInfo {
             studio_tools:conn.studio.is_some(),
+            image_input:conn.prompt_caps["image"].as_bool(),
+            // Reading a user image says nothing about output tools. Only
+            // report a generation capability when advertised separately.
+            image_generation:init.pointer("/agentCapabilities/imageGeneration").and_then(Value::as_bool),
             agent: opts.agent_id.clone(),
             session_id: conn.client_session_id.clone(),
             agent_info: conn.agent_info.clone(),
@@ -1050,13 +1090,24 @@ impl AcpManager {
     }
 
     pub async fn respond_permission(&self, request_id: u64, option_id: String) -> Result<(), String> {
+        self.respond_permission_now(request_id, option_id)
+    }
+
+    pub(crate) fn respond_permission_now(&self, request_id: u64, option_id: String) -> Result<(), String> {
         let tx = self
             .perm_pending
             .lock()
-            .await
+            .unwrap()
             .remove(&request_id)
             .ok_or("no such pending permission request")?;
         tx.send(option_id).map_err(|_| "permission waiter gone".to_string())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_permission(&self, id:u64) -> oneshot::Receiver<String> {
+        let (tx,rx)=oneshot::channel();
+        assert!(self.perm_pending.lock().unwrap().insert(id,tx).is_none());
+        rx
     }
 
     pub async fn set_config(&self, config_id: &str, value: &str) -> Result<Vec<String>, String> {
@@ -1112,6 +1163,11 @@ impl AcpManager {
 
     pub async fn prompt_files(&self,text:&str,store:&Store,pricing:&Pricing,expected:Option<(i64,&str)>,
         files:Vec<crate::media::File>,project_files:bool) -> Result<PromptOutcome,String> {
+        self.prompt_files_attributed(text,store,pricing,expected,files,project_files,None).await
+    }
+
+    pub(crate) async fn prompt_files_attributed(&self,text:&str,store:&Store,pricing:&Pricing,expected:Option<(i64,&str)>,
+        files:Vec<crate::media::File>,project_files:bool, job_id:Option<i64>) -> Result<PromptOutcome,String> {
         let mut guard = self.conn.lock().await;
         let conn = guard.as_mut().ok_or("not connected")?;
         if expected.is_some_and(|(id,sid)|id!=conn.project_id || sid!=conn.client_session_id){
@@ -1124,6 +1180,7 @@ impl AcpManager {
         let session_id = conn.session_id.clone();
         let (project_id, agent, selected) = (conn.project_id, conn.agent_id.clone(), conn.model.clone());
         let prompt=crate::media::blocks(text,files,&conn.prompt_caps,project_files)?;
+        crate::provider_policy::check(store,project_id,&agent,conn.provider_endpoint.as_deref())?;
         let rx = Self::begin(conn, "session/prompt",
             json!({ "sessionId": session_id, "prompt": prompt })).await?;
         drop(guard);
@@ -1133,8 +1190,11 @@ impl AcpManager {
         let res = Self::decode("session/prompt", reply)?;
 
         let usage = res.get("usage").cloned().unwrap_or(Value::Null);
-        let input = num(&usage, &["inputTokens", "input_tokens"]);
-        let output = num(&usage, &["outputTokens", "output_tokens"]);
+        let input = reported_tokens(&usage, &["inputTokens", "input_tokens"]);
+        let output = reported_tokens(&usage, &["outputTokens", "output_tokens"]);
+        let missing_usage = input.is_none() || output.is_none()
+            || res.pointer("/_meta/minimax-code~1turn/usageIncomplete").and_then(Value::as_bool)==Some(true);
+        let (input,output) = (input.unwrap_or(0),output.unwrap_or(0));
         let cache_read = num(
             &usage,
             &["cachedReadTokens", "cacheReadTokens", "cache_read_input_tokens", "cached_input_tokens"],
@@ -1162,7 +1222,7 @@ impl AcpManager {
             .or(selected)
             .unwrap_or_else(|| "unknown".to_string());
 
-        let cost = pricing.estimate(&model, input, output, cache_read, w5, w1h);
+        let cost = if missing_usage { None } else { pricing.estimate(&model, input, output, cache_read, w5, w1h) };
 
         let record = UsageRecord {
             project_id,
@@ -1176,7 +1236,7 @@ impl AcpManager {
             cost_usd: cost,
             raw: usage.to_string(),
         };
-        store.record_usage(&record)?;
+        store.record_turn(&record, job_id, missing_usage)?;
 
         Ok(PromptOutcome {
             stop_reason: res
@@ -1191,6 +1251,7 @@ impl AcpManager {
             cache_write_tokens: w5 + w1h,
             cost_usd: cost,
             priced: cost.is_some(),
+            missing_usage,
         })
     }
 
@@ -1199,7 +1260,7 @@ impl AcpManager {
     }
     pub async fn disconnect(&self) -> Result<(), String> {
         let mut guard = self.conn.lock().await;
-        self.perm_pending.lock().await.clear();
+        self.perm_pending.lock().unwrap().clear();
         if let Some(mut conn) = guard.take() {
             if conn.in_turn.load(Ordering::SeqCst) {
                 let stop = json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":conn.session_id}});

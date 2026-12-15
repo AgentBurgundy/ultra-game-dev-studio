@@ -1,0 +1,13 @@
+.build-card .build-checkpoint{margin:8px 0;padding:9px 11px;background:#161521;border:1px solid #403854;border-radius:9px;font-size:13px;overflow-wrap:anywhere}
+.build-checkpoint summary{cursor:pointer;color:#d5bdff;font-weight:600}
+.build-checkpoint p{margin:9px 0;font-size:13px}
+.build-checkpoint small{display:block;color:#c4bfd8;font-size:12px}
+.build-checkpoint .undo-file-list{margin:12px 0;max-height:235px;overflow:auto}
+.build-checkpoint .undo-file{display:grid;grid-template-columns:20px minmax(0,1fr);align-items:center;gap:5px;border-bottom:1px solid #332d43;padding:3px 0}
+.build-checkpoint .undo-file input{width:16px;height:16px;accent-color:#c0a0ed}
+.build-checkpoint .undo-file button{white-space:normal;text-align:left;background:transparent;border:none;cursor:pointer;padding:6px;font-size:12px;color:#f3edff;overflow-wrap:anywhere}
+.build-checkpoint .undo-file button:hover{background:#2e293d}
+.undo-preview>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:8px}
+.undo-preview :is(img,audio){display:block;width:100%;max-height:200px;object-fit:contain;margin-top:6px}
+.build-checkpoint .undo-preview pre{color:#e4e1ed;background:#0c0b12;padding:8px;white-space:pre;overflow:auto;max-height:170px;font-size:12px}
+.build-checkpoint .undo-controls{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:8px}

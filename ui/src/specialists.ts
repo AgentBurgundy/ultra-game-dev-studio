@@ -9,14 +9,16 @@ import {animatorRule,motionPlayback} from './motionDirection.ts';
 import {conceptDirection,conceptLimit,subjectNames} from './conceptArt.ts';
 
 export type Profile = {engine:string;markers:string[];checks:string[]};
-export type Spec = {inputs?:string[]; project_id:number; role:string; agent:string; model:string|null; effort:string; goal:string; prompt:string; scope:string; engine:string; unreal_batch?:'integration'|'prepare'};
-export type Job = {evidence?:string[];tree?:string;applied?:boolean;id:number;spec:Spec;started:number;ended:number|null;status:string;activity:string;reply:string;warnings:string[];models:string[];session_model?:string|null;model_hints?:Record<string,string>;auto_review?:boolean;
+export type Spec = {qa?:import('./quality').QaContract; inputs?:string[]; project_id:number; role:string; agent:string; model:string|null; effort:string; goal:string; prompt:string; scope:string; engine:string; unreal_batch?:'integration'|'prepare'};
+export type Job = {evidence?:string[];tree?:string;applied?:boolean;id:number;spec:Spec;started:number;ended:number|null;status:string;activity:string;reply:string;reply_start?:number;warnings:string[];models:string[];session_model?:string|null;model_hints?:Record<string,string>;auto_review?:boolean;
   native_checks?:{check:string;status:'Passed'|'Failed'|'Skipped';detail:string}[];
+  evidence_meta?:{path:string;task:number;sha256:string;width:number;height:number}[];
   progress?:import('./activity').Progress;
-  approvals:{requestId:number;params:any}[];outcome:{model:string;input_tokens:number;output_tokens:number;cost_usd:number|null}|null};
+  approvals:{requestId:number;params:any}[];outcome:{missing_usage?:boolean;model:string;input_tokens:number;output_tokens:number;cost_usd:number|null}|null};
 
-export const ENGINES = ['Auto', 'Roblox', 'Unity', 'Unreal', 'three.js'];
+export const ENGINES = ['Auto', 'Roblox', 'Unity', 'Unreal', 'three.js', 'Godot'];
 const guidelines:Record<string,string> = {
+  'Godot':'Experimental Godot 4 project. Preserve the root project.godot, main scene, GDScript and input map. Keep .godot caches and export credentials out of scope. Use the project’s existing export presets. Report source replay and exported player replay separately.',
   'Unreal':'Keep the .uproject EngineAssociation. Inspect enabled plugins and DefaultEngine.ini. Preserve asset references. Use Unreal APIs for .uasset and .umap, never edit binary packages as text. Keep generated files out of source.',
   'Auto':'Identify the existing engine and conventions from manifests before proposing changes. For a blank project state necessary assumptions.',
   'Roblox':'Use typed Luau and the existing service layout. Respect Rojo mappings or Script Sync, never both on one path. Server owns rewards and outcomes. Validate remote payloads and rate limits. Only use a Studio tool if actually connected and authorized for the right place. Never start sync or publish by default.',
@@ -28,10 +30,13 @@ export const ROLES = [
   {id:'orchestrator', name:'Director', hint:'Plan & delegate', color:'#ba9bff', effort:'high', example:'Design a two-player rooftop delivery race with a 60-second round.',
     rule:`Inspect the actual project read-only. Plan the smallest complete slice that proves the requested experience. Choose one distinctive player decision, the immediate response, a consequence and a fast retry. Preserve working systems. Plan only what this request needs. For an isolated fix, art task or review, skip unrelated production.
 Return only one JSON object in this shape. Replace the descriptions with specifics for this game.
-{"details":{},"slice":{"moment":"player action, meaningful choice, payoff and recovery","style":"camera, silhouette, palette and cue that draws the eye","contract":"entry file, owner of state, shared units, named events with payloads, asset paths and interfaces","playtest":"starting state, exact inputs, visible outcome, failure and retry"},"tasks":[{"role":"code","summary":"Make the landing respond to a well-timed jump.","goal":"specific input files, deliverable, consumer and observable pass criterion","scope":"src/movement","dependsOn":[]}]}
-Alongside slice and tasks, include a top-level "details" object. Fill the game sidebar with concise strings for title, genre, platform, pitch (hook), loop, progression, art and notes. Capture supported design decisions, including confirmed changes from the current request. Keep unchanged decisions. Leave unknowns out. Exclude task status, commands and build reports.
-Use one short sentence per slice field, up to 600 characters. Omit irrelevant fields. Resolve shared decisions once so parallel tasks agree. Reuse names and conventions on disk. Distinguish assumptions from observations.
-Use 1-20 tasks in dependency order. Each goal must stand alone and stay within 2500 characters. Give each a distinct plain-language summary under 100 characters about the player-visible result. Keep paths and tools in the goal. Use narrow project-relative write scopes (comma-separated paths without wildcards, at most 1500 UTF-8 bytes per scope), separate files for independent tasks, and dependsOn with earlier one-based task numbers only. Use [] for independent work.
+{"details":{},"delivery":"game","slice":{"moment":"player choice, stakes and recovery","style":"camera, silhouette, palette and focal point","contract":"entry file, owner of state, units, named events with payloads, asset paths and interfaces","playtest":"starting state, exact inputs, visible outcome, failure and retry","beats":[{"trigger":"input or state transition","response":"coordinated player-visible response","check":"what a tester can see or measure"}]},"tasks":[{"role":"code","summary":"Player-visible result","goal":"specific input files, deliverable, consumer and observable pass criterion","scope":"project-relative path","dependsOn":[]}]}
+Choose delivery "game" for a new game with display, audio and accessibility settings, "update" for a playable revision, "component" for isolated work or "review" for testing. Respect exclusions.
+In the top-level "details" object use concise strings for title, genre, platform, pitch (hook), loop, progression, art and notes. Preserve decisions unless changed. Omit unknowns, commands and reports.
+Use up to 600 characters per slice field. Follow project conventions and flag assumptions.
+For playable work, give 2–4 beats of one signature moment, max 180 characters per value. Contrast the opportunity, payoff and miss. Key motion, camera, sound or UI to the actual simulation event. Specify what stays quiet. Vary one thing that could change a player's choice. Omit beats for unrelated tasks.
+Use 1-20 tasks. Give each a distinct player-visible summary under 100 characters and a self-contained goal up to 2500 characters with paths and tools. Use narrow project-relative scopes (comma-separated paths, no wildcards, 1500 UTF-8 bytes max). dependsOn lists earlier one-based task numbers. Independent tasks use [] and separate files.
+Use optional reads to list up to 16 required existing files or Git submodules by exact project-relative path. Keep them in the goal too.
 For a new visual game begin with image-generated reference art unless the developer excluded art. Use one concept task with a "subjects" array of up to ${conceptLimit} short, distinct names such as ["Courier","Market guard","Rooftop market"]. List only actual game subjects. Each gets a separate image. Describe poses and views in the goal. For a playable build include gameplay and a HUD unless explicitly excluded, then one final code task whose goal starts with Integrate and owns the real entry point. Finish with a review task with empty scope to test that build. For art alone omit gameplay and review. Standalone concept work uses only concept. Testing alone uses only review.
 Allowed role IDs: code, world, model-3d, character-3d, environment-3d, rigging, animation, technical-art, materials, audio, textures, shaders, post-process, netcode, interface, performance, economy, branding, concept, review. Use character-3d for a standalone player, environment-3d for modular scenery and model-3d for props or enemies. Respect the order of model, rig, clips and runtime. Use textures for 2D art only, interface for working UI, shaders for effects, post-process for final image treatment, branding for covers and icons in Branding. Studio dispatches the tasks. Do not launch agents yourself or ask the developer to locate code.`},
   {id:'code',name:'Gameplay',hint:'Mechanics & systems',color:'#6bd5ff',effort:'medium',example:'Add a forgiving jump buffer and coyote time without changing jump height.',
@@ -196,7 +201,7 @@ export function sliceDetails(reply:string) {
 // many files. Never truncate that list or silently broaden the write scope.
 const scopeBytes=1500;
 const encoder=new TextEncoder();
-type PlanTask={role:string;goal:string;scope:string;dependsOn:number[];summary?:string;subjects?:string[]};
+type PlanTask={role:string;goal:string;scope:string;dependsOn:number[];summary?:string;subjects?:string[];reads?:string[]};
 function readPlan(reply:string):PlanTask[]|string{
   try {
     const plan=planObject(reply);
@@ -213,10 +218,15 @@ function readPlan(reply:string):PlanTask[]|string{
       if(encoder.encode(task.scope).length>scopeBytes)return step+' exceeds the 1,500-byte file list limit. Ask the Director to split that task.';
       const deps=task.dependsOn??[];
       if(!Array.isArray(deps)||deps.length>19||!deps.every(n=>Number.isInteger(n)&&n>0&&n<=parsed.length))return step+' must depend only on earlier steps.';
+      const reads=task.reads??[];
+      if(!Array.isArray(reads)||reads.length>16||reads.some(p=>typeof p!=='string'||!p.trim()||p.length>512||
+          /[\\:*?"<>|\x00-\x1f]/.test(p)||p.split('/').some(part=>!part||part==='.'||part==='..')))
+        return step+' requires a list of up to 16 exact project-relative input paths.';
       const subjects=task.role==='concept'?subjectNames(task.subjects):[];
       if(subjects.length+parsed.reduce((n,t)=>n+(t.subjects?.length??0),0)>conceptLimit)
         return step+' brings the reference set above '+conceptLimit+' subjects. Split the references into smaller batches.';
       parsed.push({role:task.role,goal:task.goal,...(subjects.length?{subjects}:{}),...(typeof task.summary==='string'?{summary:task.summary}:{}),scope:task.role==='branding'?'Branding':task.role==='concept'?'Art/References':task.scope,dependsOn:deps});
+      if(reads.length)parsed[parsed.length-1].reads=[...new Set<string>(reads)];
     }
     return parsed;
   }catch{return 'The Director’s response did not contain a complete JSON plan.'}

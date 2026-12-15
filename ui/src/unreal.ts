@@ -43,6 +43,7 @@ export function unrealAdvice(role:string,integration=false,sourceWork=false){
     role==='orchestrator'&&'For native rigging, animation and technical art, separate source preparation from serial import. Schedule import and persistent data staging in scoped Content after the sources and tools are ready, before code or tests that consume those resources. Give consumers an explicit dependency on preparation. Reserve level wiring and packaging for final integration. Preserve specialist checks the developer explicitly requires.',
     sourceWork&&'Distinguish existing files from intended Unreal asset paths. Unless explicitly assigned here, list serial import, saved Skeleton and Skeletal Mesh checks, level binding, PIE and packaged playback as pending integration. Leave shared editor writes to the assigned owner.',
     !integration&&['interface','code'].includes(role)&&validate,
+    role==='code'&&!integration&&'If missing Unreal imports block runtime work, include a line REQUIRED_CONTENT: followed by a JSON array of every required project-relative Content file from the runtime and tests. Include each mesh, skeleton and motion stream, even if already present. Never invent paths.',
     role==='interface'&&'If the assigned implementation is complete and integration owns the build, hand off the exact deferred checks. Reserve BLOCKED for a missing required deliverable, a real implementation failure or a check required by this assignment.',
     integration&&batchIntegration,
     (role==='orchestrator'||integration)&&build,

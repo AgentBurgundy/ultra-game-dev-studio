@@ -6,6 +6,8 @@ import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {readKit,piece,glbInfo,inspectMotion,playback,safeId} from '../ui/src/world/kit.ts';
 import {generate,defaults,audit,palettes,snap,facade,place} from '../ui/src/world/layout.ts';
+import {drop,transform,historyStep,remember} from '../ui/src/world/placements.ts';
+import {blankRoute,trace,erase} from '../ui/src/world/route.ts';
 import {worldOrder,handoff} from '../ui/src/world/request.ts';
 import {schedule,stepName,readyStep,unityPlanIssue} from '../ui/src/workflow.ts';
 import {directorAction} from '../ui/src/directorAction.ts';
@@ -32,6 +34,61 @@ test('Unreal 5.9 stays native in planning, scheduling, animation and QA',()=>{
 const raw=JSON.parse(readFileSync(new URL('kit.json',folder)));
 const kit=new Map(Object.entries(raw.pieces).map(([id,m])=>[id,piece(id,m)]));
 const bytes=id=>new Uint8Array(readFileSync(new URL(raw.pieces[id].file,folder))).buffer;
+
+test('palette drops, socket children, group rotation and undo preserve all transforms',()=>{
+  const world=generate(defaults,kit),crate=kit.get('crate_a');
+  const drops=[[.8,4.1],[2.6,-1.4],[-5.1,-5.7]].map(([x,z],i)=>drop(world.items,kit,crate,'crate'+i,{x,z},'0.5 m'));
+  assert.deepEqual(drops.map(p=>[p.x,p.z]),[[1,4],[2.5,-1.5],[-5,-5.5]]);
+  const house=world.items.find(p=>p.kind==='building');
+  const child=drop(world.items,kit,crate,'child',snap(house,facade[1],drops[0]),'Sockets');
+  assert.equal(child.parent,house.key);
+  const edits=Object.fromEntries([...drops,child].map(p=>[p.key,p]));
+  const items=generate(defaults,kit,edits).items;
+  const moved={...house,x:2,z:6,turn:(house.turn+2)%8};
+  const delta=transform(items,kit,[house.key,drops[0].key],moved);
+  const history=remember({present:edits,undo:[],redo:[]},{...edits,...delta});
+  const next=generate(defaults,kit,history.present);
+  assert.deepEqual(next.items.find(p=>p.key==='child'),snap(moved,facade[1],child));
+  assert.deepEqual(generate(defaults,kit,historyStep(history,'undo').present).items,items);
+  assert.deepEqual(generate(defaults,kit,historyStep(historyStep(history,'undo'),'redo').present),next);
+});
+
+test('fork, alternate path, locked landmark and no-build space survive shuffling',()=>{
+  let p=trace(blankRoute,'path','',{x:0,z:12});
+  p=trace(p.route,'path',p.cursor,{x:0,z:4});const fork=p.cursor;
+  p=trace(p.route,'objective',p.cursor,{x:-10,z:-8});const goal=p.cursor;
+  p=trace(p.route,'path',fork,{x:10,z:-5});
+  p=trace(p.route,'path',p.cursor,{x:-10,z:-8});
+  p=trace(p.route,'reserve','',{x:8,z:8},6);
+  const square=generate(defaults,kit).items.find(p=>p.key==='square');
+  for(const seed of [12,29]){
+    const w=generate({...defaults,seed,route:p.route},kit,{square});
+    assert.deepEqual(w.items.find(p=>p.key==='square'),square);
+    assert.equal(w.items.some(p=>p.key==='lot1_1'),false);
+    assert.equal(w.items.filter(p=>p.key.startsWith('lane_')).length,4);
+    assert.equal(w.markers[1].id,goal);assert.equal(w.markers[0].z,12);
+    assert.deepEqual(JSON.parse(JSON.stringify(w)).settings.route,p.route);
+  }
+  assert.equal(erase(p.route,fork).edges.length,1);
+});
+
+test('gate estimate locates the blocker, jump clearance and changed path',()=>{
+  const base=generate(defaults,kit),crate=kit.get('crate_a');
+  const blocker=drop(base.items,kit,crate,'barrier',base.markers[1],'Free');
+  const w=generate(defaults,kit,{barrier:blocker});
+  const report=audit(w,{},true);
+  const issue=report.findings.find(f=>f.message.endsWith('North gate'));
+  assert.equal(issue.blocker,'barrier');assert.ok(issue.from);
+  assert.ok(report.coverage.grid.includes(2));
+  assert.equal(audit(w).coverage,undefined);
+  const moved=audit(generate(defaults,kit,{barrier:{...blocker,x:3}}));
+  assert.equal(moved.reachable,report.reachable+1);
+  const a={...place(crate,'a',-2,5),kind:'jump'},b={...a,key:'b',x:2};
+  const wall={...place(crate,'wall',0,5),h:4};
+  const jump=audit(generate({...defaults,jump:5},kit,{a,b,wall}));
+  assert.equal(jump.jumps[0].blocked,true);
+  assert.equal(jump.findings.find(f=>f.message.startsWith('Jump')).blocker,'wall');
+});
 
 test('real starter kit loads offline and rejects external or missing pieces',async()=>{
   const files=Object.entries(raw.pieces).map(([id,m])=>({path:'kit/'+m.file,file:new Blob([bytes(id)])}));

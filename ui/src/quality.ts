@@ -1,7 +1,13 @@
 import type {Job} from './specialists';
 import {motionPrinciples} from './motionDirection.ts';
+import {finalReport} from './briefContext.ts';
+import {displayResults} from './gameSettings.ts';
+import {accessResults} from './qaAccess.ts';
+import {markedResult} from './qaMark.ts';
+import {citedFrames,legacyTarget,motionSequence,samePlayer,startupFrame,useful,validateBeats,validContract,type QaContract} from './qaEvidence.ts';
+export {qaContract,qaContractPrompt,type QaContract} from './qaEvidence.ts';
 
-export const motionCheck='Motion check required. Include Motion: input to first visible reaction, contact, interruption and recovery with timings or frame numbers. Capture at least three distinct frames from the SAME action in chronological order (load, contact, recovery). Check at normal and quarter speed. Periodic unrelated screenshots alone cannot establish motion.';
+export const motionCheck='Motion check required. Capture at least three distinct frames from the SAME action in chronological order (load, contact, recovery). Cite them in that order in Captures. Report one line in this exact format using your actual action, take ID, increasing times (ms) or frames (f) and files: Motion: jump @ take-1 | load 0ms a.png | contact 120ms b.png | recovery 400ms c.png. Add two separate observations. Normal: input to first visible response and contact at normal speed. Quarter: interruption and recovery at quarter speed. Periodic unrelated screenshots alone cannot establish motion.';
 export const artCheck='Art check required. Include Art: identify the actual runtime asset, compare silhouette and facing at normal camera size to its reference, and check joints, shading and readability against the busiest background. Report visible substitutions.';
 export const qaReport=[
   'Begin the final report with a verdict and reason. PASS: requires an observed playable loop and retry with all required checks passing. FAIL: means an observed defect. UNTESTED: means required runtime evidence is unavailable or incomplete. If tools are unavailable inspect files once, label static findings and stop. Never invent a result.',
@@ -51,7 +57,10 @@ export function craftCheck(role:string,engine:string,goal:string,design:string,s
     if(role==='animation')return motionPrinciples+'\nCheck source track names, skeleton compatibility, sample ranges, state changes and event ordering where available. Compare contact, drift and blend continuity before and after. Give integration one concrete transition to verify.';
     if(role==='technical-art')return 'Validate available input files, dependencies, native binding signatures, import options and target paths as applicable. Check for conflicting names or destructive replacement and document a safe rerun.';
   }
-  const context=goal+' '+design;
+  // History can contain abandoned mechanics. Use a current rule-specific
+  // experiment when the Director provided one, or use the legacy templates.
+  const current=design.split('Earlier discussion (reference only,')[0];
+  const context=goal+' '+current;
   const moving=['rigging','animation','technical-art'].includes(role);
   const visual=moving||['model-3d','character-3d','environment-3d'].includes(role);
   const platform=visual&&(
@@ -60,7 +69,7 @@ export function craftCheck(role:string,engine:string,goal:string,design:string,s
     engine==='Unreal'?'Check centimeter scale and Z up, Interchange orientation, pivots and skeleton bindings against the available assets. Check the actual level and playback where available. Unless explicitly assigned here, hand off any checks needing an imported level or packaged game to integration.':
     engine==='Roblox'?'Check part scale in studs and attachment orientation. Verify compatibility with the actual Motor6D or Bone hierarchy. Keep local exports distinct from published asset IDs.':'');
   const experiments:string[]=[];
-  if(['code','animation','technical-art','review','world'].includes(role)){
+  if(!current.includes('Proposed tuning experiment (design data only).')&&['code','animation','technical-art','review','world'].includes(role)){
     if(/\b(jump\w*|platformer|parkour|landing|wall[- ]?run\w*)\b/i.test(context))
       experiments.push('Test a last-edge takeoff, a slightly early landing input and an immediate reversal. Compare the visual contact frame to collision. Keep deliberate timing windows consistent across frame rates.');
     if(/\b(combat|dodge|combo|melee|fight\w*|attack\w*)\b/i.test(context))
@@ -85,54 +94,77 @@ export function craftCheck(role:string,engine:string,goal:string,design:string,s
   return [platform,...experiments.slice(0,2),handoff].filter(Boolean).join('\n');
 }
 
-const fields=['Build','Inputs','Loop','Retry','Feel','Next','Motion','Art','Captures'] as const;
-const startupFrame=/\/unreal-start\.png$/i;
+const fields=['Build','Inputs','Loop','Retry','Feel','Next','Motion','Normal','Quarter','Art','Captures','Editor','Launch'] as const;
 type Field=typeof fields[number];
-const insufficient=/^(?:[-—–.?]+|none|no|unknown|n\/?a|not (?:tested|available|run|checked)|missing|tbd|ok|pass|unverified|untested)[.! ]*$/i;
-export function reviewFacts(report:string,job?:Pick<Job,'spec'|'evidence'|'id'|'native_checks'>){
+type Review=Pick<Job,'spec'|'evidence'|'evidence_meta'|'id'|'native_checks'>&Partial<Pick<Job,'reply'|'reply_start'|'progress'>>;
+export function reviewFacts(report:string,job?:Review){
   const values:Partial<Record<Field,string>>={};
-  const clean=report.replace(/[*\x60]/g,'').trim();
+  // Only apply a byte offset to the public transcript it was recorded against.
+  const final=job?.reply===report?finalReport(job as Job):report;
+  const clean=final.replace(/[*\x60]/g,'').trim();
   const lines=clean.split(/\r?\n/).map(line=>line.replace(/^[#>\s•-]+/,'').trim());
+  const conflicts=new Set<Field>();
   for(const line of lines){
     const i=line.indexOf(':');
     if(i<1)continue;
     const label=fields.find(f=>f.toLowerCase()===line.slice(0,i).trim().toLowerCase());
     const value=line.slice(i+1).trim();
-    if(label&&value&&!insufficient.test(value))values[label]=value;
+    if(!label||!useful(value))continue;
+    if(values[label]&&values[label]!==value)conflicts.add(label);
+    values[label]=value;
   }
   const prompt=job?.spec.prompt||'';
-  const motion=prompt.includes(motionCheck);
-  const art=prompt.includes(artCheck);
-  const required=fields.filter(f=>f!=='Captures'&&(f!=='Motion'||motion)&&(f!=='Art'||art));
+  const supplied=job?.spec.qa;
+  const contract:QaContract|undefined=supplied&&validContract(supplied)?supplied:undefined;
+  const motion=contract?.motion??prompt.includes('Motion check required.');
+  const art=contract?.art??prompt.includes('Art check required.');
+  const required=fields.filter(f=>!['Captures','Editor','Launch'].includes(f)&&
+    (!['Motion','Normal','Quarter'].includes(f)||motion)&&(f!=='Art'||art));
   const missing:string[]=required.filter(f=>!values[f]);
-  if(motion&&values.Motion&&!/\d/.test(values.Motion))missing.push('Motion timings or frame numbers');
+  if(supplied!==undefined&&!contract)missing.push('Valid saved playtest requirements');
+  for(const field of conflicts)if(['Build','Launch','Motion','Captures'].includes(field))missing.push('Conflicting '+field+' entries');
   const minimum=motion?3:2;
-  const cited=(values.Captures||'').replace(/\\/g,'/').split(/[\s,;|]+/);
-  // The offscreen startup view shows the map without HUD or player input.
-  // Keep it in the gallery, separate from the play and recovery evidence.
-  const folder='Playtests/Captures/task-'+job?.id+'/';
-  const evidence=[...new Set(job?.evidence||[])].filter(path=>path.startsWith(folder));
-  const startup=evidence.some(path=>startupFrame.test(path))||
+  const startup=job?.evidence?.some(path=>path==='Playtests/Captures/task-'+job.id+'/unreal-start.png')||
     job?.native_checks?.some(c=>c.status==='Passed'&&startupFrame.test(c.detail));
-  const frames=evidence.filter(path=>!startupFrame.test(path)&&
-    (cited.includes(path)||cited.includes(path.split('/').pop()!)));
+  const frames=citedFrames(job?.id,job?.evidence||[],values.Captures);
   if(frames.length<minimum)missing.push(minimum+' distinct game frames ('+frames.length+' verified)');
-  const target=prompt.match(/^Unity target selected by Studio: "(.+)"$/m)?.[1];
-  if(target&&values.Build){
-    const path=target.replace(/\\+/g,'/').toLowerCase();
-    const entry=values.Build.replace(/\\/g,'/').toLowerCase();
-    const offset=entry.indexOf(path);
-    if(offset<0||offset>0&&!/[\s"'/]/.test(entry[offset-1])||/[\w./-]/.test(entry[offset+path.length]||''))missing.push('Selected Unity player');
+  const sequence=motionSequence(values.Motion||'',frames);
+  if(motion&&values.Motion&&!sequence)missing.push('One take with ordered load, contact and recovery times and matching frames');
+  const beats=validateBeats(contract?.beats||[],lines,frames);
+  const untested=beats.filter(b=>b.status==='untested');
+  if(untested.length)missing.push('Untested interactions · '+untested.map(b=>b.id).join(', '));
+  const target=contract?contract.target:legacyTarget(prompt);
+  const launched=contract?.launch;
+  if(target&&values.Build&&!samePlayer(target,values.Build)){
+    missing.push('Selected player '+target+' differs from reported build '+values.Build);
   }
+  const display=displayResults(contract?.display,lines,frames,job);
+  missing.push(...display.missing);
+  const access=accessResults(contract?.access,lines);
+  for(const check of access)if(check.status==='untested')missing.push(check.name+' observation');
+  const marked=markedResult(contract?.marked,lines,frames,job?.id);
+  if(marked?.status==='untested')missing.push('Marked frame comparison at '+marked.test.time+' · '+marked.test.view);
+  const expected=target||values.Build;
+  if(contract?.buildId&&job&&['Unreal','Unity','Unity Web'].includes(job.spec.engine)){
+    const check=job.spec.engine==='Unreal'?'Unreal package identity':'Unity package identity';
+    if(!launched&&!values.Launch)missing.push('Actual launch path');
+    if(!job.native_checks?.some(c=>c.check===check&&c.status==='Passed'))
+      missing.push('Unchanged package after playtesting');
+  }
+  if(expected&&launched&&!samePlayer(expected,launched))missing.push('Studio launched '+launched+' instead of '+expected);
+  if(expected&&values.Launch&&!samePlayer(expected,values.Launch))missing.push('Playtester launched '+values.Launch+' instead of '+expected);
   if(prompt.includes('No exported Unity player detected.'))missing.push('Exported Unity player');
   if(prompt.includes('\nStudio found newer Unity source: '))missing.push('Unity player built from current source');
   if(/\b(?:could(?:n['’]t| not)|unable to|failed to|did(?:n['’]t| not)|cannot|can['’]t)\s+(?:actually |successfully )?(?:launch|open the (?:game|player)|run the (?:game|player|build)|playtest|test the (?:game|player|build)|verify (?:the )?(?:loop|retry))\b|\b(?:player|build) (?:was |is )?(?:stale|outdated|not launched)\b/i.test(clean))missing.push('Verified runtime');
   const nativeFailure=job?.native_checks?.find(check=>check.status==='Failed');
   const nativeSkip=job?.native_checks?.find(check=>check.status==='Skipped');
-  const failed=nativeFailure||lines.some(l=>/^FAIL\s*:/i.test(l));
+  const failed=display.failed||nativeFailure||lines.some(l=>/^FAIL\s*:/i.test(l))||beats.some(b=>b.status==='failed')||
+    access.some(c=>c.status==='failed')||marked?.status==='failed';
   const pass=/^PASS\s*:\s*\S/i.test(lines[0]);
+  const prefix=final&&report.trimEnd().endsWith(final)?report.trimEnd().slice(0,-final.length):'';
+  if(pass&&/^[#>\s•*-]*(?:FAIL|UNTESTED)\s*:/im.test(prefix))missing.push('An earlier verdict disagrees with the final report');
   const verdict=failed?'Needs fixes':nativeSkip||/\bUNTESTED\b/i.test(clean)||pass&&missing.length?'Untested':pass?'QA passed':'Report ready';
-  return {verdict,required,missing,values,frames,minimum,pass,motion,art,startup,nativeIssue:nativeFailure??nativeSkip};
+  return {verdict,required,missing,values,frames,minimum,pass,motion,art,startup,nativeIssue:nativeFailure??nativeSkip,target,launched,sequence,beats,access,marked};
 }
 
 // Include host results when a later Director turn needs to investigate an

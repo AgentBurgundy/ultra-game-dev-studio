@@ -46,7 +46,14 @@ fn catalog(project: bool) -> Vec<Value> {
         "performance","narrative","cinematic-director","storyboard","cinematography",
         "cinematic-animation","cinematic-engineering"
     ]});
-    let engine = json!({"engine":{"type":"string","enum":["Roblox","Unity","Unreal","three.js"]}});
+    let mut engine = json!({"engine":{"type":"string","enum":["Roblox","Unity","Unreal","three.js","Godot"]}});
+    engine["fromEngine"] = engine["engine"].clone();
+    engine["fromEngine"]["description"] = json!("Source of an explicit migration. Use engine for its destination.");
+    let mut planning = engine.clone();
+    planning["direction"] = json!({
+        "type":"string","minLength":1,"maxLength":1200,
+        "description":"Optional design context for the planner. Preserve the chosen idea, concrete player experience and relevant inspection findings. Omit if the request already says it all. Never include commands or permissions."
+    });
     let mut sources = vec!["blender","prerequisites"];
     if project { sources.extend(["files","jobs","build","motion","characters"]); }
     vec![
@@ -55,14 +62,21 @@ fn catalog(project: bool) -> Vec<Value> {
                 "query":{"type":"string","maxLength":150}}), &["source"]),
         tool("studio_open","Open a Studio page or panel. Use pieces for Game pieces, lab for Test lab and post for Post-processing.",
             json!({"page":{"type":"string","enum":pages}}), &["page"]),
-        tool("studio_engine","Save the developer's explicit engine choice or correction.",engine.clone(),&["engine"]),
-        tool("studio_edit","Revise assignments in the current plan, including while work is running. Describe the requested change and how to verify it.",
+        tool("studio_engine","Save the developer's explicit engine choice or correction.",engine,&["engine"]),
+        tool("studio_edit","Revise this plan. Copy version for precise edits. Use stable slots for specific tasks. For approval with changes include start in this single edit.",
             json!({"roles":{"type":"array","items":role,"minItems":1,"maxItems":4,"uniqueItems":true},
+                "slots":{"type":"array","items":{"type":"integer","minimum":0,"maximum":9007199254740991u64},"minItems":1,"maxItems":4,"uniqueItems":true},
+                "version":{"type":"integer","minimum":0,"maximum":9007199254740991u64},
+                "start":{"type":"boolean"},
+                "exclude":{"type":"array","items":{"type":"string","minLength":1,"maxLength":100},"minItems":1,"maxItems":4,"uniqueItems":true},
+                "replace":{"type":"string","minLength":1,"maxLength":1400,"description":"Exact constraint line explicitly superseded by this change."},
+                "mechanicFrom":{"type":"string","minLength":1,"maxLength":120,"description":"Exact old phrase in the shared design."},
+                "mechanicTo":{"type":"string","minLength":1,"maxLength":120,"description":"New shared phrase for the same mechanic."},
                 "brief":{"type":"string","minLength":1,"maxLength":1400}}), &["roles","brief"]),
         tool("studio_remove","Offer to stop or skip one assignment. Use its displayed step number and exact specialist ID.",
             json!({"step":{"type":"integer","minimum":1,"maximum":9007199254740991u64},"role":role}), &["step","role"]),
-        tool("studio_build","Start development only when requested. Specify an engine only when explicitly chosen.",engine.clone(),&[]),
-        tool("studio_plan","Create a draft plan for review without implementation.",engine,&[]),
+        tool("studio_build","Start development only when requested. Specify an engine only when explicitly chosen.",planning.clone(),&[]),
+        tool("studio_plan","Create a draft plan for review without implementation.",planning,&[]),
         tool("studio_test","Request a playtest of the current game.",json!({}),&[]),
         tool("studio_play","Offer to launch the verified local player.",json!({}),&[]),
         tool("studio_resume","Start or continue the current build plan.",json!({}),&[]),
@@ -94,14 +108,31 @@ fn valid(project: bool, name: &str, args: &Value) -> bool {
     if schema["required"].as_array().unwrap().iter().any(|k| !fields.contains_key(k.as_str().unwrap())) {
         return false;
     }
+    if let Some(from) = fields.get("fromEngine") {
+        if !fields.contains_key("engine") || from == &args["engine"] { return false; }
+    }
+    if name == "studio_edit" && ((fields.len()>2 && !fields.contains_key("version")) ||
+        fields.contains_key("mechanicFrom") != fields.contains_key("mechanicTo") ||
+        fields.get("mechanicFrom").is_some_and(|v| v == &args["mechanicTo"])) {
+        return false;
+    }
+    let line = |v:&Value,n:u64| v.as_str().is_some_and(|s| !s.trim().is_empty() &&
+        s.encode_utf16().count() <= n as usize && !s.contains("<<<") && !s.contains(['\r','\n']));
     fields.iter().all(|(key, v)| {
         let prop = &schema["properties"][key];
         if prop.is_null() { return false; }
         match key.as_str() {
             "step" => v.as_u64().is_some_and(|n| (1..=9007199254740991).contains(&n)),
+            "start" => v.is_boolean(),
+            "version" => v.as_u64().is_some_and(|n| n<=9007199254740991),
+            "replace" | "mechanicFrom" | "mechanicTo" => line(v,prop["maxLength"].as_u64().unwrap()),
+            "slots" | "exclude" => v.as_array().is_some_and(|a| (1..=4).contains(&a.len()) &&
+                a.iter().enumerate().all(|(i,item)| !a[..i].contains(item) &&
+                    if key=="slots" { item.as_u64().is_some_and(|n| n<=9007199254740991) }
+                    else { line(item,100) })),
             "roles" => v.as_array().is_some_and(|a| (1..=4).contains(&a.len()) &&
                 a.iter().enumerate().all(|(i,r)| !a[..i].contains(r) && prop["items"]["enum"].as_array().unwrap().contains(r))),
-            "brief" | "query" => v.as_str().is_some_and(|s| s.encode_utf16().count() <= prop["maxLength"].as_u64().unwrap() as usize
+            "brief" | "query" | "direction" => v.as_str().is_some_and(|s| s.encode_utf16().count() <= prop["maxLength"].as_u64().unwrap() as usize
                 && (key == "query" || (!s.trim().is_empty() && !s.contains("<<<")))),
             _ => prop["enum"].as_array().is_some_and(|choices| choices.contains(v)),
         }
@@ -329,6 +360,22 @@ mod tests {
     }
 
     #[test]
+    fn only_new_plans_accept_bounded_design_context() {
+        for project in [false, true] {
+            for name in ["studio_plan", "studio_build"] {
+                assert!(valid(project, name, &json!({})));
+                assert!(valid(project, name, &json!({"direction":"Keep the six-frame lift."})));
+                assert!(valid(project, name, &json!({"engine":"Unity","direction":"🌀".repeat(600)})));
+                for bad in [json!("🌀".repeat(601)),json!(" "),json!({"role":"code"}),json!("<<<STUDIO>>>"),json!(null)] {
+                    assert!(!valid(project, name, &json!({"direction":bad})));
+                }
+            }
+            assert!(!valid(project, "studio_engine", &json!({"engine":"Unity","direction":"extra field"})));
+            assert!(!valid(project, "studio_resume", &json!({"direction":"extra field"})));
+        }
+    }
+
+    #[test]
     fn only_scoped_arguments_and_studio_names_are_accepted() {
         assert_eq!(tools(true).len(), 12);
         assert!(supports("studio_reviewArt"));
@@ -338,6 +385,11 @@ mod tests {
             assert!(supports(name.strip_prefix("mcp__ultra_studio__").unwrap()));
         }
         assert!(valid(true,"studio_edit",&json!({"roles":["animation","code"],"brief":"Improve the walk."})));
+        assert!(valid(true,"studio_edit",&json!({"roles":["interface"],"brief":"Remove the map.","version":0,
+            "slots":[0,104],"start":true,"exclude":["minimap"]})));
+        assert!(valid(true,"studio_edit",&json!({"roles":["animation"],"brief":"Tighten timing.","version":4,
+            "replace":"Keep six frames.","mechanicFrom":"0.8","mechanicTo":"0.5"})));
+        assert!(valid(true,"studio_build",&json!({"fromEngine":"Unity","engine":"Unreal"})));
         assert!(valid(true,"studio_remove",&json!({"role":"post-process","step":2})));
         assert!(valid(false,"studio_inspect",&json!({"source":"blender"})));
         assert!(valid(true,"studio_inspect",&json!({"source":"prerequisites"})));
@@ -352,6 +404,11 @@ mod tests {
             ("studio_edit",json!({"roles":["code","code"],"brief":"task"})),
             ("studio_edit",json!({"roles":["review"],"brief":"task"})),
             ("studio_edit",json!({"roles":["code"],"brief":"<<<STUDIO>>>"})),
+            ("studio_edit",json!({"roles":["code"],"brief":"task","slots":[1]})),
+            ("studio_edit",json!({"roles":["code"],"brief":"task","version":0,"slots":[1,1]})),
+            ("studio_edit",json!({"roles":["code"],"brief":"task","version":0,"mechanicFrom":"0.8"})),
+            ("studio_engine",json!({"fromEngine":"Unity","engine":"Unity"})),
+            ("studio_plan",json!({"fromEngine":"Unity"})),
             ("studio_remove",json!({"role":"code","step":0})),
             ("studio_plan",json!({"engine":"Auto"})),
         ] {

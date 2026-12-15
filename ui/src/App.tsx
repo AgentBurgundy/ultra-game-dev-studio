@@ -5,9 +5,12 @@ import {agentInput,noProseEnabled,previewRequest} from './noProse';
 import {Mark,Wordmark,Glyph} from './PixelBrand';
 import {Motion,Portrait,useStudioMotion} from './pixel';
 import {ApprovalBar} from './ApprovalBar';
+import {WorkerApprovals} from './WorkerApprovals';
 import {StudioUpdates} from './StudioUpdates';
 import {DirectorChat} from './DirectorChat';
 import {version as uiVersion} from '../package.json';
+import {useProjectProviderPolicy} from './ProjectProviderPolicy';
+import {selectedProfile} from './team';
 import {useBuilds} from './useBuilds';
 import {ProjectActions} from './ProjectActions';
 import {useDirector,carryConcept} from './useDirector';
@@ -42,7 +45,7 @@ import { Deck, useBoard } from './deck';
 import type { AgentStatus, ConnectInfo, Ledger, LogEntry, Project, ProjectTotal, PromptOutcome, Role } from './types';
 
 import {appendDraft,saveDraft} from './directorAction';
-import {readInterview,saveEngine} from './planning';
+import {engineEvent,readInterview,saveEngine} from './planning';
 import {QuickFind} from './QuickFind';
 import {useSidebar,WorkspaceAlert,OpenGame,KeyboardGuide} from './studioLayout';
 import {pages,screens,type Screen} from './searchIndex';
@@ -75,6 +78,7 @@ export default function App(){
   const {agents:installed,scanning,scan}=setup;
   const [projects,setProjects]=useState<Project[]>([]);
   const [pid,setPid]=useState<number|null>(null);
+
   const [ideaId,setIdeaId]=useState(0);
   const currentProject=useRef(pid);currentProject.current=pid;
   const [showNew,setShowNew]=useState(false);
@@ -119,6 +123,7 @@ export default function App(){
     update(key,c=>({...c,log:[...c.log,{role,text,id,files}]}));
   };
   useEffect(()=>{setFocus(old=>old||installed.find(x=>x.installed)?.id||installed[0]?.id||'')},[installed]);
+  useProjectProviderPolicy(pid,setup.server?.url);
   const usage=async()=>{
     const stamp=generation.current;
     try{
@@ -130,6 +135,14 @@ export default function App(){
   const liveModels=useRef<Record<string,ConnectInfo>>({});
   const builds=useBuilds(active,board,index,installed,liveModels);
   const refresh=()=>rescan(n=>n+1);
+  useEffect(()=>{
+    if(!pid)return;
+    const read=()=>localStorage.getItem('engine-'+pid);
+    let current=read();
+    const refreshChoice=()=>{const choice=read();if(choice!==current){current=choice;refresh()}};
+    window.addEventListener(engineEvent,refreshChoice);
+    return ()=>window.removeEventListener(engineEvent,refreshChoice);
+  },[pid]);
   const director=useDirector(active,installed,()=>void usage(),builds,index,ideaId,refresh);
   const pieceChat=usePieceChat(()=>void usage());
   // Only read saved drafts on a switch. The current chat already lives in
@@ -164,7 +177,7 @@ export default function App(){
     let live=true;
     const projectId=active.id;
     const failed=(e:unknown)=>{if(live)setError(String(e))};
-    call<GameIndex>('inspect_game',{path:active.path}).then(i=>{if(live)setIndex(i)}).catch(failed);
+    call<GameIndex>('inspect_game',{path:active.path}).then(i=>{if(live)setIndex({...i,profile:selectedProfile(active.id,i.profile)})}).catch(failed);
     call<Adapter|null>('project_adapter',{projectId}).then(a=>{if(live)setAdapter(a)}).catch(failed);
     call<Check[]>('check_history',{projectId}).then(r=>{if(live)setChecks(r)}).catch(failed);
     return ()=>{live=false};
@@ -175,7 +188,7 @@ export default function App(){
     if(!playtesting||!active)return;
     let live=true;
     const t=setInterval(()=>{void call<GameIndex>('inspect_game',{path:active.path}).then(i=>{
-      if(live)setIndex(old=>old?.entries.length===i.entries.length&&old.entries.every((file,n)=>file.path===i.entries[n].path&&file.bytes===i.entries[n].bytes)?old:i);
+      if(live)setIndex(old=>old?.entries.length===i.entries.length&&old.entries.every((file,n)=>file.path===i.entries[n].path&&file.bytes===i.entries[n].bytes)?old:{...i,profile:selectedProfile(active.id,i.profile)});
     }).catch(()=>{})},4500);
     return ()=>{live=false;clearInterval(t)};
   },[playtesting,pid]);
@@ -244,7 +257,7 @@ export default function App(){
       generation.current++;setIndex(null);setTarget('');setAdapter(null);setChecks([]);setDraft(undefined);if(focus==='imported')setFocus(installed[0]?.id??'');setChannels({});setLedger(null);setError('');setIdeaId(idea);setPid(id);return true;
     }catch(e){setError(String(e))}finally{setSwitching(false)}
   };
-  const removeProjects=async(ids:number[])=>{
+  const removeProjects=async(ids:number[],cleanup=false)=>{
     if(switching||director.busy||pending||Object.values(channels).some(c=>c.busy)||builds.working(ids))
       throw Error('Please finish or stop the current work first.');
     const remaining=projects.filter(p=>!ids.includes(p.id));
@@ -253,11 +266,11 @@ export default function App(){
       if(!await switchProject(remaining[0]?.id??null))throw Error('Could not close the active project.');
       setTab('director');
     }
-    await invoke('remove_projects',{ids});
+    await invoke('remove_projects',{ids,cleanup});
     director.forgetFiles(ids);
     setProjects(remaining);
     for(const id of ids)for(const key of Object.keys(localStorage)){
-      if(['trials','provided','direction','director','director-draft','chat-only','no-prose','interview','design','engine','routing','art','budget','reconnect','shot-notes'].some(prefix=>key===prefix+'-'+id)||
+      if(['trials','provided','direction','director','director-draft','chat-only','no-prose','interview','design','engine','routing','art','budget','budget-queue','report-pin','game-map-groups','team-id','unreal-archive','reconnect','shot-notes'].some(prefix=>key===prefix+'-'+id)||
           ['worker','plan','run-plan','player-notes'].some(prefix=>key.startsWith(prefix+'-'+id+'-')))localStorage.removeItem(key);
     }
     rescan(n=>n+1);void usage();
@@ -355,7 +368,7 @@ export default function App(){
       const outgoing=agentInput(text,clear&&noProseEnabled(pid??0));
       const r:PromptOutcome=await invoke('acp_prompt',{text:outgoing,attachments:await readFiles(files),agentId:id,projectId:pid,sessionId:session.session_id});
       if(!valid())return;
-      write(id,'usage',[r.stop_reason,r.model,'in '+r.input_tokens.toLocaleString(),'out '+r.output_tokens.toLocaleString(),'cache r/w '+r.cache_read_tokens+'/'+r.cache_write_tokens,r.cost_usd===null?'unpriced':usd(r.cost_usd)].join(' · '));
+      write(id,'usage',r.missing_usage?'Usage unavailable':[r.stop_reason,r.model,'in '+r.input_tokens.toLocaleString(),'out '+r.output_tokens.toLocaleString(),'cache r/w '+r.cache_read_tokens+'/'+r.cache_write_tokens,r.cost_usd===null?'unpriced':usd(r.cost_usd)].join(' · '));
       update(id,c=>{
         if(c.conn!==session)return c;
         let replied=false;
@@ -435,14 +448,15 @@ export default function App(){
     if(page==='chat'&&!conn&&online.length)setFocus(online[0].id);
     setTarget(file);setTab(page);
   }
-  return <Motion.Provider value={motion}><div className="app studio" data-motion={motion?'on':'off'} data-sidebar={sidebar.collapsed?'rail':'full'} data-focus={focusMode}>
+  return <Motion.Provider value={motion}><WorkerApprovals projects={projects} buildId={builds.active?.id} project={active} switching={switching} refresh={board.refresh}>
+  <div className="app studio" data-motion={motion?'on':'off'} data-sidebar={sidebar.collapsed?'rail':'full'} data-focus={focusMode}>
     <header className="topbar">
       <button className="wordline studio-brand" onClick={()=>setTab('director')} aria-label="Ultra Game Dev Studio">
         <Mark/><Wordmark/>{version&&<small className="ver" title={window.__STUDIO_LOCAL_REVISION__||undefined}>{window.__STUDIO_LOCAL_REVISION__?'Local':'v'+version}</small>}
       </button>
       {sidebar.control}
       <div className="crumb"><span title={active?.path}>{active?.name??(tab==='director'?'New game':'No project')}</span><Icon d="M9 6l6 6-6 6" size={14}/><strong>{screens.find(s=>s[0]===tab)?.[1]}</strong></div>
-      <QuickFind projects={projects} project={pid} index={index} disabled={!loaded||switching}
+      <QuickFind jobs={board.rows} checks={checks} projects={projects} project={pid} index={index} disabled={!loaded||switching}
         navigate={navigate} switchTo={async id=>{if(await switchProject(id))setTab('director')}}/>
       <div className="topright">
         {active&&<Mobile key={active.id} project={active} director={director} builds={builds} index={index} switching={switching}/>}
@@ -450,11 +464,11 @@ export default function App(){
           board.allRunning.length>0||Object.values(channels).some(c=>c.busy||c.connecting||c.perms.length>0)}
           draft={director.hasDraftFiles||!!director.thread.draft.trim()||Object.values(channels).some(c=>!!c.prompt.trim()||!!c.files.length)}/>
         {conn&&tab==='chat'&&<ConnectedAgentButton probe={null} agentId={conn.agent} name={names[conn.agent]} version={agents.find(a=>a.id===focus)?.version??null} sessionId={conn.session_id} onDisconnect={disconnect}/>}
-        <Connections setup={setup} catalogs={catalogs}
+        <Connections project={pid} jobs={board.rows} channels={channels} setup={setup} catalogs={catalogs}
           locked={!!channels.ollama?.conn||director.session?.agent==='ollama'||board.allRunning.some(j=>j.spec.agent==='ollama')}
           busy={director.busy||switching} current={director.provider} currentModel={director.thread.model}
           choose={async(id,model)=>{await director.choose(id,model);setTab('director')}}/>
-        <UsageButton ledger={ledger} projectName={active?.name??'Design chats'} totals={totals} activeProjectId={pid} models={(tab==='director'?director.session:conn)?.models??[]} currentModel={tab==='director'?director.session?.current_model??null:current.current.model??null} onSelectProject={switchProject}/>
+        <UsageButton refresh={usage} running={board.allRunning.length} ledger={ledger} projectName={active?.name??'Design chats'} totals={totals} activeProjectId={pid} models={(tab==='director'?director.session:conn)?.models??[]} currentModel={tab==='director'?director.session?.current_model??null:current.current.model??null} onSelectProject={switchProject}/>
       </div>
     </header>
     <ApprovalBar pid={pid} projects={projects} jobs={board.allRunning} names={names} channels={channels} answerChat={answerChat} refresh={board.refresh}
@@ -465,7 +479,7 @@ export default function App(){
           <button className="iconbtn" title="New game" aria-label="New game" onClick={newGame}><Icon d={ICONS.plus}/></button>
           <button className="iconbtn" title="Import game" aria-label="Import game" onClick={importGame}><Icon d={ICONS.folder}/></button>
         </div>}
-        <ProjectsPanel onRemove={removeProjects} activeIcon={art.icon} projects={projects} activeProject={pid} onSelect={switchProject} onNew={newGame} ideas={ideas} onIdea={openIdea}/>
+        <ProjectsPanel openTask={async(id,job)=>{if(id===pid||await switchProject(id))navigate('deck','task:'+job+':'+Date.now())}} onRemove={removeProjects} activeIcon={art.icon} projects={projects} activeProject={pid} onSelect={switchProject} onNew={newGame} ideas={ideas} onIdea={openIdea}/>
         {active&&<ProjectActions key={active.id} project={active} detected={index?.profile.engine??board.profile.engine} revision={revision} report={setError} ask={draftChange}/>}
         <div className="project-imports">
           <button className="deck-btn import-game" onClick={importGame}><Icon d={ICONS.folder} size={15}/>Import game</button>
@@ -509,14 +523,14 @@ export default function App(){
               director={director.provider} setup={()=>setup.setOpen(true)} refresh={refresh} openProject={importGame} create={chooseFolder}/>
           </Suspense>:
           tab==='pieces'||tab==='shader'||tab==='post'?<Suspense fallback={<div className="previewloading">Opening workbench…</div>}>
-            <Pieces key={pid??ideaId} page={tab} navigate={navigate} project={active} game={index} chat={pieceChat}
+            <Pieces target={target} key={pid??ideaId} page={tab} navigate={navigate} project={active} game={index} chat={pieceChat}
               builds={builds} agent={director.provider} model={director.thread.model||null} connected={!!director.selected&&director.selected.auth!=='signed out'}
               scratch={String(pid??ideaId)} refresh={refresh} setup={()=>setup.setOpen(true)} openProject={importGame}/>
           </Suspense>:
           tab==='map'||tab==='verify'?(!active?<OpenGame page={tab} create={chooseFolder} open={importGame} github={()=>importFrom(true)}/>:!index?<div className="game-page">Indexing project… <button className="deck-btn" onClick={refresh}>Retry</button></div>:
-          tab==='map'?<GameMap key={pid} game={index} refresh={refresh} checks={checks} jobs={board.rows} go={go} draft={assign} adapter={adapter} configure={configureAdapter} locked={!!channels.imported?.conn||!!channels.imported?.connecting||board.running.some(j=>j.spec.agent==='imported')}/>:
-          <Playtests key={pid} projectId={active.id} game={index} checks={checks} draft={assign} refresh={refresh} storeRun={r=>{if(active.id===currentProject.current)setChecks(old=>[r,...old].slice(0,40))}}/>):
-          tab==='deck'?<Deck builds={builds} art={art} key={pid??ideaId} idea={ideaId} incoming={draft} consumed={()=>setDraft(undefined)} git={!!index?.git} refresh={refresh} openImport={importGame} board={board} agents={agents} project={active} open={chooseFolder} models={catalogs}/>:<>
+          tab==='map'?<GameMap projectId={active.id} key={pid} game={index} refresh={refresh} checks={checks} jobs={board.rows} go={go} draft={assign} adapter={adapter} configure={configureAdapter} locked={!!channels.imported?.conn||!!channels.imported?.connecting||board.running.some(j=>j.spec.agent==='imported')}/>:
+          <Playtests target={target} key={pid} projectId={active.id} game={index} checks={checks} draft={assign} refresh={refresh} storeRun={r=>{if(active.id===currentProject.current)setChecks(old=>[r,...old].slice(0,40))}}/>):
+          tab==='deck'?<Deck target={target} builds={builds} art={art} key={pid??ideaId} idea={ideaId} incoming={draft} consumed={()=>setDraft(undefined)} git={!!index?.git} refresh={refresh} openImport={importGame} board={board} agents={agents} project={active} open={chooseFolder} models={catalogs}/>:<>
           {tab==='chat'&&<>
             <StageHead create={chooseFolder} openProject={importGame} status={focused?focused.name+' · '+focused.state:scanning?'Finding providers…':'Select a provider'} conn={conn} hasProject={!!active} canClear={!!log.length} onClear={()=>patch(focus,{log:[]})} onDisconnect={disconnect}/>
             <div className="chat-tabs">
@@ -552,5 +566,5 @@ export default function App(){
       setup={()=>setup.setOpen(true)} available={Object.keys(catalogs).length} scanning={scanning}
       preview={setup.preview} openTools={()=>navigate('post')}
       busy={switching||director.busy||pending||Object.values(channels).some(c=>c.busy)}/>}
-  </div></Motion.Provider>;
+  </div></WorkerApprovals></Motion.Provider>;
 }

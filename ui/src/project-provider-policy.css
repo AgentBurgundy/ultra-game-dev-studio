@@ -1,0 +1,13 @@
+.studio .model-settings .project-provider{margin:0 0 14px;padding:9px 10px;border:1px solid #4b4563;background:#211f31;border-radius:9px}
+.project-provider summary{cursor:pointer;color:#efebff;font-size:13px;font-weight:600}
+.project-provider summary span{display:inline-block;padding-left:6px;color:#a7e5d4;font-weight:500;font-size:12px}
+.studio .model-settings .project-provider .access-row{display:flex;align-items:center;gap:8px;cursor:pointer;margin:8px 0;color:#ddd7ee}
+.studio .model-settings .access-row input{margin:0;width:15px;height:15px;accent-color:#c3abff}
+.studio .model-settings .access-row small{margin-left:auto;font-weight:400}
+.studio .model-settings .project-provider>div,.studio .model-settings .route-filters{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.project-provider code{font-size:12px;color:#dcd1fa}
+.studio .model-settings .route-issue,.studio .model-settings .project-provider [role=alert]{color:#ffba99}
+.studio .model-settings .route-warning{color:#f3cc8e}
+.studio .model-settings .route-preview{padding:8px 0;border-top:1px solid #494059}
+.studio .model-settings .route-preview summary{font-size:12px;color:#d8d2ef;cursor:pointer}
+.studio .model-settings .route-preview small{display:block;margin:5px 0}

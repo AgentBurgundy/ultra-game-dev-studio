@@ -1,0 +1,6 @@
+.player-smoke {margin:5px 0 10px;min-width:0;overflow-wrap:anywhere}
+.player-smoke .deck-btn {width:100%;min-height:30px;font-size:12px}
+.player-smoke p,.player-smoke summary {margin:5px 2px;color:#c3bbd1;font-size:11px;line-height:1.45}
+.player-smoke summary {color:#94f0da;cursor:pointer}
+.player-smoke .smoke-missing {color:#ffd7a1}
+.studio[data-sidebar=rail] .side .player-smoke {display:none}

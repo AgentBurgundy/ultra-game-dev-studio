@@ -36,7 +36,7 @@ export const tests={
       ['Stress test','Fit the skeleton to the source character. Add a slow reach, deep crouch and return to neutral in one test clip. Avoid shoulder collapse, joint pinching and stray weights.'],
       ['Twist and bend','Rig the supplied model and create a short weight-shift test with a torso turn, raised arms and bent knees. Keep volumes stable across transitions.'],
     ],
-    contract:'Rig source.glb. Retain its visible geometry, proportions and materials. Bind the mesh to a named joint hierarchy with normalized weights and inverse bind matrices. Export the skinned mesh and a playable deformation test clip in the same file.',
+    contract:'Rig source.glb. Retain vertex positions, indices, proportions and material slots. Bind the mesh to a named joint hierarchy with normalized weights and inverse bind matrices. Export the skinned mesh and a new, playable deformation test as the first clip in the same file.',
   },
   animation:{
     name:'Animation',role:'animation',glyph:'loop',criteria:['Timing','Weight transfer','Foot contact'],
@@ -63,11 +63,18 @@ export const accepts=(kind:Kind,path:string)=>needsModel(kind)?/\.glb$/i.test(pa
 export const output=(kind:Kind)=>kind==='concept'?'result.png':'result.glb';
 export type Choice=Selection&{effort:string};
 type Receipt={status:string;model:string;label:string;seconds:number;tokens?:number;cost?:number|null;report:string};
-type Lane=Choice&{job?:number;error?:string;receipt?:Receipt;imported?:string;ratings?:number[]};
+type Lane=Choice&{job?:number;error?:string;receipt?:Receipt;imported?:string;ratings?:number[];reviewed?:number[]};
 export type Trial={
   project:number;id:string;kind:Kind;brief:string;source?:string;file?:string;sourceDigest?:number[];created:number;
   A:Lane;B:Lane;pick?:Side|'tie';notes?:string;
 };
+
+// A saved choice, including an old legacy choice, never transfers to new bytes.
+export function staleReview(t:Trial,s:Side,digest?:number[]){
+  const lane=t[s];
+  return !!digest&&!!(lane.reviewed||lane.ratings?.some(Boolean)||t.pick===s||t.pick==='tie')&&
+    lane.reviewed?.join()!==digest.join();
+}
 
 export function defaults(providers:Provider[],kind:Kind):Record<Side,Choice>{
   const effort=roleOf(tests[kind].role).effort;

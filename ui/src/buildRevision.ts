@@ -2,6 +2,9 @@ import {bytes,shorten} from './briefContext.ts';
 import {isActive,type Job} from './specialists.ts';
 import type {Assignment} from './staffing.ts';
 import type {Links,QueueCommand} from './workflow.ts';
+import type {EditOptions} from './directorTools.ts';
+
+export type Revision=QueueCommand&EditOptions;
 
 // Dependencies are one-based positions in the current schedule. Persisted
 // links and edits use stable slot ids, including generated slots such as 102.
@@ -13,7 +16,14 @@ export function revisionSlots(items:Assignment[],slot:number){
   return affected;
 }
 
-export function revisionTargets(items:Assignment[],links:Links,rows:Job[],command:QueueCommand,clips:boolean){
+export function revisionTargets(items:Assignment[],links:Links,rows:Job[],command:Revision,clips:boolean){
+  if(command.slots){
+    const selected=items.filter(t=>command.slots!.includes(t.slot));
+    const roles=new Set(selected.map(t=>t.role));
+    if(!selected.length||selected.length!==command.slots.length||command.roles&&
+      (roles.size!==command.roles.length||!command.roles.every(id=>roles.has(id))))return [];
+    return selected;
+  }
   if(command.job)return items.filter(t=>links[t.slot]===command.job);
   if(command.step)return items.filter((_,i)=>i+1===command.step);
   if(command.roles?.length){
@@ -40,8 +50,26 @@ export function revisionTargets(items:Assignment[],links:Links,rows:Job[],comman
   return writers.length?writers:items;
 }
 
-export function exactRevision(matches:Assignment[],command:QueueCommand){
+export function exactRevision(matches:Assignment[],command:Revision){
+  if(command.slots)return matches.length>0&&matches.length===command.slots.length;
   return matches.length===(command.roles?.length||1)&&new Set(matches.map(m=>m.role)).size===matches.length;
+}
+
+// Keep every accepted developer constraint until a deliberate replacement.
+// Never truncate the oldest lines to make space for a newer instruction.
+export function revisionNote(item:Assignment,previous:string|undefined,edit:Revision,manual=false){
+  const lines=previous?.split('\n')??[];
+  const next=edit.revise?.trim();
+  if(edit.replace){
+    const at=lines.indexOf(edit.replace);
+    if(at<0||at!==lines.lastIndexOf(edit.replace))throw Error('The constraint to replace changed. Check the assignment and choose one exact line.');
+    lines.splice(at,1);
+  }
+  const constraints=manual&&next?[]:lines;
+  const additions=next?.split('\n').filter(line=>!constraints.includes(line))??[];
+  const note=[...constraints,...additions].join('\n').trim()||'Try again. Take a different approach and verify the result.';
+  revisionGoal(item,note);
+  return {note,constraints};
 }
 
 // Integration and review may be several dependency edges away. Preserve

@@ -16,11 +16,13 @@ import {
   pieceTypes,newPiece,latest,revise,storePiece,readPiece,pieceList,removePiece,namedContent,
   piecePrompt,suggestion,implementation,titleOf,byteSize,exportPath,exportData,
   type Piece,type Kind,type Lab,
-} from './pieces';
+} from './pieces.ts';
 import './pieces.css';
 
 const Shader=lazy(()=>import('./shaderpreview').then(m=>({default:m.ShaderPreview})));
 const Post=lazy(()=>import('./PostStudio').then(m=>({default:m.PostStudio})));
+const EventStudio=lazy(()=>import('./EventStudio'));
+const PieceTransfer=lazy(()=>import('./PieceTransferDialog'));
 type Props={
   page:'pieces'|Lab;navigate:(page:'pieces'|Lab|'deck')=>void;project:Project|null;game:GameIndex|null;
   builds:Builds;chat:PieceChat;agent:string;model:string|null;connected:boolean;scratch:string;
@@ -34,7 +36,7 @@ const date=(at:number)=>new Date(at).toLocaleDateString(undefined,{month:'short'
 function NewPiece({create}:{create:(kind:Kind)=>void}){
   return <div className="piece-types">{(Object.keys(pieceTypes) as Kind[]).map(kind=>{
     const item=pieceTypes[kind];
-    const lab=kind==='shader'||kind==='post';
+    const lab=kind==='shader'||kind==='post'||kind==='audio'||kind==='effect';
     return <button key={kind} data-kind={kind} data-lab={lab} onClick={()=>create(kind)}>
       <span className="piece-tile-top"><Glyph name={item.icon} size={24}/>
         {lab&&<b>Live editor</b>}<Icon d={lab?'M6 18 18 6M7 6h11v11':'M5 12h14m-6-6 6 6-6 6'} size={17}/></span>
@@ -43,11 +45,15 @@ function NewPiece({create}:{create:(kind:Kind)=>void}){
   })}</div>;
 }
 
-export default function Pieces({page,navigate,project,game,builds,chat,agent,model,connected,scratch,refresh,setup,openProject}:Props){
+export default function Pieces({page,navigate,project,game,builds,chat,agent,model,connected,scratch,refresh,setup,openProject,target}:Props&{target?:string}){
   const [library,reload]=useState(pieceList);
   const [chosen,select]=useState(()=>localStorage.getItem(selectionKey));
   const [edit,setEdit]=useState<Edit>();
   const [query,search]=useState('');
+  const [event,setEvent]=useState<{id:string;version:number}>();
+  const [transfer,setTransfer]=useState<File|Piece>();
+  const packageFile=useRef<HTMLInputElement>(null);
+  useEffect(()=>{setEvent(undefined);setTransfer(undefined)},[page]);
   const [creating,setCreating]=useState(false);
   const [error,fail]=useState('');
   const [notice,notify]=useState('');
@@ -91,6 +97,14 @@ export default function Pieces({page,navigate,project,game,builds,chat,agent,mod
     select(id);setCreating(false);fail('');notify('');
     try{localStorage.setItem(selectionKey,id)}catch{ /* keeping the selection is optional */ }
   }
+  useEffect(()=>{
+    if(!target?.startsWith('piece:')||page!=='pieces')return;
+    const id=target.split(':')[1];
+    if(!library.pieces.some(p=>p.id===id)){fail('This game piece is no longer available.');return}
+    search('');choose(id);
+    const frame=requestAnimationFrame(()=>title.current?.focus());
+    return ()=>cancelAnimationFrame(frame);
+  },[page,target]);
   function save(p:Piece){
     try{
       storePiece(p);
@@ -181,14 +195,30 @@ export default function Pieces({page,navigate,project,game,builds,chat,agent,mod
   }
   if(page!=='pieces'){
     const storageKey=onPage?'piece-'+onPage.id+'-'+onPage.version+'-'+(onPage.proposal??'editor'):'scratch-'+scratch;
-    const props={storageKey,initial:onPage?.content,onSavePiece:saveLab};
+    const props={storageKey,initial:onPage?.content,onSavePiece:saveLab,game,projectId:project?.id??null};
     return <div className="piece-lab">
       {onPage&&<div className="piece-return"><button className="deck-btn" onClick={()=>navigate('pieces')}>← Game pieces</button>
         <span>{onPage.proposal?'Previewing suggested changes':'Editing'} · {piece&&titleOf(piece)} · v{onPage.version}</span>
         <small>Saving adds a version to this piece</small></div>}
       {error&&<div role="alert" className="piece-error">{error}</div>}
       <Suspense fallback={<div className="previewloading">Opening editor…</div>}>
-        {page==='shader'?<Shader key={storageKey} {...props} projectId={project?.id??null} projectName={project?.name??null}/>:<Post key={storageKey} {...props}/>}
+        {page==='shader'?<Shader key={storageKey} {...props} projectName={project?.name??null}/>:<Post key={storageKey} {...props}/>}
+      </Suspense>
+    </div>;
+  }
+
+  if(event&&piece?.id===event.id&&(piece.kind==='audio'||piece.kind==='effect')){
+    return <div className="piece-lab">
+      {error&&<div className="piece-error" role="alert">{error}</div>}
+      <Suspense fallback={<div className="previewloading">Opening editor…</div>}>
+        <EventStudio key={piece.id+'-'+event.version} kind={piece.kind} name={piece.name}
+          content={latest(piece).content} game={game} projectId={project?.id??null} onCancel={()=>setEvent(undefined)}
+          onSave={(name,content)=>{
+            const current=readPiece(piece.id);
+            if(!current||current.versions.length!==event.version)throw Error('This piece changed. Reopen the latest version.');
+            const next=revise({...current,name},content);
+            if(save(next)){setEvent(undefined);notify('Saved locally · v'+next.versions.length)}
+          }}/>
       </Suspense>
     </div>;
   }
@@ -205,9 +235,20 @@ export default function Pieces({page,navigate,project,game,builds,chat,agent,mod
     newButton.current?.focus();
   }
   return <div className="piece-workspace" data-kind={piece?.kind} data-version={piece?.versions.length}>
+    {transfer&&<Suspense fallback={null}>
+      <PieceTransfer source={transfer} game={game} onCancel={()=>setTransfer(undefined)}
+        onAccept={incoming=>{
+          storePiece(incoming);reload(pieceList());choose(incoming.id);search('');setTransfer(undefined);
+          notify('Imported '+titleOf(incoming)+' · v'+incoming.versions.length);
+        }}/>
+    </Suspense>}
     <aside className="piece-library">
       <h2>Game pieces <span>{library.pieces.length}</span></h2>
       <button className="launch" ref={newButton} onClick={()=>{setCreating(true);fail('');notify('')}}><Icon d={ICONS.plus}/>New piece</button>
+      <input hidden type="file" ref={packageFile} accept=".piece.json,.json" onChange={e=>{
+        const file=e.target.files?.[0];e.target.value='';if(file)setTransfer(file);
+      }}/>
+      <button className="piece-link piece-import" onClick={()=>packageFile.current?.click()}><Icon d={ICONS.folder}/>Import package</button>
       <input type="search" aria-label="Search game pieces" title="Search by name or type" placeholder="Find a piece…" value={query} onChange={e=>search(e.target.value)}
         onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&matches.length){
           choose(matches[0].id);requestAnimationFrame(()=>composer.current?.focus());
@@ -233,7 +274,9 @@ export default function Pieces({page,navigate,project,game,builds,chat,agent,mod
         <div><input ref={title} className="piece-title" aria-label="Piece name" title="Click to rename" maxLength={80} value={piece.name} placeholder={'Untitled '+info.name.toLowerCase()} onChange={e=>save({...piece,name:e.target.value})}
           onBlur={()=>finishRename(piece)} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur()}}/>
           <small>{info.name} · v{piece.versions.length} · {dirty?'Draft saved locally':'Saved on this device'}</small></div>
-        {latest(piece).content&&<button className="deck-btn piece-edit" onClick={()=>openLab(piece)}>{piece.kind==='shader'?'Edit in Shader Lab':'Edit in Post Studio'} <span>↗</span></button>}
+        {piece.kind==='audio'||piece.kind==='effect'?<button className="deck-btn piece-edit" onClick={()=>{fail('');setEvent({id:piece.id,version:piece.versions.length})}}>
+          {piece.kind==='audio'?'Open Sound Studio':'Open VFX Studio'} <span>↗</span>
+        </button>:latest(piece).content&&<button className="deck-btn piece-edit" onClick={()=>openLab(piece)}>{piece.kind==='shader'?'Edit in Shader Lab':'Edit in Post Studio'} <span>↗</span></button>}
         <button className="iconbtn" title="Duplicate piece" aria-label="Duplicate piece" onClick={()=>{
           const name=titleOf(piece).slice(0,75)+' copy';
           const copy=newPiece(piece.kind,name,namedContent(latest(piece).content,name));
@@ -299,6 +342,7 @@ export default function Pieces({page,navigate,project,game,builds,chat,agent,mod
             {v.brief&&<p title={v.brief}>{v.brief}</p>}</div>).reverse()}
         </details>
         {latest(piece).content&&<details className="piece-history"><summary>Source & settings</summary><pre>{latest(piece).content}</pre></details>}
+        <button className="deck-btn piece-package" disabled={dirty||!ready} title={dirty?'Save a version before sharing':'Export saved versions without private chat or tasks'} onClick={()=>setTransfer(piece)}>Share piece package</button>
         {job&&<div className="piece-task" data-status={job.status} data-state={taskLabel==='Complete'?'done':active&&!job.approvals?.length?'active':'attention'}>
           <div><strong role="status">{taskLabel}</strong><small>Task #{job.id} · v{lastJob?.version}</small></div>
           <p>{job.activity}</p>

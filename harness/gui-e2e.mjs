@@ -937,7 +937,14 @@ async function reviseLiveBuild() {
   // An Animator returns while an independent Sound designer stays at a
   // permission prompt. Gameplay can start as soon as motion.ts is available.
   // Use the fake provider only. Every retry must go through the native host.
-  const plan = { tasks: [
+  const plan = { slice:{
+    moment:'Hear a soft landing after a long jump.',
+    beats:[
+      {trigger:'At heel strike',response:'Plant the foot and play one chime.',check:'One cue at contact.'},
+      {trigger:'On a miss',response:'Keep the foot free.',check:'No chime in the air.'}
+    ],
+    playtest:'Jump across the gap, miss, then retry.'
+  }, tasks: [
     { role: 'animation', scope: 'motion.ts', goal: 'Tune the runtime walk cycle.' },
     { role: 'audio', scope: 'audio.ts', goal: 'Add the arrival cue.' },
     { role: 'code', scope: 'steps.ts', goal: 'Drive footsteps from the walk cycle.', dependsOn: [1] },
@@ -991,6 +998,13 @@ async function reviseLiveBuild() {
   check('feedback during planning reaches the matching specialist before their first attempt',
     prompts().some(p=>p.startsWith('Role - Sound designer ') && p.includes('Use a soft chime.')) &&
     prompts().some(p=>p.startsWith('Role - Animator ') && p.includes('Verify at quarter speed')));
+  check('animation, sound and gameplay share the same cue and contrasting miss',
+    prompts().slice(1).every(p=>p.includes('No chime in the air.') && p.includes('One cue at contact.')));
+  await click('.build-card .play-direction summary');
+  check('the user can inspect the planned interaction and replay route',
+    await evalJs('document.querySelector(".play-direction[open]")?.innerText.includes("Jump across the gap, miss, then retry.")'));
+  await shot('05c-play-direction');
+  await click('.build-card .play-direction summary');
   // New agents will now wait for permission, including the next Animator.
   writeFileSync(agentConfig, original);
   const audioId = await evalJs(task(1));
@@ -1038,6 +1052,44 @@ async function reviseLiveBuild() {
     readFileSync(join(projectDir, 'motion.ts'), 'utf8') === script && prompts().length === 6);
   await click('[data-page="director"]');
   await waitFor('!!document.querySelector(".make-brand")');
+}
+
+async function workerApprovals(){
+  const from=readAgentLog().length;
+  const approvals=entries=>entries.slice(from).filter(e=>e.kind==='host-response'&&e.body?.result?.outcome?.optionId);
+  async function anotherWorker(){
+    await waitFor('!!document.querySelector(".result .deck-actions .deck-btn")',{label:'worker retry available'});
+    await clickText('.result .deck-actions .deck-btn','Run again…');
+    await waitFor('document.querySelector(".brief-form .launch")?.disabled === false');
+    await click('.brief-form .launch');
+  }
+  await anotherWorker();
+  await waitFor('!!document.querySelector(".result .permcard") && !!document.querySelector(".result .worker-approval-toggle")',{label:'worker awaiting approval'});
+  await click('.result .worker-approval-toggle');
+  await waitFor('!!document.querySelector("dialog.worker-approval-confirm[open] .worker-approval-cancel")',{label:'enable confirmation'});
+  await shot('05d-approve-confirm');
+  await click('.worker-approval-confirm .worker-approval-cancel');
+  check('cancelling auto-approve leaves the current decision in the queue',
+    await evalJs('!!document.querySelector(".result .permcard")') && !approvals(readAgentLog()).length);
+  await click('.result .worker-approval-toggle');
+  await click('.worker-approval-confirm .worker-approval-enable');
+  await waitForLog(l=>approvals(l).length===1,'pending worker permission cleared');
+  await waitFor('!document.querySelector(".result .permcard") && !!document.querySelector(".result .deck-actions")');
+  await anotherWorker();
+  await waitForLog(l=>approvals(l).length===2,'subsequent worker permission cleared');
+  await waitFor('!!document.querySelector(".result .deck-actions")');
+  check('pending and future workers each get a one-time approval',approvals(readAgentLog()).every(e=>e.body.result.outcome.optionId==='allow_once'));
+  await click('.deck-x');
+  await waitFor('!!document.querySelector(".approval-strip .worker-approval-toggle[aria-pressed=true]")');
+  await shot('05e-approve-active');
+  await click('.approval-strip .worker-approval-toggle');
+  await waitFor('!document.querySelector(".approval-strip .worker-approval-toggle[aria-pressed=true]")');
+  await click('.run-row');
+  await anotherWorker();
+  await waitFor('!!document.querySelector(".result .permcard")',{label:'manual decision after disabling'});
+  check('turning auto-approve off restores manual review',approvals(readAgentLog()).length===2);
+  await click('.result .stop');
+  await waitFor('document.querySelector(".job-meta")?.textContent.includes("Stopped")');
 }
 
 // A faceted crystal with distinct geometry and color for each candidate.
@@ -1234,7 +1286,9 @@ async function nativeDirectorTools() {
   await typeInto('.modal [data-field="folder"]', root);
   await clickText('.modalactions .btn', 'Create project');
   await waitFor(`document.querySelector(".projcard.active .projname")?.textContent === "Studio tools" &&
-    !!document.querySelector('.director-intro[data-existing="true"]')`, {label:'isolated project indexed for Director MCP'});
+    !!document.querySelector('.director-intro[data-existing="false"][data-source-only="true"]')`, {label:'isolated source indexed without misclassifying a helper as a game'});
+  check('the standalone mist script is visible for inspection without claiming a playable game',
+    (await textOf('.director-intro')).includes('I found source files here.'));
 
   const original = readFileSync(agentConfig, 'utf8');
   const from = readAgentLog().length;
@@ -1305,6 +1359,9 @@ async function recoverUnrealHud(choose,engine,mode,openEngineControls) {
       'document.querySelector('+q(step+' .step-info')+')?.textContent.match(/Task #([0-9]+)/)?.[1] !== '+q(previous),
       {label:'blocked Unreal interface task'});
     if(!previous){
+      // The paused state can arrive one frame before the final activity
+      // message shifts the card. Measure after layout before clicking it.
+      await evalJs('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
       await click('.build-jump[data-kind="attention"]');
       await waitFor('document.activeElement.matches(".step-toggle[aria-expanded=true]")',{label:'jump to blocked assignment'});
       check('the blocked task shortcut focuses the task needing attention',
@@ -1694,6 +1751,18 @@ const run = async () => {
   await choose(mode, 'auto');
   await choose(engine, 'Unreal');
   check('Unreal uses the saved project mode', await openEngineControls() === 'auto');
+  await waitFor('!!document.querySelector(".player-packages button")');
+  check('Unreal provides a separate action for exporting a local player',
+    (await textOf('.player-packages button')).includes('Package game'));
+  await click('.player-settings > summary');
+  await choose('.player-settings select','wide');
+  await waitFor('document.querySelector(".display-sizes")?.textContent.includes("2560×1080")');
+  check('the display profile includes three test sizes and an automatic display rollback',
+    await evalJs('document.querySelectorAll(".display-sizes span").length===3 && document.querySelector(".player-settings").textContent.includes("15 seconds")'));
+  await evalJs('document.querySelector(".player-settings").scrollIntoView({block:"center",behavior:"instant"})');
+  await shot('01c-player-settings');
+  await choose('.player-settings select','desktop');
+  await click('.player-settings > summary');
   await choose(mode, 'headless');
   check('headless Unreal hides render requests and live connections', await evalJs(
     '!document.querySelector(".engine-qa, .engine-controls .ue-tools")'
@@ -1710,6 +1779,15 @@ const run = async () => {
   await waitFor('!document.querySelector(".inspector[open]")');
   await click('[data-page="director"]');
   await choose(engine, 'Auto');
+
+  await click('[data-page="verify"]');
+  await waitFor('!!document.querySelector(".pt-lab")',{label:'local Playtest lab'});
+  await clickText('.pt-lab button','Reconnect exercise');
+  await waitFor('document.querySelector(".pt-lab").textContent.includes("Run two isolated clients")');
+  await clickText('.pt-lab button','Run two isolated clients');
+  await waitFor('document.querySelector(".pt-lab").textContent.includes("two worker clients finished")',
+    {label:'two local reconnect clients in the bundled WebView'});
+  check('a pair of real browser workers finishes the reconnect exercise without a provider',true);
 
   // 3. connect an agent
   await click('[data-page="chat"]');
@@ -1967,6 +2045,7 @@ const run = async () => {
   await waitFor('!!document.querySelector(".result .permcard")',{label:'specialist approval'});
   await click('.result .stop');
   await waitFor('document.querySelector(".job-meta")?.textContent.includes("Stopped")',{label:'cancelled specialist'});
+  await workerApprovals();
   await click('.deck-x');
   await click('[data-page="chat"]');
 
