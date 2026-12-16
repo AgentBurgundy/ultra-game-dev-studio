@@ -535,7 +535,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       }
       setFiles([]);
       update({provider,draft:'',lines:[...lines,reply]});
-      if(result.stop_reason!=='end_turn')setError('Reply interrupted ('+result.stop_reason+'). Ask the Director to continue.');
+      if(result.stop_reason!=='end_turn')setError(result.stop_reason==='cancelled'?'The provider stopped this reply after Studio declined one of its actions. Ask the Director to continue.':'Reply interrupted ('+result.stop_reason+'). Ask the Director to continue.');
     } catch(e) {
       if(ticket!==turn.current)return;
       const detail=String(e).replace(/^Error:\s*/,'');

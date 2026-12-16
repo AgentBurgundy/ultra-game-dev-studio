@@ -789,6 +789,10 @@ impl AcpManager {
                             }
                             let policy = if sink_reader.decline_request(&msg["params"]) {
                                 PermissionPolicy::AutoDeny
+                            } else if sink_reader.director() && crate::director_mcp::own_tool_request(&msg["params"]) {
+                                // Studio validates and runs its own tools. Denying the
+                                // card would cancel the Director's whole reply.
+                                PermissionPolicy::AutoAllow
                             } else { *policy_holder.lock().await };
                             let chosen = match policy {
                                 PermissionPolicy::AutoAllow => pick_option(options, true),

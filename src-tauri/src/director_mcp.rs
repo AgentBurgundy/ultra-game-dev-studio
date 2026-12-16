@@ -111,6 +111,30 @@ fn supports(name: &str) -> bool {
     tools(true).iter().any(|tool| tool["name"] == name)
 }
 
+/// True when an adapter's permission card is for one of Studio's own Director
+/// tools. Grok, for example, asks before every MCP call ("ultra_studio__studio_inspect"),
+/// and a rejected card cancels the whole reply.
+pub(crate) fn own_tool_request(params: &Value) -> bool {
+    let call = &params["toolCall"];
+    let name = call.pointer("/rawInput/tool_name").and_then(Value::as_str)
+        .or_else(|| call["title"].as_str()).unwrap_or("");
+    let name = name.strip_prefix("mcp__").unwrap_or(name);
+    let Some(rest) = name.strip_prefix("ultra_studio") else { return false };
+    let tool = rest.trim_start_matches(['_', '/', '.', ':']);
+    !tool.is_empty() && tools(true).iter().any(|t| t["name"] == tool)
+}
+
+#[test]
+fn only_studio_tools_are_recognised_in_permission_cards() {
+    let card = |title: &str| json!({"toolCall":{"title":title,"rawInput":{"tool_name":title}}});
+    assert!(own_tool_request(&card("ultra_studio__studio_inspect")));
+    assert!(own_tool_request(&card("mcp__ultra_studio__studio_inspect")));
+    assert!(!own_tool_request(&card("ultra_studio__shell")));
+    assert!(!own_tool_request(&card("unity_mcp__studio_inspect")));
+    assert!(!own_tool_request(&card("Bash")));
+    assert!(!own_tool_request(&json!({})));
+}
+
 pub(crate) fn claude_tools() -> Vec<String> {
     tools(true).iter().filter_map(|t| t["name"].as_str())
         .map(|name| format!("mcp__ultra_studio__{name}")).collect()
