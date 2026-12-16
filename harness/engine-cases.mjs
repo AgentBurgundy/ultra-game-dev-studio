@@ -355,10 +355,10 @@ test('preview model discovery works automatically and manually without connectin
   assert.deepEqual(await invoke('chat_sessions'),[]);
   assert.equal(window.__TAURI__.preview,true);
   assert.equal(await invoke('account_status',{id:'codex'}),'preview');
-  assert.equal(await invoke('saved_ollama'),null);
+  assert.equal(await invoke('saved_model_server',{provider:'magnitude'}),null);
   await assert.rejects(invoke('provider_catalog',{id:'not-a-provider'}),/desktop/i);
   await assert.rejects(invoke('provider_guide',{id:'codex'}),/desktop/i);
-  await assert.rejects(invoke('configure_ollama',{url:'http://localhost:11434'}),/desktop/i);
+  await assert.rejects(invoke('configure_model_server',{provider:'ollama',url:'http://localhost:11434'}),/desktop/i);
   const connected=await invoke('director_connect',{agentId:'codex',model:manual.models.at(-1)});
   assert.deepEqual(connected.models,manual.models);
   assert.equal(connected.current_model,manual.models.at(-1));

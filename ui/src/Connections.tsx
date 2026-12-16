@@ -12,7 +12,7 @@ export {accountLabel} from './providerSetup';
 type Props={setup:ProviderSetup;catalogs:Record<string,ConnectInfo>;busy:boolean;locked:(id:string)=>boolean;
   project?:number|null;jobs?:Job[];channels?:Record<string,{turn?:string}>;
   current:string;currentModel?:string;choose:(id:string,model:string)=>Promise<void>};
-export function Connections({setup:s,catalogs,busy,locked,current,currentModel,choose,project=null,jobs=[],channels={}}:Props){
+export function Connections({setup:s,catalogs,busy,locked=()=>false,current,currentModel,choose,project=null,jobs=[],channels={}}:Props){
   const dialog=useRef<HTMLDialogElement>(null);
   const {details,setDetails,preview}=s;
   const [url,setUrl]=useState('');

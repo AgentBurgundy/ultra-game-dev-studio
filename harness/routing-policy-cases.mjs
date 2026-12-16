@@ -5,7 +5,7 @@ import {chooseModel,checkRoutes,providers,optionId,savedSelection} from '../ui/s
 const agents=['a','cloud','ollama'].map(id=>({id,name:id,installed:true,auth:'signed in',drivable:true}));
 const director={agent:'a',model:'writer'};
 const endpoint='http://127.0.0.1:11434';
-const access={allowed:['ollama'],endpoint,configured:endpoint};
+const access={allowed:['ollama'],endpoints:{ollama:endpoint},configured:{ollama:endpoint}};
 const live={a:{models:['writer']},cloud:{models:['brain'],model_hints:{brain:'flagship coding'}},ollama:{models:['private']}};
 const choices=providers(agents,live,[],'a');
 
@@ -27,7 +27,7 @@ test('local access blocks old overrides, excludes cloud ranking and pins an exac
   assert.equal(chooseModel('code',{code:optionId('cloud','brain')},choices,director,access).blocked,true);
   assert.equal(chooseModel('code',{team:'director'},choices,director,access).blocked,true);
   assert.equal(chooseModel('code',{team:'best'},choices,director,{...access,allowed:[]}).blocked,true);
-  const moved=chooseModel('code',{team:optionId('ollama','private')},choices,director,{...access,configured:endpoint+'0'});
+  const moved=chooseModel('code',{team:optionId('ollama','private')},choices,director,{...access,configured:{ollama:endpoint+'0'}});
   assert.equal(moved.blocked,true);
   assert.match(moved.reason,/address changed/);
 });

@@ -30,14 +30,14 @@ import {rigExample} from './rig-fixture.mjs';
 
 const render=renderToStaticMarkup;
 const discovered=Object.entries(builtinNames).map(([id,name])=>({id,name,installed:id!=='deepseek',auth:'unknown'}));
-const welcome=render(<Connections setup={{open:true,agents:discovered,links:{},details:'deepseek',automatic:true}}
+const welcome=render(<Connections setup={{open:true,agents:discovered,links:{},servers:{},details:'deepseek',automatic:true}}
   catalogs={{grok:{models:['test']}}} first current="grok"/>);
 for(const label of ['Connect your AI','1 model list ready','Codex','Claude Code','MiniMax','DeepSeek','Grok','Gemini','Ollama',
   'Add server','aria-label="Model Grok"','>Connect<','Install OpenCode','Automatically connect configured providers'])assert.ok(welcome.includes(label),label);
-const otherReady=render(<Connections setup={{open:true,agents:discovered,links:{},automatic:true}}
+const otherReady=render(<Connections setup={{open:true,agents:discovered,links:{},servers:{},automatic:true}}
   catalogs={{grok:{models:['test']}}} first current="codex"/>);
 assert.ok(otherReady.includes('aria-label="Choose Grok"'));
-const currentModel=render(<Connections setup={{open:true,agents:discovered,links:{},details:'grok',automatic:true}}
+const currentModel=render(<Connections setup={{open:true,agents:discovered,links:{},servers:{},details:'grok',automatic:true}}
   catalogs={{grok:{models:['first','selected']}}} first current="grok" currentModel="selected"/>);
 assert.ok(currentModel.includes('value="selected" selected=""'),'reopening provider settings retains the chosen Director model');
 assert.equal(hostTool('gemini'),'Antigravity CLI');
@@ -46,13 +46,14 @@ for(const [auth,expected] of [['signed out',false],['unknown',false],['signed in
   assert.equal(canDiscover({id:'grok',installed:true,auth},null),expected);
 }
 const serverAgent={id:'ollama',auth:'unknown',installed:true};
-const setupOllama=render(<Connections setup={{open:true,agents:[serverAgent],links:{},details:'ollama',automatic:false}} catalogs={{}} current=""/>);
+const setupOllama=render(<Connections setup={{open:true,agents:[serverAgent],links:{},servers:{},details:'ollama',automatic:false}} catalogs={{}} current=""/>);
 for(const label of ['Connect through SSH','Use tunnel address',tunnelUrl])assert.ok(setupOllama.includes(label));
 assert.equal(ollamaTunnel('player@nas.local'),'ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:11435:127.0.0.1:11434 player@nas.local');
 assert.ok(ollamaTunnel('player@192.168.1.50'));
 for(const value of ['-o@host','user:pass@host','user@host; echo','user@host -o','user@host\nx','user@local|cat','u@$(cmd)'])assert.equal(ollamaTunnel(value),'');
-assert.equal(canDiscover(serverAgent,null),false);
-assert.equal(canDiscover(serverAgent,{url:'http://nas',models:['a']}),true);
+assert.equal(canDiscover(serverAgent,{ollama:null}),false);
+assert.equal(canDiscover(serverAgent,{magnitude:{url:'http://nas',models:['a']}}),false);
+assert.equal(canDiscover(serverAgent,{ollama:{url:'http://nas',models:['a']}}),true);
 const localDirector={agent:'ollama',model:'studio-ollama/local'};
 const cloud=[{id:'cloud',models:['flagship'],connected:true,hints:{}}];
 assert.equal(chooseModel('code',{},cloud,localDirector).model,localDirector.model);

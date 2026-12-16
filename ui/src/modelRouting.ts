@@ -1,6 +1,6 @@
 import type {AgentStatus,ConfigChoice,ConnectInfo} from './types';
 import type {Job} from './specialists';
-import {builtinNames,isServer} from './providerSetup';
+import {builtinNames,isServer} from './providerIds.ts';
 
 export type Routing=Record<string,string>;
 export type Provider={id:string;name:string;models:string[];hints:Record<string,string>;current?:string;connected:boolean;

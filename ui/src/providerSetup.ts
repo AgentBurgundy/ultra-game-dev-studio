@@ -2,11 +2,8 @@ import {useEffect,useRef,useState} from 'react';
 import {call} from './game';
 import type {AgentStatus,ConnectInfo} from './types';
 
-export const builtinNames:Record<string,string>={codex:'Codex',claude:'Claude Code',mcode:'MiniMax',grok:'Grok',gemini:'Gemini',deepseek:'DeepSeek',ollama:'Ollama',magnitude:'Magnitude'};
-// Self-hosted model servers. Each is its own provider with its own saved server.
-export const serverProviders=['ollama','magnitude'];
-export const isServer=(id?:string)=>!!id&&serverProviders.includes(id);
-export const modelName=(id:string)=>id.replace(/^studio-(ollama|magnitude)\//,'');
+import {builtinNames,isServer,serverProviders} from './providerIds.ts';
+export {builtinNames,serverProviders,isServer,modelName} from './providerIds.ts';
 export type Server={kind?:string;url:string;models:string[];openai?:boolean;keyed?:boolean};
 export type Servers=Record<string,Server|null>;
 export const tunnelUrl='http://127.0.0.1:11435';
