@@ -1,4 +1,4 @@
-import { createVM } from './game/sandbox.mjs'
+import { createVM, loadSandbox } from './game/sandbox.mjs'
 
 const hz = 60, frameLimit = 150
 const scripts = [
@@ -25,6 +25,7 @@ function report(ok, message) {
 }
 
 export async function checkGame(code) {
+  await loadSandbox()
   const deadline = performance.now() + 3000
   const baseline = [], results = []
   let responsive = false, objective = false, peak = 0, where = 'Setup'
@@ -99,6 +100,7 @@ function policy(kind, seed) {
 }
 
 export async function benchmarkGame(code) {
+  await loadSandbox()
   const deadline = performance.now() + 9000
   const runs = []
   try {

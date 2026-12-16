@@ -1076,6 +1076,11 @@ mod tests {
         let folder=std::env::temp_dir().join(format!("studio-files-{:x}",getrandom::u64().unwrap()));
         std::fs::create_dir_all(folder.join("Art/Rigs")).unwrap();
         std::fs::write(folder.join("Core.cs"),"fixture").unwrap();
+        // Providers see the canonical project root. Temp folders on macOS
+        // (/var -> /private/var) and Windows runners (8.3 names) are aliases.
+        let canonical=folder.canonicalize().unwrap();
+        let canonical=canonical.to_str().unwrap();
+        let folder=PathBuf::from(canonical.strip_prefix(r"\\?\").unwrap_or(canonical));
         let store=Store::open(Path::new(":memory:")).unwrap();
         let project=store.create_project("Test",folder.to_str().unwrap()).unwrap().id;
         let hub=Hub::default();

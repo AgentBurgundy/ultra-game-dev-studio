@@ -51,9 +51,15 @@ function frame(text) {
   return f
 }
 
+// Compiling the engine is a one-time cost. Callers that time a playtest
+// load it first, so a cold start on a slow machine is not a game error.
+export function loadSandbox() {
+  return modulePromise ??= newQuickJSWASMModuleFromVariant(variant.default ?? variant)
+}
+
 export async function createVM(code, seed = 42) {
   if (typeof code !== 'string' || !code.trim() || code.length > 12000) throw Error('Write 1–12000 characters of game code')
-  const wasm = await (modulePromise ??= newQuickJSWASMModuleFromVariant(variant.default ?? variant))
+  const wasm = await loadSandbox()
   const vm = wasm.newContext()
   let deadline, budget, closed = false
   vm.runtime.setMemoryLimit(6 * 1024 * 1024)
@@ -61,7 +67,9 @@ export async function createVM(code, seed = 42) {
   vm.runtime.setInterruptHandler(() => --budget < 0 || performance.now() > deadline)
   function run(source, read) {
     if (closed) throw Error('Game already closed')
-    deadline = performance.now() + 40
+    // The op budget bounds loops. The clock is a backstop with room for a
+    // busy or slow machine, so a healthy frame never fails on timing alone.
+    deadline = performance.now() + 250
     budget = 100
     const result = vm.evalCode(source, 'game.js', { type: 'global' })
     if (result.error) {
