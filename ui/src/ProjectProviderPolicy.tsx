@@ -82,7 +82,7 @@ export function ProjectProviderPolicy({id,providers}:{id:number;providers:Provid
     {allowed?.includes('ollama')&&<>
       <p>Approve this exact server. Changing the address pauses Ollama requests until you approve again.</p>
       {changed&&<p role="alert">Previously approved · {policy.endpoint}</p>}
-      <code>{server||'Configure an Ollama server in AI providers first.'}</code>
+      <code>{server||'Add your model server in AI providers first.'}</code>
       <p>For local work, use a trusted local server and local models. Studio can’t control forwarding by servers, tools or adapters.</p>
     </>}
     {allowed?.length===0&&<p>No providers selected. All project prompts will be blocked.</p>}

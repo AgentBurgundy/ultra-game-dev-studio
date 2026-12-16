@@ -531,7 +531,7 @@ fn pin_models(models:&mut Vec<String>,server:Option<&crate::ollama::Server>,requ
         None=>m.starts_with("deepseek/")&&m.len()>"deepseek/".len()
     });
     let first=models.first().ok_or(if server.is_some(){
-        "OpenCode did not offer any models from the saved Ollama server. Check the server and update OpenCode."
+        "OpenCode did not offer any models from the saved model server. Check the server and update OpenCode."
     }else{"No DeepSeek models in OpenCode. Run opencode auth login deepseek and reconnect."})?;
     if let Some(id)=requested{
         if !models.iter().any(|m|m==id){return Err("This model is unavailable for the chosen provider. Refresh AI providers and choose another model.".into())}
@@ -671,14 +671,14 @@ impl AcpManager {
 
     pub async fn connect_specialist(&self,store:&Store,sink:Arc<dyn EventSink>,opts:ConnectOptions,unreal:Option<crate::unreal::background::Request>)->Result<ConnectInfo,String>{
         let mut server=if opts.agent_id=="ollama" {
-            Some(store.ollama()?.ok_or("Add your Ollama server in AI providers first.")?)
+            Some(store.ollama()?.ok_or("Add your model server in AI providers first.")?)
         }else{None};
         crate::provider_policy::check(store,opts.project_id,&opts.agent_id,server.as_ref().map(|s|s.url.as_str()))?;
         // OpenCode reflects the configured Ollama model list. Refresh it
         // from the approved endpoint before any real project session.
         if let Some(saved)=&server {
             if opts.project_id>0 && opts.command_override.is_none() && std::env::var_os("UGDS_AGENT_CMD").is_none_or(|s|s.is_empty()) {
-                server=Some(crate::ollama::Server::discover(&saved.url).await?);
+                server=Some(saved.refresh().await?);
                 crate::provider_policy::check(store,opts.project_id,&opts.agent_id,server.as_ref().map(|s|s.url.as_str()))?;
             }
         }
@@ -710,7 +710,7 @@ impl AcpManager {
             let config=match &server {
                 Some(server)=>server.config(),
                 None if opts.agent_id=="deepseek"=>json!({"enabled_providers":["deepseek"]}),
-                None=>return Err("Add your Ollama server in AI providers first.".into())
+                None=>return Err("Add your model server in AI providers first.".into())
             };
             command.env("OPENCODE_CONFIG_CONTENT",config.to_string());
         }

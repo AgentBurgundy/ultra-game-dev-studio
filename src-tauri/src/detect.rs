@@ -313,7 +313,7 @@ pub fn detect_all() -> Vec<AgentStatus> {
     ];
     let mut ollama=agents.last().unwrap().clone();
     ollama.id="ollama".into();
-    ollama.name="Ollama".into();
+    ollama.name="Ollama / Magnitude".into();
     agents.push(ollama);
     agents
 }

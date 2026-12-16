@@ -32,14 +32,22 @@ pub async fn provider_catalog(app:tauri::AppHandle,store:tauri::State<'_,Store>,
 #[tauri::command]
 pub fn saved_ollama(store:tauri::State<'_,Store>)->Result<Option<Server>,String>{store.ollama()}
 
+/// `key` replaces the saved API key. Without one, a saved key is reused
+/// for the same address, so refreshing the list never asks for it again.
 #[tauri::command]
-pub async fn configure_ollama(store:tauri::State<'_,Store>,hub:tauri::State<'_,crate::jobs::Hub>,url:Option<String>)->Result<Option<Server>,String>{
+pub async fn configure_ollama(store:tauri::State<'_,Store>,hub:tauri::State<'_,crate::jobs::Hub>,url:Option<String>,key:Option<String>)->Result<Option<Server>,String>{
+    let saved=store.ollama().ok().flatten();
     let server=match url{
-        Some(input)=>Some(Server::discover(&input).await?),
+        Some(input)=>{
+            let key=key.filter(|k|!k.trim().is_empty()).or_else(||saved.as_ref()
+                .filter(|s|crate::ollama::same_address(&s.url,&input)).and_then(|s|s.key().map(str::to_owned)));
+            let found=Server::discover(&input,key.as_deref()).await?;
+            Some(found)
+        }
         None=>None
     };
-    if hub.using_provider("ollama") && server.as_ref().map(|s|&s.url)!=store.ollama()?.as_ref().map(|s|&s.url){
-        return Err("Wait for Ollama tasks in all projects to finish before changing servers.".into())
+    if hub.using_provider("ollama") && server.as_ref().map(|s|&s.url)!=saved.as_ref().map(|s|&s.url){
+        return Err("Wait for model server tasks in all projects to finish before changing servers.".into())
     }
     store.set_ollama(server.as_ref())?;
     Ok(server)

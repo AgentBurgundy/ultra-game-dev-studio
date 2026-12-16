@@ -16,6 +16,7 @@ export function Connections({setup:s,catalogs,busy,locked,current,currentModel,c
   const dialog=useRef<HTMLDialogElement>(null);
   const {details,setDetails,preview}=s;
   const [url,setUrl]=useState('');
+  const [apiKey,setApiKey]=useState('');
   const [sshTarget,setSshTarget]=useState('');
   const tunnel=ollamaTunnel(sshTarget);
   const [working,setWorking]=useState(false);
@@ -68,7 +69,7 @@ export function Connections({setup:s,catalogs,busy,locked,current,currentModel,c
   }
   async function configure(value:string|null){
     setError('');setWorking(true);
-    try{await s.configure(value);setModels(old=>({...old,ollama:''}))}
+    try{await s.configure(value,apiKey.trim());setApiKey('');setModels(old=>({...old,ollama:''}))}
     catch(e){setError(String(e))}finally{setWorking(false)}
   }
   function expand(id:string){setError('');setCopied('');setDetails(details===id?'':id)}
@@ -182,13 +183,15 @@ export function Connections({setup:s,catalogs,busy,locked,current,currentModel,c
               {!preview&&!info&&!showCommand&&!checking&&login&&agent&&<p>Select Connect to request the model list from {tool}.</p>}
               {!preview&&(id==='codex'||id==='claude')&&<p className="provider-privacy"><Icon d={ICONS.shield} size={15}/>Studio requests temporary sessions. Existing {name} chats stay untouched.</p>}
               {ollama&&<>
-                <p>Choose a trusted Ollama server. The local OpenCode agent sends it project context. Use a coding model with tool support and at least 64K context.</p>
+                <p>Choose a trusted Ollama or Magnitude server. Studio sends it project context. Use a coding model with tool support and at least 64K context.</p>
                 <form onSubmit={e=>{e.preventDefault();void configure(url.trim())}}>
-                  <input aria-label="Ollama server address" value={url} disabled={working||locked} placeholder="http://nas.local:11434" onChange={e=>setUrl(e.target.value)}/>
+                  <input aria-label="Model server address" value={url} disabled={working||locked} placeholder="http://nas.local:11434" onChange={e=>setUrl(e.target.value)}/>
+                  <input aria-label="API key" type="password" autoComplete="off" value={apiKey} disabled={working||locked}
+                    placeholder={s.server?.keyed?'API key saved':'API key, if the server needs one'} onChange={e=>setApiKey(e.target.value)}/>
                   <button className="deck-btn" disabled={scanning||locked||!url.trim()}>{working?'Checking…':'Find models'}</button>
                   {s.server&&<button className="deck-btn" type="button" disabled={scanning||locked} onClick={()=>void configure(null)}>Forget</button>}
                 </form>
-                {locked&&<p>Close the active Ollama sessions before changing servers.</p>}
+                {locked&&<p>Close the active model server sessions before changing servers.</p>}
                 {s.server&&<p>{s.server.models.length} models on {s.server.url} · {s.server.models.slice(0,4).join(', ')}</p>}
               </>}
               {link?.error&&<p role="alert">{link.error}</p>}

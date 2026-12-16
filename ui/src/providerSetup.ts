@@ -3,7 +3,7 @@ import {call} from './game';
 import type {AgentStatus,ConnectInfo} from './types';
 
 export const builtinNames:Record<string,string>={codex:'Codex',claude:'Claude Code',mcode:'MiniMax',grok:'Grok',gemini:'Gemini',deepseek:'DeepSeek',ollama:'Ollama'};
-export type Server={url:string;models:string[]};
+export type Server={url:string;models:string[];openai?:boolean;keyed?:boolean};
 export const tunnelUrl='http://127.0.0.1:11435';
 // Copyable instructions only. SSH authentication stays in the user's terminal.
 export function ollamaTunnel(target:string){
@@ -91,8 +91,8 @@ export function useProviderSetup(){
     }catch(e){setError(String(e))}
     finally{checkingScan.current=false;setScanning(false)}
   }
-  async function configure(url:string|null){
-    const saved=await call<Server|null>('configure_ollama',{url});
+  async function configure(url:string|null,key?:string){
+    const saved=await call<Server|null>('configure_ollama',{url,key:key||null});
     setServer(saved);update('ollama',{});
     setAgents(old=>old.map(a=>a.id==='ollama'?{...a,catalogReady:false,auth:saved?'configured':'unknown'}:a));
     if(saved&&agents.some(a=>a.id==='ollama'&&a.installed))await check('ollama');

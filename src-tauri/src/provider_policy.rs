@@ -38,7 +38,7 @@ pub(crate) fn check(store: &Store, project: i64, agent: &str, session_endpoint: 
         }
     }
     if agent == "ollama" {
-        let address = store.ollama()?.ok_or("Add an Ollama server in AI providers first.")?.url;
+        let address = store.ollama()?.ok_or("Add your model server in AI providers first.")?.url;
         if session_endpoint.is_some_and(|url| url != address)
             || (policy.allowed.is_some() && policy.endpoint.as_ref() != Some(&address)) {
             return Err(ENDPOINT_CHANGED.into());
@@ -131,7 +131,7 @@ mod tests {
         let a = store.create_project("A","game").unwrap().id;
         let b = store.create_project("B","game-b").unwrap().id;
         let approve = |url:&str|save(&store,a,Some(vec!["ollama".into()]),Some(url.into()));
-        let set_server = |url:&str|store.set_ollama(Some(&Server{url:url.into(),models:vec!["toy".into()]})).unwrap();
+        let set_server = |url:&str|store.set_ollama(Some(&Server{url:url.into(),models:vec!["toy".into()],..Server::default()})).unwrap();
         let first = "http://127.0.0.1:1234";
         let next = "http://127.0.0.1:5678";
         set_server(first);
