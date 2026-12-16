@@ -3,7 +3,8 @@ import {checkFiles,fileQuestion,readFiles} from './attachments';
 import {assetOrder} from './assetInstall';
 import {agentInput,noProseEnabled,previewRequest} from './noProse';
 import {Mark,Wordmark,Glyph} from './PixelBrand';
-import {Motion,Portrait,useStudioMotion} from './pixel';
+import {Motion,useStudioMotion} from './pixel';
+import {Autopilot} from './Autopilot';
 import {ApprovalBar} from './ApprovalBar';
 import {IncomingInvite,useTeamInvites} from './collab/IncomingInvite';
 import {WorkerApprovals} from './WorkerApprovals';
@@ -50,11 +51,12 @@ import type { AgentStatus, ConnectInfo, Ledger, LogEntry, Project, ProjectTotal,
 import {appendDraft,saveDraft} from './directorAction';
 import {engineEvent,readInterview,saveEngine} from './planning';
 import {QuickFind} from './QuickFind';
-import {useSidebar,WorkspaceAlert,OpenGame,KeyboardGuide} from './studioLayout';
-import {pages,screens,type Screen} from './searchIndex';
+import {useSidebar,WorkspaceAlert,OpenGame,StudioOptions,StudioNavigation} from './studioLayout';
+import {screens,type Screen} from './searchIndex';
 import './ultra.css';
 import './polish.css';
 import './workspace.css';
+import './studio-shell.css';
 
 declare global {interface Window {__TAURI__?:any}}
 const invoke=(cmd:string,args?:object)=>window.__TAURI__.core.invoke(cmd,args);
@@ -69,6 +71,8 @@ const configValues=(info:ConnectInfo)=>Object.fromEntries((info.settings??[]).ma
 export default function App(){
   const {motion,toggle}=useStudioMotion();
   const sidebar=useSidebar();
+  const [autopilot,setAutopilot]=useState(false);
+  const openAutopilot=()=>setAutopilot(true);
   const [showImport,setImport]=useState(false);
   const [fromGitHub,setFromGitHub]=useState(false);
   const [index,setIndex]=useState<GameIndex|null>(null);
@@ -462,18 +466,23 @@ export default function App(){
       {sidebar.control}
       <div className="crumb"><span title={active?.path}>{active?.name??(tab==='director'?'New game':'No project')}</span><Icon d="M9 6l6 6-6 6" size={14}/><strong>{screens.find(s=>s[0]===tab)?.[1]}</strong></div>
       <QuickFind jobs={board.rows} checks={checks} projects={projects} project={pid} index={index} disabled={!loaded||switching}
-        navigate={navigate} switchTo={async id=>{if(await switchProject(id))setTab('director')}}/>
+        navigate={navigate} openAutopilot={openAutopilot} switchTo={async id=>{if(await switchProject(id))setTab('director')}}/>
       <div className="topright">
-        {active&&<Mobile key={active.id} project={active} director={director} builds={builds} index={index} switching={switching}/>}
-        <StudioUpdates version={version} busy={director.busy||switching||builds.working(projects.map(p=>p.id))||
-          board.allRunning.length>0||Object.values(channels).some(c=>c.busy||c.connecting||c.perms.length>0)}
-          draft={director.hasDraftFiles||!!director.thread.draft.trim()||Object.values(channels).some(c=>!!c.prompt.trim()||!!c.files.length)}/>
         {conn&&tab==='chat'&&<ConnectedAgentButton probe={null} agentId={conn.agent} name={names[conn.agent]} version={agents.find(a=>a.id===focus)?.version??null} sessionId={conn.session_id} onDisconnect={disconnect}/>}
         <Connections project={pid} jobs={board.rows} channels={channels} setup={setup} catalogs={catalogs}
           locked={!!channels.ollama?.conn||director.session?.agent==='ollama'||board.allRunning.some(j=>j.spec.agent==='ollama')}
           busy={director.busy||switching} current={director.provider} currentModel={director.thread.model}
           choose={async(id,model)=>{await director.choose(id,model);setTab('director')}}/>
         <UsageButton refresh={usage} running={board.allRunning.length} ledger={ledger} projectName={active?.name??'Design chats'} totals={totals} activeProjectId={pid} models={(tab==='director'?director.session:conn)?.models??[]} currentModel={tab==='director'?director.session?.current_model??null:current.current.model??null} onSelectProject={switchProject}/>
+        <button className="autopilot-open" type="button" aria-haspopup="dialog" title="Open three.js Autopilot" onClick={openAutopilot}>
+          <Glyph name="loop" size={16}/>Autopilot
+        </button>
+        <StudioOptions motion={motion} toggleMotion={toggle} openTour={tour.show}>
+          {active&&<Mobile key={active.id} project={active} director={director} builds={builds} index={index} switching={switching}/>}
+          <StudioUpdates version={version} busy={director.busy||switching||builds.working(projects.map(p=>p.id))||
+            board.allRunning.length>0||Object.values(channels).some(c=>c.busy||c.connecting||c.perms.length>0)}
+            draft={director.hasDraftFiles||!!director.thread.draft.trim()||Object.values(channels).some(c=>!!c.prompt.trim()||!!c.files.length)}/>
+        </StudioOptions>
       </div>
     </header>
     <ApprovalBar pid={pid} projects={projects} jobs={board.allRunning} names={names} channels={channels} answerChat={answerChat} refresh={board.refresh}
@@ -494,30 +503,16 @@ export default function App(){
             <Icon d="M6 3a3 3 0 1 0 .01 0 M6 9v7 M6 16a3 3 0 1 0 .01 0 M18 3a3 3 0 1 0 .01 0 M18 9q0 5-6 5H9l-2 2" size={15}/>GitHub
           </button>
         </div>
-        <nav aria-label="Studio pages">{pages(!!active).map(([id,label],i)=><div key={id}>
-          {(i===0||id==='3d'||id==='files')&&<div className="nav-section">{i===0?'Workspace':'Workbench'}</div>}
-          <button data-page={id} aria-label={label} title={sidebar.collapsed?label:undefined} aria-current={id===tab?'page':undefined} onClick={()=>navigate(id)} className={'nav-link'+(id===tab?' nav-selected':'')}><Glyph name={id}/><span className="nav-label">{label}</span>
-            {id==='lab'&&board.allRunning.length>board.running.length&&<span className="small-count">{board.allRunning.length-board.running.length}</span>}
-            {id==='deck'&&board.running.length>0&&<span className="small-count">{board.running.length}</span>}
-            {id==='chat'&&requesting&&<i className="lamp"/>}
-            {id==='director'&&director.session&&<i className="lamp"/>}
-            {id==='director'&&builds.pending&&<span className="small-count">Review art</span>}
-          </button>
-        </div>)}</nav>
+        <StudioNavigation project={!!active} tab={tab} navigate={navigate} badges={{
+          lab:board.allRunning.length>board.running.length&&<span className="small-count">{board.allRunning.length-board.running.length}</span>,
+          deck:board.running.length>0&&<span className="small-count">{board.running.length}</span>,
+          chat:requesting&&<i className="lamp"/>,
+          director:<>{director.session&&<i className="lamp"/>}{builds.pending&&<span className="small-count">Review art</span>}</>
+        }}/>
         {tab==='chat'&&active&&<div className="suppliers">
           <button className="deck-btn connect-all" disabled={switching||!canConnect} onClick={connectBuiltins}><Icon d={ICONS.plug}/>{pending?'Connecting…':canConnect?'Open direct chats':'Direct chats open'}</button>
           <label className="remember-connect"><input type="checkbox" checked={remember} onChange={e=>{localStorage.setItem('reconnect-'+pid,e.target.checked?'yes':'no');setRemember(e.target.checked)}}/>Open on project switch</label>
         </div>}
-        <div className="rooftop">
-          <div className="roof-lights" aria-hidden="true"><i/><i/><i/><i/><i/></div>
-          <Portrait role="ninja" size={39}/>
-          <KeyboardGuide openTour={tour.show}/>
-          <button type="button" className="motion-control" title={motion?'Pause animations':'Play animations'}
-            aria-label={motion?'Pause animations':'Play animations'} onClick={toggle}>
-            <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><path fill="currentColor"
-              d={motion?'M3 2h3v10H3zM8 2h3v10H8z':'M3 1v12l9-6z'}/></svg>
-          </button>
-        </div>
       </aside>
       <main className="stage">
         {error&&<WorkspaceAlert message={error} dismiss={()=>setError('')}/>}
@@ -575,7 +570,8 @@ export default function App(){
       director={director.selected&&(director.selected.catalogReady||director.selected.auth?.startsWith('signed in')||director.selected.auth==='configured')?
         {provider:director.selected,model:director.thread.model||null}:undefined}/>}
     {showNew&&<NewProjectDialog suggestedName={!active?getDetails(ideaId).title:undefined} onClose={()=>{director.cancelCreation();setShowNew(false)}} onCreated={created}/>}
-    {tour.visible&&<StudioTour close={tour.close} newGame={newGame} tryPitch={tryPitch} importGame={importGame}
+    {autopilot&&<Autopilot onClose={()=>setAutopilot(false)}/>}
+    {tour.visible&&<StudioTour close={tour.close} newGame={newGame} tryPitch={tryPitch} importGame={importGame} openAutopilot={openAutopilot}
       setup={()=>setup.setOpen(true)} available={Object.keys(catalogs).length} scanning={scanning}
       preview={setup.preview} openTools={()=>navigate('post')}
       busy={switching||director.busy||pending||Object.values(channels).some(c=>c.busy)}/>}

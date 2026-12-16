@@ -4,14 +4,17 @@ import type {Project} from './types';
 import type {PreviewTab} from './previews';
 
 export type Screen=PreviewTab|'director'|'deck'|'map'|'verify'|'pieces'|'lab'|'post'|'shader'|'teams';
-export const screens:[Screen,string][]=[
-  ['director','Director'],['pieces','Game pieces'],['lab','Test lab'],['deck','Command deck'],['teams','Cloud & Teams'],['map','Game map'],['verify','Playtests'],
-  ['chat','Direct chat'],['prompts','Prompt library'],['files','Project files'],
-  ['3d','3D models'],['rig','Rig & animation'],['sprite','Sprite sheets'],['shader','Shader lab'],['post','Post-processing'],['code','Code']
+export const sections:{label:string;icon?:string;items:[Screen,string][]}[]=[
+  {label:'Workspace',items:[['director','Director'],['deck','Command deck'],['pieces','Game pieces']]},
+  {label:'Project',icon:'details',items:[['verify','Playtests'],['map','Game map'],['files','Project files'],['teams','Cloud & Teams']]},
+  {label:'AI tools',icon:'wand',items:[['lab','Test lab'],['chat','Direct chat'],['prompts','Prompt library']]},
+  {label:'Art & code',icon:'dice',items:[['3d','3D models'],['rig','Rig & animation'],['sprite','Sprite sheets'],['shader','Shader lab'],['post','Post-processing'],['code','Code']]}
 ];
+export const screens=sections.flatMap(section=>section.items);
 export const pages=(project:boolean)=>screens.filter(([id])=>project?!['3d','sprite'].includes(id):!['files','teams'].includes(id));
-export type Destination={page:Screen;title:string;hint:string;category:string;file?:string;project?:number;record?:string;owner?:number;terms?:string};
-const aliases:Partial<Record<Screen,string>>={
+export type Destination={page:Screen|'autopilot';title:string;hint:string;category:string;file?:string;project?:number;record?:string;owner?:number;terms?:string};
+const aliases:Partial<Record<Destination['page'],string>>={
+  autopilot:'autonomous game development loop three.js Ollama Liquid LFM3',
   teams:'cloud team collaboration shared workspace assignments claim sync github handoff specialists',
   director:'game details team models planning',deck:'agents tasks approvals queue',
   lab:'compare benchmark test suite side by side generation models rigging animations concept art',
@@ -103,6 +106,7 @@ export function findDestinations(query:string,project:number|null,projects:Proje
   }
   if(scope==='all'||scope==='pages'){
     for(const [page,title] of pages(!!project))add({page,title,hint:'',category:'Page'});
+    add({page:'autopilot',title:'Autopilot',hint:'Continuous three.js playtesting',category:'Tool'});
   }
   if(scope==='all'||scope==='projects'){
     for(const p of projects)if(p.id!==project)add({page:'director',project:p.id,title:p.name,hint:p.path,category:'Project'});

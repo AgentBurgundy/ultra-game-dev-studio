@@ -222,9 +222,14 @@ for(const label of ['Preview only','No prose preview','bytes shorter','Copy brie
 assert.ok(direct.includes('Remove hero.png')&&direct.includes('Attach images or files')&&!direct.includes('Use as concept art'));
 const art='Art/References/Provided/'+'a'.repeat(64)+'-hero.png';
 storage.set('provided-14',JSON.stringify([art]));
+const pinnedSummary=render(<TestChat project={project} index={index}/>);
+assert.ok(pinnedSummary.includes('1 pinned reference')&&pinnedSummary.includes('show-details')&&!pinnedSummary.includes('Your concept art'),
+  'The pinned reference count stays visible when the Game details panel is closed');
+storage.set('details-open','yes');
 const pinned=render(<TestChat project={project} index={index}/>);
 assert.ok(pinned.includes('Your concept art')&&pinned.includes('Unpin hero.png')&&pinned.includes('1 pinned reference'));
 assert.ok(!render(<TestChat project={null} index={null}/>).includes('1 pinned reference'));
+storage.delete('details-open');
 storage.delete('provided-14');
 assert.ok(home.includes('Add a level')&&home.includes('Polish gameplay')&&home.includes('Playtest gallery')&&!home.includes('Surprise me'));
 const newGameChat=render(<TestChat project={null} index={null}/>);

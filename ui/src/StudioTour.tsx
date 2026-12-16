@@ -59,10 +59,10 @@ const back='M19 12H5m6 6-6-6 6-6';
 const arrow='M5 12h14m-6-6 6 6-6 6';
 type Props={
   close:()=>void;newGame:()=>void;tryPitch:(text:string,engine:string)=>void;importGame:()=>void;
-  setup:()=>void;available:number;scanning:boolean;preview:boolean;openTools:()=>void;busy:boolean;
+  setup:()=>void;available:number;scanning:boolean;preview:boolean;openTools:()=>void;openAutopilot:()=>void;busy:boolean;
 };
 
-export function StudioTour({close,newGame,tryPitch,importGame,setup,available,scanning,preview,openTools,busy}:Props){
+export function StudioTour({close,newGame,tryPitch,importGame,setup,available,scanning,preview,openTools,openAutopilot,busy}:Props){
   const modal=useRef<HTMLDialogElement>(null);
   const title=useRef<HTMLHeadingElement>(null);
   const [step,select]=useState(0);
@@ -188,6 +188,7 @@ export function StudioTour({close,newGame,tryPitch,importGame,setup,available,sc
           <div className="tour-options tour-links">
             <button className="tour-new" disabled={busy} onClick={()=>leave(newGame)}><Glyph name="director" size={19}/>Start a new game<Icon d={arrow} size={15}/></button>
             <button disabled={busy} onClick={()=>leave(importGame)}><Glyph name="files" size={19}/>Import a game<Icon d={arrow} size={15}/></button>
+            <button onClick={()=>leave(openAutopilot)}><Glyph name="loop" size={19}/>Open three.js Autopilot<Icon d={arrow} size={15}/></button>
             <button onClick={()=>leave(openTools)}><Glyph name="post" size={19}/>Explore Post-processing<Icon d={arrow} size={15}/></button>
           </div>
           {busy&&<small role="status">Finish the active chat before switching games.</small>}

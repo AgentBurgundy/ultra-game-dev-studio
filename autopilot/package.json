@@ -1,0 +1,13 @@
+{
+  "name": "ultra-autopilot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@jitl/quickjs-singlefile-cjs-release-sync": "0.32.0",
+    "quickjs-emscripten-core": "0.32.0",
+    "three": "0.187.0"
+  }
+}

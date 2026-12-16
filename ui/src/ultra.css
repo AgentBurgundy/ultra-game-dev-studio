@@ -90,31 +90,13 @@
 .studio .modaltitle{display:inline-flex;align-items:center;gap:10px}
 .studio .modal,.studio .update-dialog{background:linear-gradient(135deg,#251c40,#171628 56%);border-color:#544379}
 .studio .update-symbol{background:#40345d}
-.rooftop{margin:auto -14px 0;height:86px;position:relative;isolation:isolate;overflow:hidden;border-bottom:5px solid #332955}
-.roof-lights,.rooftop:after{position:absolute;inset:0;pointer-events:none;z-index:-1}
-.roof-lights{background:radial-gradient(ellipse at 23% 113%,#6b418ecc 2%,transparent 68%),linear-gradient(transparent,#211b3b)}
-.roof-lights:before,.roof-lights:after{content:'';position:absolute;top:26px;left:11%;width:2px;height:2px;background:#b6a6fc;
-  box-shadow:21px -10px #bf80a7,63px 8px #a383ff,72px 25px #ada4ff,122px -4px #8274ad,163px 10px #bc84bf,100px -15px #7669b3}
-.roof-lights:after{left:25%;top:42px;background:#ffe4bd;box-shadow:0 -2px #ffe4bd,0 2px #ffe4bd,2px 0 #ffe4bd,-2px 0 #ffe4bd,40px -28px #ffb8a8,122px -19px #8274ad}
-.roof-lights i{position:absolute;bottom:0;width:23px;height:27px;background:#211938;border-top:2px solid #674984;box-shadow:inset 5px 0 #32244e}
-.roof-lights i:before{content:'';position:absolute;left:8px;top:5px;width:3px;height:2px;background:#d17fa7;box-shadow:6px 0 #72519d,0 5px #594283,0 10px #ffaa82,6px 15px #59619c,0 20px #7966b9}
-.roof-lights i:nth-child(1){left:2%;height:31px}
-.roof-lights i:nth-child(2){left:39%;height:18px}
-.roof-lights i:nth-child(3){left:49%;height:31px}
-.roof-lights i:nth-child(4){left:60%;height:40px}
-.roof-lights i:nth-child(5){left:68%;height:21px}
-.rooftop:after{content:'';top:auto;right:66%;height:13px;background:#151124;border-top:2px solid #ca81b9;box-shadow:0 4px #31214a}
-.rooftop>.portrait{position:absolute;bottom:15px;left:13%}
-.motion-control{position:absolute;bottom:14px;right:16px;color:#c5b4f3;background:#221c36;border:1px solid #483b68;border-radius:8px;
-  display:grid;place-items:center;width:30px;height:30px}
-.motion-control:hover{color:white;background:#3c2d5d}
 @keyframes ultra-hop{0%,100%{transform:translateY(0)}35%{transform:translateY(-4px)}70%{transform:translateY(0)}}
 @keyframes ultra-idle{0%,70%,100%{transform:translateY(0)}78%,89%{transform:translateY(-2px)}}
 @keyframes ultra-glint{0%,88%,100%{opacity:1}90%,92%{opacity:.36}}
 @keyframes ultra-dots{0%,100%{box-shadow:5px 0 #baa7eb66,10px 0 #baa7eb33}33%{box-shadow:5px 0,10px 0 #baa7eb66}66%{box-shadow:5px 0,10px 0}}
 @keyframes ultra-arrive{from{transform:translateY(4px);opacity:.5}}
-.studio[data-motion=on] :is(.director-bar>.portrait,.rooftop>.portrait){animation:ultra-idle 4s steps(2) infinite}
-.studio[data-motion=on] :is(.mark-light,.roof-lights:after,[data-ink=m]){animation:ultra-glint 4s steps(2) infinite}
+.studio[data-motion=on] .director-bar>.portrait{animation:ultra-idle 4s steps(2) infinite}
+.studio[data-motion=on] :is(.mark-light,[data-ink=m]){animation:ultra-glint 4s steps(2) infinite}
 .studio[data-motion=on] :is(.nav-link:hover,.idea-buttons button:hover,.studio-brand:hover) :is(.pixel-glyph,.studio-mark){animation:ultra-hop .42s steps(4)}
 .studio[data-motion=on] :is(.deployed .portrait,.build-step>summary:has([data-state=Working]) .portrait,.on-shift [data-busy=true] .portrait,.director-bar[data-busy=true]>.portrait){animation-name:ultra-hop;animation-duration:1.8s;animation-iteration-count:infinite;animation-timing-function:steps(4)}
 .studio[data-motion=on] :is(.build-step>summary:has([data-state=Working]) em:before,.typing:after){animation:ultra-dots 1.3s steps(3) infinite}
@@ -131,7 +113,6 @@
   .director-intro{padding:10px 0 14px}
   .director-intro p{margin:7px auto 12px;font-size:13px}
   .director-kicker{margin:12px auto 6px}
-  .rooftop{height:63px}
 }
 @media(max-height:660px){
   .director-cover{height:19vh;max-width:83vh}
@@ -140,7 +121,7 @@
   .director-intro p{margin:6px auto 9px}
 }
 
-/* Compact enough to keep navigation and the motion control in reach on a laptop. */
+/* Keep project controls in reach on shorter displays. */
 @media(max-height:755px){
   .studio .panel.side{padding-top:10px}
   .studio .side .projlist{max-height:76px}
@@ -155,8 +136,4 @@
   .studio .side .import-game{height:31px}
   .studio .side .project-actions{padding-bottom:5px}
   .studio .nav-section{margin-block:6px 3px}
-  .rooftop{height:54px}
-  .rooftop>.portrait{bottom:10px;width:34px;height:34px}
-  .rooftop:after{height:8px}
-  .motion-control{bottom:9px}
 }

@@ -66,6 +66,8 @@ jobs:
         id: version
         run: node scripts/release-version.mjs --ci
       - run: npm ci --prefix ui
+      - run: npm ci --prefix autopilot --ignore-scripts
+      - run: npm test --prefix autopilot
       - run: node ui/node_modules/typescript/bin/tsc --noEmit -p ui/tsconfig.json
       - run: node --experimental-strip-types --test harness/director.test.mjs
       - name: Check paid access and the AWS deployment template offline

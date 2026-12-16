@@ -137,6 +137,11 @@ const centreOf = (selector, index) =>
   );
 
 const click = async (selector, index) => {
+  // Open a secondary page the same way a user would, via its visible summary.
+  if (selector.startsWith('[data-page')) {
+    const summary = `.studio-pages details:not([open]):has(${selector}) > summary`;
+    if (await evalJs(`!!document.querySelector(${q(summary)})`)) await click(summary);
+  }
   const pt = await centreOf(selector, index || 0);
   if (!pt) throw new Error('nothing to click at ' + selector + '[' + (index || 0) + ']');
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
@@ -322,6 +327,63 @@ async function studioKey(key,code,virtual,modifiers=0){
     type,key,code,windowsVirtualKeyCode:virtual,nativeVirtualKeyCode:virtual,modifiers
   });
 }
+
+// UGDS_DISABLE_PROBE keeps the worker disconnected. Drafting a game and
+// trying the optional starter should work without a project or server.
+async function autopilotPreview(){
+  const prompt = '.ap-create[open] textarea[aria-label="Describe your game"]';
+  const create = '[data-testid="create-action"]';
+  const starter = '[data-testid="autopilot-starter"]';
+  const idea = 'Guide a firefly through a garden and light every lantern.';
+  async function inspectConnection(action, source){
+    await click(action);
+    await waitFor(`!!document.querySelector('.ap-details[open] input[aria-label="Server SSH address"]')`);
+    check(source+' opens an empty connection form with submission disabled',
+      await evalJs('document.querySelector(".ap-server input").value==="" && document.querySelector(".ap-server form button").disabled'));
+    await click('.ap-details [aria-label="Close details"]');
+    await waitFor('!document.querySelector(".ap-details[open]")');
+  }
+  await click('.autopilot-open');
+  await waitFor(`!!document.querySelector(${q(prompt)}) && document.querySelector(${q(create)})?.textContent.trim()==="Connect server"`,
+    {label:'offline game creator'});
+  const field = await popoverBox(prompt);
+  check('Autopilot opens with an empty, accessible game prompt and no starter running', field?.inside && field.onTop &&
+    await evalJs(`document.querySelector(${q(prompt)}).value==="" && !document.querySelector(".ap-game")`));
+  const connect = await popoverBox(create);
+  const link = await popoverBox(starter);
+  check('The server action and optional starter fit the minimum window', connect?.inside && connect.onTop &&
+    link?.inside && link.onTop && await textOf(starter)==='Try starter game');
+  await shot('00-autopilot');
+  await typeInto(prompt, idea);
+  await inspectConnection(create, 'The creator');
+  await click(starter);
+  await waitFor('!!document.querySelector(".autopilot[open] .ap-game .nr-stage[data-phase=ready] canvas")', {label:'local Autopilot game',timeout:30000});
+  const game = await evalJs(`(() => {
+    const canvas = document.querySelector('.ap-game canvas');
+    const r = canvas.getBoundingClientRect();
+    return {width:r.width, height:r.height, inside:r.left>=0 && r.top>=0 && r.right<=innerWidth && r.bottom<=innerHeight};
+  })()`);
+  check('The local game fits the minimum window', game.width>=320 && game.height>=160 && game.inside, JSON.stringify(game));
+  const action = '[data-testid="autopilot-action"]';
+  const primary = await popoverBox(action);
+  check('Autopilot offers to connect without starting a worker', primary?.inside && primary.onTop &&
+    await textOf(action)==='Connect server' && (await textOf('.ap-summary')).includes('Play locally'));
+  await shot('00-autopilot-starter');
+  await inspectConnection(action, 'The starter');
+  await click('.ap-game .nr-play');
+  // The first gate is straight ahead. A score proves the simulation advanced.
+  await waitFor('Number(document.querySelector(".ap-game .nr-stage[data-phase=running] .nr-score")?.textContent)>0',
+    {label:'local game passes the first gate'});
+  await studioKey(' ', 'Space', 32);
+  check('Space pauses local play after scoring', await textOf('.ap-game .nr-stage[data-phase=paused] .nr-play')==='Resume');
+  await click('[data-testid="autopilot-back"]');
+  await waitFor(`!!document.querySelector(${q(prompt)})`, {label:'back to game creator'});
+  check('Trying the starter preserves the unsent game idea and closes the game',
+    await evalJs(`document.querySelector(${q(prompt)}).value===${q(idea)} && !document.querySelector(".ap-game")`));
+  await click('.ap-create [aria-label="Close Autopilot"]');
+  await waitFor('!document.querySelector(".ap-create[open], .autopilot[open]") && !!document.querySelector(".director-intro")');
+}
+
 async function workspaceControls(){
   const before=readAgentLog().filter(e=>e.method==='session/prompt').length;
   const width=await evalJs('document.querySelector(".director-pane").clientWidth');
@@ -352,6 +414,7 @@ async function workspaceControls(){
   await pressEscape();
   await waitFor('document.querySelector(".director-pane").clientWidth === '+width);
   check('leaving focus view restores the draft, model selection and brief',draft===await evalJs(composing));
+  await click('.studio-options > summary');
   await click('.key-help');
   await waitFor('!!document.querySelector(".key-guide[open]")');
   await shot('00-keyboard');
@@ -369,6 +432,8 @@ async function workspaceControls(){
   await shot('00-quick-find');
   await pressEnter();
   await waitFor('!!document.querySelector(".game-empty")',{label:'keyboard navigation to Game map'});
+  check('Quick Find opens the group containing the selected page',
+    await evalJs('!!document.querySelector(".studio-pages details[open] [data-page=map][aria-current=page]")'));
   await click('.quick-find');
   await pressEscape();
   check('Escape leaves the selected workspace open',await evalJs('!document.querySelector(".find-dialog[open]") && !!document.querySelector(".game-empty")'));
@@ -381,6 +446,7 @@ async function workspaceControls(){
     check('the minimum window keeps navigation, details and the composer on screen',aligned);
     await waitFor('document.querySelector(".director-intro").getAnimations().every(a=>a.playState==="finished")');
     await shot('00-compact');
+    await autopilotPreview();
   }finally{
     await cdp.send('Emulation.clearDeviceMetricsOverride');
     await waitFor('document.querySelector(".studio").dataset.sidebar==="full"');
@@ -1616,8 +1682,13 @@ const run = async () => {
   check('tour completion and replay leave the draft and agent sessions alone',
     await evalJs('!document.querySelector(".studio-tour[open]")&&!document.querySelector(".director-box textarea").value')&&
     readAgentLog().filter(e=>e.method==='session/prompt').length===beforeTour);
-  check('Director opens with editable game details',await evalJs('!!document.querySelector(".game-details textarea") && document.querySelector(".nav-selected").dataset.page==="director"'));
+  check('The first chat starts without a sidebar form',await evalJs('!document.querySelector(".game-details")'));
+  const primary = await evalJs(`Array.from(document.querySelectorAll('nav [data-page]'))
+    .filter(el => !el.closest('details:not([open])') && el.clientWidth > 0).map(el => el.dataset.page)`);
+  check('The sidebar starts with just Director, Command deck and Game pieces',primary.join('|')==='director|deck|pieces',primary.join(', '));
   await shot('00-director');
+  await click('.director-actions .show-details');
+  check('Game details opens with editable fields',await evalJs('!!document.querySelector(".game-details textarea") && document.querySelector(".nav-selected").dataset.page==="director"'));
   await workspaceControls();
   await click('.open-github');
   await waitFor('!!document.querySelector(".github-panel .github-disabled")', {label:'disabled GitHub integration'});
@@ -1626,7 +1697,7 @@ const run = async () => {
   await waitFor('!document.querySelector(".github-panel")', {label:'GitHub import closed'});
   // Exercise demo viewers before a project is selected.
   const tabs = await evalJs('Array.from(document.querySelectorAll("nav [data-page]")).map((e) => e.textContent.trim())');
-  check('the stage offers the preview tabs', tabs.join('|') === 'Director|Game pieces|Test lab|Command deck|Game map|Playtests|Direct chat|Prompt library|3D models|Rig & animation|Sprite sheets|Shader lab|Post-processing|Code', tabs.join(', '));
+  check('the stage offers all workspace and preview pages', tabs.join('|') === 'Director|Command deck|Game pieces|Playtests|Game map|Test lab|Direct chat|Prompt library|3D models|Rig & animation|Sprite sheets|Shader lab|Post-processing|Code', tabs.join(', '));
 
   await click('[data-page="3d"]');
   await waitFor('!!document.querySelector(".view3dstage[data-ready=\'1\']")', { label: '3D viewport', timeout: 30000 });
@@ -1930,8 +2001,15 @@ const run = async () => {
   await click('.connagent');
   await waitFor('!document.querySelector(".connpop")', { label: 'popover closed' });
   await shot('02-connected');
-  check('Direct chat keeps the bottom sidebar controls in view',
-    await evalJs('[".motion-control",".key-help",".remember-connect"].every(s=>document.querySelector(s).getBoundingClientRect().bottom<=innerHeight)'));
+  const remember = await popoverBox('.remember-connect');
+  check('Direct chat keeps the reconnect preference in view', remember?.inside && remember.onTop, JSON.stringify(remember));
+  await click('.studio-options > summary');
+  for (const selector of ['.motion-control', '.key-help', '.mobile-open', '.studio-updates']) {
+    const button = await popoverBox('.studio-options ' + selector);
+    check('Studio options keeps ' + selector + ' in reach', button?.inside && button.onTop, JSON.stringify(button));
+  }
+  await pressEscape();
+  await waitFor('!document.querySelector(".studio-options[open]")', { label: 'close Studio options' });
   const sentBeforeStarter=readAgentLog().filter(e=>e.method==='session/prompt').length;
   await click('.direct-starters button');
   check('Direct chat starts with a reviewable draft',await evalJs('document.querySelector(".composer textarea").value.includes("main scene")') &&

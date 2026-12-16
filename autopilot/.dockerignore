@@ -1,0 +1,16 @@
+# Exclude persistent game state, local dependencies and developer settings.
+*
+!Dockerfile
+!package.json
+!package-lock.json
+!worker.mjs
+!engine.mjs
+!ctl.mjs
+!provider.mjs
+!creator.mjs
+!rules.mjs
+!blueprint.mjs
+!check-game.mjs
+!game/
+game/*
+!game/*.mjs

@@ -75,6 +75,7 @@ try{
     await wait('native playback',()=>!!document.querySelector('.unity-player[data-state=playing]'));
     await click('.unity-player-stop');
     await wait('player closed',()=>!document.querySelector('.unity-player[open]'));
+    await click('.studio-pages details:has([data-page="shader"]) > summary');
     for(const lab of ['shader','post']){
       await click('.nav-link[data-page="'+lab+'"]');
       await wait('live preview button',()=>!!document.querySelector('.unity-live-start'));

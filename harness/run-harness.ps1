@@ -125,6 +125,11 @@ if (-not $SkipTests) {
     Invoke-Step 'ui: Director checks' 'node' @(
         '--experimental-strip-types', '--test', (Join-Path $repo 'harness\director.test.mjs')
     )
+    $autopilot = Join-Path $repo 'autopilot'
+    if (!(Test-Path -LiteralPath (Join-Path $autopilot 'node_modules\three\package.json'))) {
+        Invoke-Step 'Autopilot: dependencies' 'npm' @('ci', '--prefix', $autopilot, '--ignore-scripts')
+    }
+    Invoke-Step 'Autopilot: local game and worker' 'npm' @('test', '--prefix', $autopilot)
     Invoke-Step 'AWS: team service' 'node' @(
         '--test', (Join-Path $repo 'cloud\aws\service.test.cjs'), (Join-Path $repo 'cloud\aws\template.test.cjs')
     )

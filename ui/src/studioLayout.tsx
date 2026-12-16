@@ -1,8 +1,84 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {Glyph} from './PixelBrand';
 import {Icon,ICONS} from './kit';
 import {CopyText} from './CopyText';
+import {pages,sections,type Screen} from './searchIndex';
+
+export function StudioNavigation({project,tab,navigate,badges}:{
+  project:boolean; tab:Screen; navigate:(page:Screen)=>void; badges:Partial<Record<Screen,ReactNode>>;
+}){
+  const nav=useRef<HTMLElement>(null);
+  const available=new Set(pages(project).map(([id])=>id));
+  useLayoutEffect(()=>{
+    // Quick Find, project links and the Director can navigate into a closed group.
+    const selected=nav.current?.querySelector<HTMLButtonElement>('[aria-current=page]');
+    const group=selected?.closest('details');
+    if(group)group.open=true;
+    else nav.current?.querySelectorAll('details[open]').forEach(d=>d.removeAttribute('open'));
+    selected?.scrollIntoView({block:'nearest'});
+  },[tab,project]);
+  return <nav ref={nav} className="studio-pages" aria-label="Studio pages">
+    {sections.map(({label,icon,items})=>{
+      const visible=items.filter(([id])=>available.has(id));
+      const links=visible.map(([id,name])=>
+        <button key={id} type="button" data-page={id} aria-label={name} title={name} aria-current={id===tab?'page':undefined}
+          onClick={()=>navigate(id)} className={'nav-link'+(id===tab?' nav-selected':'')}>
+          <Glyph name={id}/><span className="nav-label">{name}</span>{badges[id]}
+        </button>);
+      if(!icon)return <div className="primary-pages" key={label}>{links}</div>;
+      return <details key={label} name="studio-pages" className="page-group">
+        <summary className="nav-link" aria-label={label} title={label+' · '+visible.map(([,title])=>title).join(', ')}>
+          <Glyph name={icon}/><span className="nav-label">{label}</span>
+          <Icon d="M9 6l6 6-6 6" size={15}/>
+        </summary>
+        <div>{links}</div>
+      </details>;
+    })}
+  </nav>;
+}
+
+export function StudioOptions({children,motion,toggleMotion,openTour}:{
+  children:ReactNode; motion:boolean; toggleMotion:()=>void; openTour:()=>void;
+}){
+  const options=useRef<HTMLDetailsElement>(null);
+  useEffect(()=>{
+    const outside=(event:Event)=>{
+      const menu=options.current;
+      if(menu?.open&&!menu.contains(event.target as Node)&&!document.querySelector('dialog[open]'))menu.open=false;
+    };
+    document.addEventListener('pointerdown',outside);
+    document.addEventListener('focusin',outside);
+    return ()=>{
+      document.removeEventListener('pointerdown',outside);
+      document.removeEventListener('focusin',outside);
+    };
+  },[]);
+  return <details ref={options} className="studio-options" onKeyDown={e=>{
+    if(e.key!=='Escape'||!e.currentTarget.open||document.querySelector('dialog[open]'))return;
+    e.preventDefault();e.stopPropagation();
+    e.currentTarget.open=false;
+    e.currentTarget.querySelector('summary')?.focus();
+  }}>
+    <summary title="Studio options" aria-label="Studio options">
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">
+        <circle cx="3" cy="9" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="15" cy="9" r="1.6"/>
+      </svg>
+    </summary>
+    <div className="option-list">
+      {children}
+      <button type="button" className="motion-control" onClick={toggleMotion}>
+        <svg viewBox="0 0 14 14" width="16" height="16" aria-hidden="true"><path fill="currentColor"
+          d={motion?'M3 2h3v10H3zM8 2h3v10H8z':'M3 1v12l9-6z'}/></svg>
+        {motion?'Pause animations':'Play animations'}
+      </button>
+      <KeyboardGuide openTour={openTour}/>
+      <button type="button" onClick={()=>{if(options.current)options.current.open=false;openTour()}}>
+        <Icon d="M5 5h14v14H5zM10 9l5 3-5 3z" size={17}/>Studio tour<kbd>F1</kbd>
+      </button>
+    </div>
+  </details>;
+}
 
 function preference(key:string){
   try{return localStorage.getItem(key)}catch{return null}
@@ -48,7 +124,7 @@ export function useSidebar(){
 }
 
 const keyboardIcon='M2 5h20v14H2zM5 9h.2M8.5 9h.2M12 9h.2M15.5 9h.2M19 9h.2M5 12h.2M8.5 12h.2M12 12h.2M15.5 12h.2M19 12h.2M8 15h8';
-export function KeyboardGuide({openTour}:{openTour:()=>void}){
+function KeyboardGuide({openTour}:{openTour:()=>void}){
   const guide=useRef<HTMLDialogElement>(null);
   const cmd=/Mac/.test(navigator.platform)?'⌘':'Ctrl';
   const groups=[
@@ -72,7 +148,7 @@ export function KeyboardGuide({openTour}:{openTour:()=>void}){
   return <>
     <button type="button" className="key-help" title={'Keyboard shortcuts · '+cmd+' + /'} aria-label="Keyboard shortcuts"
       aria-haspopup="dialog" aria-keyshortcuts="Control+/ Meta+/" onClick={()=>guide.current?.showModal()}>
-      <Icon d={keyboardIcon} size={18}/>
+      <Icon d={keyboardIcon} size={18}/>Keyboard shortcuts<kbd>{cmd} /</kbd>
     </button>
     {createPortal(<dialog className="key-guide" ref={guide} aria-labelledby="shortcut-heading"
       onClick={e=>{if(e.target===e.currentTarget)guide.current?.close()}}>

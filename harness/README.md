@@ -29,6 +29,8 @@ The desktop pass also checks a new game with no name or folder, a draft reopened
 
 Workspace checks cover the compact 960 × 600 layout, sidebar and inspector controls, Ctrl+K navigation, Ctrl+F conversation search, project ranking and pinning. The blocked assignment fixture checks keyboard focus and pointer access to the module permission, then confirms that only the approved retry gets the extra file.
 
+The desktop pass checks that the first chat leaves Game details closed, opens secondary pages through their sidebar groups, and checks the Studio options menu. At 960 × 600 it opens Autopilot with a blank prompt, types a game idea, and selects **Try starter game**. It checks the empty connection form, plays to the first gate, pauses, and returns to the unsent idea. Probes stay disabled, so this pass never connects to the worker or starts an unattended run.
+
 The first-launch tour checks cover the sample pitch, 3D rig, comparison slider, color grade, minimum window layout and provider setup. The desktop pass replays the tour with F1 from an existing project and verifies that an edited sample lands in a new, unsent Director draft. It also exercises focus view, specialist search, camera presets, quarter-speed inspection and the Direct chat starters.
 
 The revision test discusses a walk cycle, sends *I want a revision*, and checks that the Animator gets the earlier feedback while independent work keeps running. Scheduler tests reopen the Rigger and Animator together in paused and completed plans and verify that the revised handoffs and checks reach integration and playtesting.

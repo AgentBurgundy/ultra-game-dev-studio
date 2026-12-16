@@ -1,0 +1,29 @@
+services:
+  worker:
+    build: .
+    container_name: ultra-autopilot
+    restart: unless-stopped
+    user: "1000:1000"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1.0
+    mem_limit: 320m
+    pids_limit: 64
+    tmpfs: ["/tmp:mode=1777,size=8m"]
+    volumes: ["./data:/data"]
+    env_file: ["../magnitude/.env"]
+    environment:
+      MODEL_MATCH: ${MODEL_MATCH:-LFM3 1.7B}
+      INTERVAL_SECONDS: ${INTERVAL_SECONDS:-180}
+    networks: [local_ai]
+    logging:
+      options:
+        max-size: "2m"
+        max-file: "2"
+
+networks:
+  local_ai:
+    external: true
+    name: magnitude_default

@@ -7,6 +7,8 @@ mod director_mcp;
 pub use director_mcp::run_stdio as run_director_mcp;
 pub mod detect;
 mod dictation;
+mod autopilot;
+mod sculta;
 mod ollama;
 mod provider_setup;
 pub mod files;
@@ -214,6 +216,18 @@ fn probing_disabled() -> bool {
     std::env::var("UGDS_DISABLE_PROBE")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false)
+}
+
+#[tauri::command]
+async fn autopilot_target() -> Result<String, String> {
+    if probing_disabled() { return Ok(String::new()); }
+    autopilot::configured_target().await
+}
+
+#[tauri::command]
+async fn autopilot_request(target: String, request: serde_json::Value) -> Result<serde_json::Value, String> {
+    if probing_disabled() { return Err("Live Autopilot requests are disabled on this device.".into()); }
+    autopilot::send(&target, &request).await
 }
 
 /// Whether a probe has to run. A probe is a real headless turn that costs
@@ -844,6 +858,10 @@ pub fn run() {
         .manage(verify::Running::default())
         .manage(updates::Installer::default())
         .invoke_handler(tauri::generate_handler![
+            autopilot_target,
+            autopilot_request,
+            sculta::sculta_available,
+            sculta::sculta_export,
             team_invite::take_team_invite,
             team_invite::team_links_enabled,
             team_invite::enable_team_links,

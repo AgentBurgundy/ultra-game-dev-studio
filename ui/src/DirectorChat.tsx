@@ -105,7 +105,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   };
   const fileCount=useMemo(()=>index?.entries.filter(artFile).length??0,[index]);
   const [saveError,setSaveError]=useState('');
-  const [detailsOpen,setOpen]=useState(()=>localStorage.getItem('details-open')!=='no');
+  const [detailsOpen,setOpen]=useState(()=>localStorage.getItem('details-open')==='yes');
   const open=detailsOpen&&!focusMode;
   const [confirmClear,setConfirm]=useState(false);
   const [undo,setUndo]=useState<Details>();
@@ -323,6 +323,15 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   };
   const control=project&&<EngineControls projectId={id} engine={actual} ask={prepare} draft={assign} onMode={setEngineMode}/>;
   const brief=direction(details);
+  function composerHint(){
+    if(cleanup.explicit)return 'Local preview · No agent will run.';
+    if(action.motion)return project&&action.motion.download?'Saves the selected pack to Art/MotionSources.':'Search the free animation library.';
+    if(currentRun?.stopped)return 'Build cancelled.';
+    if(currentRun?.planOnly)return 'Draft plan · Changes are saved before work begins.';
+    if(!project)return draft?'Choose a folder when you’re ready to build.':'';
+    const next=review?'Review art to continue.':builds.active?'Send feedback while the team works.':paused?'Build paused.':'';
+    return [actual!=='Auto'&&actual,next].filter(Boolean).join(' · ');
+  }
   return <section className={'director-room'+(open?' with-details':'')} aria-label="Director chat">
     <div className="director-pane">
       <header className="director-bar" data-busy={d.busy||!!specialists.length}>
@@ -336,7 +345,6 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
             {specialists.slice(0,4).map(j=><button key={j.id} className="activity-avatar" aria-label={'View '+(customIdentity(j.spec.prompt)?.name??roleOf(j.spec.role).name)+' activity for task '+j.id} title={customIdentity(j.spec.prompt)?.name??roleOf(j.spec.role).name} onClick={()=>showActivity(j.id)}><span data-busy={!j.approvals.length}><Portrait role={j.spec.role} size={23}/></span></button>)}
           </div>}
           {project&&<button className="deck-btn worlds-button" title="World Workshop · Design a 3D level, walk its paths and export it to your game" onClick={()=>window.dispatchEvent(new CustomEvent('ultra-world'))}><Glyph name="map" size={15}/>Worlds</button>}
-          <button className="deck-btn team-models" aria-pressed={open&&pane==='Models'} onClick={()=>{toggle(true);setPane(pane==='Models'&&open?'Details':'Models')}}><Icon d="M15 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0M16 4a3.5 3.5 0 0 1 0 7m1 3a5 5 0 0 1 5 5v1" size={15}/>Team models</button>
           {review&&<button className="deck-btn" onClick={()=>{if(interview)endInterview();showReview()}}>Review art</button>}
           {current&&!review&&!interview&&<button className="deck-btn" onClick={showTeam}>View team</button>}
           {currentRun&&(builds.active||review)&&<button className="deck-btn stop-team" disabled={currentRun.changing||currentRun.deciding}
@@ -344,7 +352,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
           {find.trigger}
           {lines.length>0&&!interview&&!d.busy&&!builds.active&&<button className="iconbtn" title="Clear Director chat" aria-label="Clear Director chat" onClick={()=>setConfirm(!confirmClear)}><Icon d={ICONS.trash}/></button>}
           {!project&&!interview&&<button className="deck-btn save-game-project" onClick={create} disabled={d.busy}><Icon d={ICONS.folder}/>Choose folder</button>}
-          {!open&&<button className="deck-btn" onClick={()=>toggle(true)}><Icon d={panelIcon}/>Game details</button>}
+          {!open&&<button className="deck-btn show-details" title="Edit the game plan, engine and team models" onClick={()=>{setPane('Details');toggle(true)}}><Icon d={panelIcon}/>Game details</button>}
           <button className="iconbtn director-focus" aria-label={focusMode?'Exit focus view':'Focus on Director'} aria-pressed={focusMode}
             aria-keyshortcuts="Control+Shift+f Meta+Shift+f" title={focusMode?'Exit focus view · Esc':'Focus on Director · '+(/Mac/.test(navigator.platform)?'⌘':'Ctrl')+' + Shift + F'}
             onClick={()=>setFocusMode(!focusMode)}>
@@ -376,21 +384,20 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
               <Icon d="M7 4v16l12-8z" size={14}/>Studio tour
             </button>
           </div>
-          <div className="director-kicker">{art.icon&&<img src={art.icon} alt=""/>}{project?title:'New game'}</div>
+          {project&&<div className="director-kicker">{art.icon&&<img src={art.icon} alt=""/>}{title}</div>}
           <h1>{!project?'What game should we make?':existing?'What should we improve next?':sourceOnly?'What should we do with these files?':details.pitch?'Where should we take it next?':'What game do you want to make?'}</h1>
           {incompleteImport&&<p role="status">Project opened. The review returned no game details. <button className="deck-btn" onClick={()=>showActivity(lastImport.id)}>View task</button></p>}
-          {!project?<p>Start with a world, a feeling, or one great move. We’ll build the idea together.</p>:existing&&index?<p className="project-facts"><span>{actual==='Auto'?'Existing game':actual}</span>
+          {existing&&index?<p className="project-facts"><span>{actual==='Auto'?'Existing game':actual}</span>
             <span>{index.entries.length.toLocaleString()}{index.truncated?'+':''} files</span>
             <span>{fileCount} art assets</span><span>{index.profile.checks.length} checks found</span></p>:
-            sourceOnly?<p>I found source files here. I can inspect them, or you can choose the game entry in Game details.</p>:
-            <p>Share an idea or say “build a prototype”. I’ll bring in the artists, developers and playtesters.</p>}
+            sourceOnly&&<p>I found source files here. I can inspect them, or you can choose the game entry in Game details.</p>}
           {!asset&&<div className="idea-buttons">{(existing?nextSteps.map(([label,icon,text],i)=>[label,stepHints[i],icon,text]):project?starters:designStarters).map(([label,hint,icon,seed])=>
             <button key={label} className="deck-btn" aria-label={label} title={hint+' · Add to draft'} onClick={()=>{
               if(existing){prepare(seed);return}
               const text=seed+(draft&&seed.endsWith('.')?' ':'')+draft;
               if(text.length>draftLimit){setNotice('Shorten the draft before adding a starter.');return}
               d.draft(text);setQuick(false);composer.current?.focus();
-            }}><Glyph name={icon} size={24}/><span>{label}<small>{hint}</small></span></button>)}</div>}
+            }}><Glyph name={icon} size={17}/>{label}</button>)}</div>}
         </div>:<div className="director-messages">
           {lines.map((line,i)=>{
             const plan=line.planId&&builds.board.rows.find(j=>j.id===line.planId);
@@ -444,10 +451,16 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
         {(!d.selected||d.selected.auth==='signed out')&&!scanning&&!action.motion&&<div className="connect-director">
           <Icon d={ICONS.plug} size={16}/><span>{d.selected?'Sign in to '+d.selected.name+' or choose another provider.':'Connect an AI provider to send your first message.'}</span>
           <button className="deck-btn" onClick={connectModels||rescan}>AI providers</button></div>}
-        {quick&&!asset&&<div className="quick-steps" id="director-shortcuts" role="group" aria-label="Draft a message">
-          <span>Add to draft</span>
-          {actions.map(([label,icon,text])=>
-            <button type="button" className="deck-btn" key={label} title={text} disabled={d.busy} onClick={()=>prepare(text)}><Glyph name={icon} size={15}/>{label}</button>)}
+        {quick&&<div className="quick-steps" id="director-shortcuts" role="group" aria-label="Game actions">
+          {!asset&&<div><span>Add to draft</span>
+            {actions.map(([label,icon,text],i)=>
+              <button type="button" className="deck-btn" key={label} autoFocus={i===0} title={text} disabled={d.busy} onClick={()=>prepare(text)}><Glyph name={icon} size={15}/>{label}</button>)}
+          </div>}
+          <div><span>Tools</span>
+            <button className="deck-btn team-models" autoFocus={!!asset} onClick={()=>{setQuick(false);openStudio('Models')}}><Icon d={ICONS.cpu}/>Team models</button>
+            {!asset&&openMotion&&<button className="deck-btn" onClick={()=>{setQuick(false);openMotion('')}}><Glyph name="rig" size={15}/>Browse free animations</button>}
+            {cleanup.setting}
+          </div>
         </div>}
         <div className="director-box" {...media.events}>
           {voice.status}
@@ -462,19 +475,18 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
             <button className="deck-btn" disabled={d.busy} onClick={()=>setEditAsset(true)}>Edit draft</button>
             <button className="deck-btn" disabled={d.busy} onClick={()=>{d.draft('');d.setFiles([])}}>Discard draft</button>
           </div>:<textarea ref={composer} aria-label="Message the Director" rows={2} maxLength={draftLimit} disabled={d.busy}
-            placeholder={!project?'Describe an idea or ask for a few directions…':review?'Discuss the artwork or request changes…':currentRun?.planOnly?'What should change in this plan?':builds.active?'Give the team feedback or ask about progress…':'Ask about your game, make a change, or start a build…'} value={draft}
+            placeholder={!project?(empty?'Describe your game idea or pick a starter above…':'Tell the Director what to try next…'):review?'Discuss the artwork or request changes…':currentRun?.planOnly?'What should change in this plan?':builds.active?'Give the team feedback or ask about progress…':'Ask about your game, make a change, or start a build…'} value={draft}
             onChange={e=>{d.draft(e.target.value);setNotice('');setQuick(false)}} onKeyDown={e=>{
               if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}
             }}/>}
           <div className="director-tools">
             {(!asset||needsFile)&&media.button}
             {!asset&&voice.button}
-            {!asset&&openMotion&&<button className="iconbtn" type="button" title="Browse free animations" aria-label="Browse free animations" onClick={()=>openMotion('')}><Glyph name="rig" size={18}/></button>}
-            {!asset&&<button className="iconbtn quick-open" aria-expanded={quick} aria-controls={quick?'director-shortcuts':undefined} aria-label="Game actions" title="Draft a request for the Director" disabled={d.busy} onClick={()=>setQuick(!quick)}><Icon d={quick?ICONS.x:ICONS.plus}/><span>Actions</span></button>}
-            <select aria-label="Director provider" title={d.selected?.name||'Director provider'} disabled={d.busy} value={d.provider} onChange={e=>void d.choose(e.target.value)}>
+            <button className="iconbtn quick-open" aria-expanded={quick} aria-controls={quick?'director-shortcuts':undefined} aria-label="Game actions" title="Draft a request, choose team models or open tools" disabled={d.busy} onClick={()=>setQuick(!quick)}><Icon d={quick?ICONS.x:ICONS.plus}/><span>Actions</span></button>
+            {(d.selected||d.available.length>0)&&<select aria-label="Director provider" title={d.selected?.name||'Director provider'} disabled={d.busy} value={d.provider} onChange={e=>void d.choose(e.target.value)}>
               {!d.selected&&<option value={d.provider} disabled>{scanning?'Scanning…':'Choose provider'}</option>}
               {d.available.map(a=><option key={a.id} value={a.id}>{a.name}{a.auth==='signed out'?' · Signed out':''}</option>)}
-            </select>
+            </select>}
             {(options.length>0||unavailable)&&<select aria-label="Director model" title={d.thread.model||d.session?.current_model||models[d.provider]?.current_model||'Provider default'} disabled={d.busy} value={d.thread.model} onChange={e=>void d.choose(d.provider,e.target.value)}>
               <option value="">{!d.thread.model&&(d.session?.current_model||models[d.provider]?.current_model)||'Provider default'}</option>
               {unavailable&&<option disabled value={d.thread.model}>{d.thread.model} · {options.length?'Unavailable':'Unverified'}</option>}
@@ -485,15 +497,14 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
           </div>
         </div>
         <div className="director-foot">
-          {cleanup.setting}
           {!!d.provided.length&&<button className="pinned-link" onClick={()=>{setPane('Details');toggle(true)}} title="View concept art for new builds">{d.provided.length} pinned reference{d.provided.length===1?'':'s'}</button>}
           {paused&&status===pauseLabel&&!cleanup.explicit&&!action.motion?
             <button className="review-pause" onClick={reviewPause} title={currentRun?.issue||pauseLabel}>
               {blocker?'Review '+stepName(blocker)+' #'+currentRun?.links[blocker.slot]+' · '+(specialists.length?'Other work continues':'QA waits'):'Build paused · Review next step'}
             </button>:
-            <span>{cleanup.explicit?'Local preview · No agent will run.':action.motion?project&&action.motion.download?'Saves the selected pack to Art/MotionSources.':'Search the free animation library.':currentRun?.stopped?'Build cancelled.':currentRun?.planOnly?'Draft plan · Changes are saved before work begins.':project?(actual==='Auto'?'':actual+' · ')+(review?'Review art to continue.':builds.active?'Send feedback while the team works.':paused?'Build paused.':'The Director can start work.'):draft?'Choose a folder when you’re ready to build.':'You can name your game later.'}</span>}
+            <span>{composerHint()}</span>}
           {away&&!empty?<button className="deck-btn jump-live" onClick={showReview}><Icon d="M12 4v16m-6-6 6 6 6-6" size={14}/>Latest</button>:
-            draft.length<=draftLimit-500&&<small className="line-hint">Shift + Enter for a new line</small>}
+            !!draft&&draft.length<=draftLimit-500&&<small className="line-hint">Shift + Enter for a new line</small>}
           {draft.length>draftLimit-500&&<span>{draft.length} / {draftLimit}</span>}
         </div>
       </div>

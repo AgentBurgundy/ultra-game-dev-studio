@@ -31,34 +31,30 @@
 }
 .studio .director-actions {gap:6px;flex:0 1 auto;flex-wrap:wrap;justify-content:flex-end}
 .studio .director-actions .deck-btn {min-height:31px;height:auto;padding:7px 10px;white-space:nowrap}
-.studio .director-actions .team-models[aria-pressed=true] {background:#37294f;border-color:#71559c}
 .studio .director-actions .iconbtn,.studio .details-heading .iconbtn {height:30px;width:30px;border-radius:7px}
 .studio .director-actions .search-chat[aria-expanded=true] {background:#453161;color:#eddedf}
 .studio .director-actions .director-focus[aria-pressed=true] {
   display:flex;align-items:center;width:auto;gap:7px;padding:0 10px;color:#e0d3ff;background:#382954;font-size:12px;
 }
-.studio .director-log:has(>.director-intro) {container:welcome / size}
-.director-room .director-intro {width:min(810px,calc(100% - clamp(28px,8cqw,84px)));padding-block:18px}
+/* Keep the empty chat and its editor together, then dock the editor when messages arrive. */
+.studio .director-log:has(>.director-intro) {container:welcome / size;flex:0 1 425px;margin-top:auto}
+.director-room .director-log:has(>.director-intro)+.director-compose {margin-bottom:auto;padding-top:0;width:min(760px,92%)}
+.director-room .director-intro {width:min(760px,92%);padding-block:14px 20px;margin-bottom:0}
 .studio .director-intro .director-cover {
-  height:clamp(120px,min(26cqw,27vh),253px);border-radius:15px;
-  box-shadow:0 0 0 1px #e3cfff29,0 24px 58px -24px #a752e25c,0 6px 16px #08061660;
+  height:clamp(120px,min(24cqw,23vh),205px);border-radius:15px;
+  box-shadow:0 0 0 1px #e3cfff26,0 18px 48px -24px #a752e245;
 }
-.studio .director-kicker {font-size:11px;letter-spacing:2px;margin:clamp(17px,3vh,30px) 0 8px}
-.studio .director-intro h1 {font-size:clamp(26px,4.6cqw,43px);font-weight:680;letter-spacing:-.04em;text-shadow:0 2px 0 #382754}
+.studio .director-kicker {font-size:11px;letter-spacing:1.4px;margin:20px 0 6px}
+.studio .director-intro h1 {font-size:clamp(26px,4.6cqw,36px);font-weight:640;letter-spacing:-.035em;text-shadow:none}
+.studio .director-cover+h1 {margin-top:clamp(16px,3vh,30px)}
 .studio .director-intro p:not(.project-facts) {max-width:455px;font-size:15px;line-height:1.6;text-wrap:balance;margin:11px auto 21px;color:#c7c2da}
-.studio .director-intro .idea-buttons {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.studio .director-intro .idea-buttons {display:flex;gap:8px;margin-top:18px}
 .studio .director-intro .idea-buttons .deck-btn {
-  --tint:255 148 197;justify-content:flex-start;gap:13px;white-space:normal;padding:14px clamp(10px,2.1cqw,22px);
-  height:auto;min-height:75px;border-radius:12px;text-align:left;color:#f4f1ff;
-  background:linear-gradient(117deg,rgb(var(--tint)/.075),transparent 85%),#1d1b30;
-  border:1px solid rgb(var(--tint)/.23);box-shadow:0 3px 6px #07051730;
-  font-size:14px;line-height:1.35;font-weight:600;
+  gap:7px;padding:8px 14px;height:auto;border-radius:18px;color:#e7e2f7;
+  background:#ffffff05;border:1px solid #48415f;box-shadow:none;
+  font-size:13px;line-height:1.35;font-weight:500;
 }
-.studio .director-intro .idea-buttons .deck-btn:nth-child(2) {--tint:100 237 205}
-.studio .director-intro .idea-buttons .deck-btn:nth-child(3) {--tint:255 196 120}
-.studio .idea-buttons small {display:block;font-size:12px;font-weight:400;color:#bfb8d2;margin-top:3px}
-.studio .idea-buttons .pixel-glyph {flex:none;filter:drop-shadow(0 2px 4px rgb(var(--tint)/.15))}
-.studio .director-intro .idea-buttons .deck-btn:hover {background:linear-gradient(105deg,rgb(var(--tint)/.15),transparent),#25213a;border-color:rgb(var(--tint)/.6)}
+.studio .director-intro .idea-buttons .deck-btn:hover {background:#302644;border-color:#8f78bd}
 .studio[data-motion=on] .director-intro .idea-buttons .deck-btn:hover {transform:translateY(-1px)}
 .director-room .director-messages,.director-room .director-compose {width:min(886px,calc(100% - clamp(28px,8cqw,84px)))}
 .director-room .director-messages {font-size:15px;line-height:1.62;padding:23px 0;user-select:text}
@@ -83,20 +79,22 @@
   .studio .director-tools .quick-open {display:flex;align-items:center;gap:4px;width:auto;padding-inline:7px;font-size:12px}
   .studio .director-tools .quick-open span {display:inline}
 }
+.studio .director-tools .iconbtn.voice-mic:not([aria-pressed=true]):not(:hover) {background:none;border-color:transparent}
 .studio .director-tools .voice-mic[aria-pressed=true] {background:#542d40;border-color:#90505f;color:#ffc2b7}
-.studio .director-tools select {min-width:0;height:32px;border:1px solid #413b57;background:#27243a;color:#dcd5ef;font-weight:500;max-width:32%;font-size:12px}
+.studio .director-tools select {min-width:0;height:32px;border:1px solid transparent;background:#242136;color:#dcd5ef;font-weight:500;max-width:32%;font-size:12px}
 .studio .director-tools select:first-of-type {margin-left:6px;max-width:23%}
 .studio .director-tools select:hover {border-color:#695884}
 .studio .director-tools .send-director {margin-left:auto;height:35px;min-width:82px}
 .studio .director-tools .send-director:disabled {background:#3b3454;border-color:#51466a;color:#b6abce;box-shadow:none;opacity:1}
-.studio .director-foot {padding:9px 2px 12px;justify-content:flex-start;color:#a9a3bf;font-size:11.5px;gap:9px}
+.studio .director-foot {min-height:38px;padding:9px 2px 12px;justify-content:flex-start;color:#a9a3bf;font-size:11.5px;gap:9px}
 .studio .director-foot .line-hint {font-size:11px;color:#a09bb6;margin-left:auto;white-space:nowrap}
-.studio .director-foot .chat-toggle {border-radius:6px;font-size:11px;padding:3px 7px}
-.studio .director-foot .chat-toggle[aria-pressed=true] {color:#a0e5d7;background:#182d33;border-color:#335054}
-.director-room .quick-steps {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 10px;padding:2px}
-.quick-steps>span {font-size:12px;color:#c4bbd8;margin-right:3px}
-.director-room .quick-steps .deck-btn {background:#242038;padding:0 9px;gap:6px}
-.director-room .quick-steps .deck-btn:hover {background:#342853}
+.director-room .quick-steps {margin:0 0 10px;padding:8px;max-height:24vh;overflow:auto;scrollbar-width:thin;border-radius:12px;background:#1e1c31;border:1px solid #413b57}
+.director-room .quick-steps>div {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.director-room .quick-steps>div+div {margin-top:6px}
+.quick-steps>div>span {font-size:12px;color:#bdb5d2;width:76px;padding-left:4px}
+.director-room .quick-steps button {background:transparent;padding:0 9px;gap:6px;color:#ebe4ff;border:1px solid transparent;border-radius:7px;height:32px;font-size:12px}
+.director-room .quick-steps button:hover {background:#342853}
+.director-room .quick-steps .chat-toggle[aria-pressed=true] {color:#a0e5d7;background:#182d33;border-color:#335054}
 .studio .director-error,.connect-director {
   display:flex;align-items:center;gap:9px;min-width:0;background:#382432;color:#ffccbe;
   border:1px solid #623846;padding:8px 12px;line-height:1.5;max-height:none;overflow:visible;font-size:12.5px;
@@ -150,7 +148,7 @@
   .studio .director-actions {gap:4px}
   .studio .director-actions .deck-btn {padding:6px 8px}
   .studio .director-actions .worlds-button .pixel-glyph,.studio .director-foot .line-hint {display:none}
-  .studio .director-intro .idea-buttons .deck-btn {font-size:13px;gap:8px;padding:10px}
+  .studio .director-intro .idea-buttons .deck-btn {gap:6px;padding:7px 10px}
   .studio .director-intro p:not(.project-facts) {font-size:14px;max-width:380px}
   .studio .director-room .director-intro {width:93%}
   .studio .director-bar {padding:8px 12px;gap:6px;flex-wrap:wrap}
@@ -181,15 +179,10 @@
   .studio .director-intro p:not(.project-facts) {margin:6px auto 12px}
   .studio .director-tools {padding-block:4px 8px}
 }
-@container welcome (max-width:705px) or (max-height:490px) {
-  .studio .director-intro .idea-buttons {gap:8px}
-  .studio .director-intro .idea-buttons .deck-btn {min-height:44px;justify-content:center;text-align:center;padding:8px;gap:8px}
-  .studio .idea-buttons small {display:none}
-  .studio .idea-buttons .pixel-glyph {width:19px;height:19px}
-}
-@container welcome (max-height:465px) {
-  .studio .director-intro .director-cover {height:clamp(60px,calc(100cqh - 220px),min(40cqh,26cqw))}
-  .studio .director-intro {padding-block:10px}
+@container welcome (max-height:400px) {
+  .studio .director-intro .director-cover {height:clamp(60px,calc(100cqh - 205px),min(42cqh,25cqw))}
+  .studio .director-intro .idea-buttons {margin-top:12px}
+  .studio .director-intro {padding-block:10px 14px}
 }
 @container welcome (max-height:294px) {
   .studio .director-intro .director-cover,.studio .director-intro .director-kicker {display:none}

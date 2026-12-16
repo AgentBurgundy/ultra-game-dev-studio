@@ -10,7 +10,7 @@ import './quick-find.css';
 
 type Props={projects:Project[];project:number|null;index:GameIndex|null;disabled:boolean;
   jobs:Job[];checks:Check[];
-  navigate:(page:Screen,file?:string)=>void;switchTo:(id:number)=>void};
+  navigate:(page:Screen,file?:string)=>void;switchTo:(id:number)=>void;openAutopilot:()=>void};
 const searchIcon='M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6';
 const filters:[FindScope,string][]=[['all','All'],['pages','Pages'],['projects','Projects'],['files','Files'],['work','Work']];
 const fileIcon:Record<string,string>={Script:'code',Web:'code',Stylesheet:'code',Scene:'map',GLB:'3d',Model:'3d',Image:'sprite',Animation:'rig',Shader:'shader'};
@@ -27,7 +27,7 @@ function highlight(text:string,query:string){
   return <>{text.slice(0,start)}<mark>{text.slice(start,start+term.length)}</mark>{text.slice(start+term.length)}</>;
 }
 
-export function QuickFind({projects,project,index,disabled,navigate,switchTo,jobs,checks}:Props){
+export function QuickFind({projects,project,index,disabled,navigate,switchTo,jobs,checks,openAutopilot}:Props){
   const dialog=useRef<HTMLDialogElement>(null);
   const input=useRef<HTMLInputElement>(null);
   const list=useRef<HTMLDivElement>(null);
@@ -94,7 +94,8 @@ export function QuickFind({projects,project,index,disabled,navigate,switchTo,job
     saveBack({project,scope,query,key});
     setRecent(previous=>[key,...previous.filter(k=>k!==key)].slice(0,5));
     dialog.current?.close();
-    if(hit.project)switchTo(hit.project);
+    if(hit.page==='autopilot')openAutopilot();
+    else if(hit.project)switchTo(hit.project);
     else navigate(hit.page,hit.record?hit.record+':'+Date.now():hit.file);
   }
   return <>
@@ -136,7 +137,7 @@ export function QuickFind({projects,project,index,disabled,navigate,switchTo,job
           {visible.map((hit,row)=>{
             const i=offset+row;
             const key=hitKey(hit,project);
-            const icon=hit.project?'map':hit.file?fileIcon[hit.category]||'files':hit.page;
+            const icon=hit.project?'map':hit.file?fileIcon[hit.category]||'files':hit.page==='autopilot'?'loop':hit.page;
             return <button key={key} id={'hit-'+i} role="option" aria-posinset={i+1} aria-setsize={total} tabIndex={-1} aria-selected={current===i}
               onMouseDown={e=>e.preventDefault()} onClick={()=>pick(hit)} title={hit.file||hit.hint||hit.title}>
               <Glyph name={icon} size={19}/>

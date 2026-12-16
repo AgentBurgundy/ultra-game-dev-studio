@@ -36,6 +36,16 @@ test('Quick Find scopes filter before paging and keep the last result reachable'
   assert.equal(findDestinations('',null,projects,many,'files').total,0);
 });
 
+test('Quick Find reaches Autopilot and grouped pages with or without a project',()=>{
+  for(const project of [null,7]){
+    const top=q=>findDestinations(q,project,projects,project?game:undefined,'pages').hits[0]?.page;
+    for(const q of ['autopilot','three.js','Ollama'])assert.equal(top(q),'autopilot');
+    assert.equal(top('game map'),'map');
+    assert.equal(top('test lab'),'lab');
+    assert.equal(top('shader lab'),'shader');
+  }
+});
+
 test('Work search resolves a task, piece or failing run only in the active game',()=>{
   const job=(id,p,goal)=>({id,spec:{project_id:p,role:'code',goal},status:'failed',activity:'',reply:'Missing landing sound'});
   const check={check:'Web',at:20,revision:'abcdef',seed:2,ms:6,status:'Failed',detail:'landing cue missing'};

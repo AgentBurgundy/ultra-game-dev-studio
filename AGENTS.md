@@ -105,4 +105,7 @@ real agents, and where artifacts land.
 - In a TypeScript string literal a Windows path loses its backslashes: `'C:\Projects'`
   is `C:Projects`. Write `C:\\Projects` (or build the path by joining segments). A
   JSX attribute string is different: it keeps backslashes as written.
+- Windows PowerShell 5.1 `Get-Content -Raw` reads a BOM-less UTF-8 file as ANSI,
+  so a read-replace-`Set-Content` round trip turns `’` into `â€™`. Edit such files
+  with the Edit tool or Python instead.
 - (add a line here every time an agent repeats a mistake)
