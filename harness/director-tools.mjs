@@ -7,6 +7,15 @@ import {schedule} from '../ui/src/workflow.ts';
 const ctx={turn:'this-turn',plan:12,project:4};
 const call=a=>studioMarker+JSON.stringify({turn:ctx.turn,plan:ctx.plan,...a});
 
+test('team status and drafting require a game and cannot publish or launch assignments',()=>{
+  for(const a of [{tool:'inspect',source:'teams',query:'checkpoint'},{tool:'open',page:'teams',teamGoal:'Coordinate the checkpoint work'}]){
+    assert.deepEqual(readTool(call(a),ctx),a);
+    assert.throws(()=>readTool(call(a),{...ctx,project:0}));
+  }
+  for(const a of [{page:'teams',teamGoal:''},{page:'teams',teamGoal:'x'.repeat(1201)},{page:'deck',teamGoal:'ignored'},
+    {page:'teams',publish:true},{page:'teams',start:true}])assert.throws(()=>readTool(call({tool:'open',...a}),ctx));
+});
+
 test('ordinary conversation can answer a question about a build without taking action',()=>{
   const answer='I would test the landing first. Should we build it?';
   assert.equal(readTool(answer,ctx),undefined);

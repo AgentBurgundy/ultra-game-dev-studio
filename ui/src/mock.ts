@@ -125,6 +125,7 @@ const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 import type {Job, Spec} from './specialists';
 import type {ConnectInfo} from './types';
 import {allowsCheck,policies,type Policy} from './enginePolicy.ts';
+import {mockCloud,mockTeamPlan} from './collab/mockCloud.ts';
 const jobs:Job[]=[];
 const sessions = new Map<string, {model:string;effort:string;aborted:boolean}>();
 let nextJob=0;
@@ -145,9 +146,10 @@ function desktopProviders():never{
 
 const adapters=new Map<number,{path:string;acp:boolean}>();
 const engineModes=new Map<number,Policy>();
-const autoApproval=new Map<number,number|null>();
+const autoApproval=new Map<number,{build_id:number|null;routine:boolean}>();
 const modeFor=(id:number)=>engineModes.get(id)??'auto';
 const handlers: Record<string, (args: any) => any> = {
+  ...mockCloud,
   check_studio_update: async () => null,
   open_studio_releases: async () => undefined,
   install_studio_update: async () => {throw Error('Installation requires the Windows app.')},
@@ -202,13 +204,21 @@ const handlers: Record<string, (args: any) => any> = {
   project_provider_policy:()=>({allowed:null,endpoint:null,configured:null}),
   set_project_provider_policy:({allowed,endpoint})=>({allowed,endpoint,configured:null}),
   trial_storage:()=>[],
-  worker_approval_projects:()=>Array.from(autoApproval,([project_id,build_id])=>({project_id,build_id})),
+  take_team_invite:()=>null,
+  latest_game_frame:()=>null,
+  worker_approval_projects:()=>Array.from(autoApproval,([project_id,grant])=>({project_id,...grant})),
   stop_worker_approvals:()=>autoApproval.clear(),
   worker_permission_history:()=>[],
   worker_auto_approve:({projectId})=>autoApproval.has(projectId),
+  enable_worker_routine:({projectId})=>{
+    if(!projects.some(p=>p.id===projectId))throw Error('This project is no longer available.');
+    autoApproval.set(projectId,{build_id:null,routine:true});
+    return true;
+  },
   set_worker_auto_approve:({projectId,enabled,buildId})=>{
     if(!projects.some(p=>p.id===projectId))throw Error('This project is no longer available.');
-    if(enabled)autoApproval.set(projectId,buildId??null);else if(!buildId||autoApproval.get(projectId)===buildId)autoApproval.delete(projectId);
+    if(enabled)autoApproval.set(projectId,{build_id:buildId??null,routine:false});
+    else if(!buildId||autoApproval.get(projectId)?.build_id===buildId)autoApproval.delete(projectId);
     return autoApproval.has(projectId);
   },
   background_approvals:({projectId})=>jobs.filter(j=>j.spec.project_id!==projectId&&!j.ended&&j.approvals.length)
@@ -219,7 +229,8 @@ const handlers: Record<string, (args: any) => any> = {
     setTimeout(()=>{
       if(job.status!=='running')return;
       job.status='review';job.ended=Math.floor(Date.now()/1000);job.activity='Review';
-      job.reply=spec.role==='orchestrator'?JSON.stringify({tasks:[{role:'code',goal:spec.goal,scope:'src/game',dependsOn:[]},{role:'interface',goal:'Surface the objective.',scope:'src/ui',dependsOn:[]},{role:'review',goal:'Check the full result.',scope:'',dependsOn:[1,2]}]}):REPLY;
+      if(spec.role==='orchestrator'&&spec.prompt?.startsWith('Ultra Teams planning v1 · '))job.reply=mockTeamPlan;
+      else job.reply=spec.role==='orchestrator'?JSON.stringify({tasks:[{role:'code',goal:spec.goal,scope:'src/game',dependsOn:[]},{role:'interface',goal:'Surface the objective.',scope:'src/ui',dependsOn:[]},{role:'review',goal:'Check the full result.',scope:'',dependsOn:[1,2]}]}):REPLY;
     },2400);
     return structuredClone(job);
   },

@@ -2,7 +2,11 @@
 
 Push a change to `main` to publish Studio. Pull requests run checks without publishing. A manual run of **Release Ultra Studio** on main also publishes a new version.
 
+Before pushing, review the staged diff and run `node scripts/check-public-cloud.mjs`. After the UI build, use `node scripts/check-public-cloud.mjs --desktop` to scan the files about to be embedded. Keep deployment values, invitations and billing records outside Git. Public desktop builds have no configured Ultra Teams endpoint. Publishing a release never deploys a stack or activates a workspace.
+
 ## How it works
+
+Every desktop build includes the [MIT License](../LICENSE) under **Studio updates → MIT License**, including the standalone Windows EXE. The Windows ZIP and Linux tarball also contain `LICENSE`. The Debian package installs it at `/usr/share/doc/ultra-game-dev-studio/copyright` and the Mac app includes it at `Contents/Resources/LICENSE`.
 
 1. Native Windows, macOS and Linux jobs check the UI, Director, release scripts and Rust tests. Each builds the UI before compiling the native executable.
 2. The runner adds the GitHub workflow run number to the patch version in the checkout. The source baseline `0.3.0` produces `0.3.1` on run 1. A rerun keeps its number. No bot commits or manual tags are needed. Increase the source minor or major version for a new series.

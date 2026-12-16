@@ -7,7 +7,7 @@ import {conversationEngine,migrationSource} from '../ui/src/buildReadiness.ts';
 import {nativeStudioTurn,readTool,studioMarker} from '../ui/src/directorTools.ts';
 import {amendmentChecks,blockedForEdits,previewEdit,revisedTasks,sharedDesign,specialistPlan} from '../ui/src/planEdits.ts';
 import {readyStep,stepSpec} from '../ui/src/workflow.ts';
-import {roomEligible,roomPlan,roomReview,roomSchedule,roomSteps} from '../ui/src/firstPlayable.ts';
+import {roomPlan,roomReview,roomSchedule,roomSteps} from '../ui/src/firstPlayable.ts';
 import {playBeats} from '../ui/src/playDirection.ts';
 
 const game={turn:'new',project:12,plan:42,version:3};
@@ -114,11 +114,7 @@ test('an approval carries new inputs and explicit exclusions to implementation a
   assert.throws(()=>previewEdit(plan,items,run,[],{...edit,inputs:Array.from({length:13},(_,i)=>i+'.md')}),/attachment limit/);
 });
 
-test('first playable is opt-in for full games and both the assignment and control checks precede art',()=>{
-  assert.equal(roomEligible(true,'Unity',true),true);
-  assert.equal(roomEligible(false,'Unity',true),false);
-  assert.equal(roomEligible(true,'Unreal',false),false);
-  assert.equal(roomEligible(true,'Roblox',true),false);
+test('new builds keep their assignments, saved room milestones can still finish',()=>{
   const shader=[task(1,'shaders')];
   assert.equal(roomSteps(shader,{}),shader);
   assert.equal(roomSteps(team,undefined),team);

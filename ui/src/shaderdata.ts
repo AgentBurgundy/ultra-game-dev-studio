@@ -588,6 +588,47 @@ void main() {
 }
 `;
 
+// This template consumes a resolved game image, independent of the GLB
+// material templates. Use a clip-space quad and a bottom-left UV origin.
+export const GAME_FRAME:ShaderTemplate={
+  id:'game-frame',title:'Twilight',mesh:'plane',parameter:'Mix with original',
+  note:'Tint the shadows and warm the lights. Edit the fragment shader to try your own screen effect.',
+  colorA:'#327dca',colorB:'#ffb460',
+  vertex:`varying vec2 vUv;
+
+void main() {
+  vUv = uv;
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`,
+  fragment:`// Bind the current game frame as an sRGB texture.
+uniform sampler2D uGame;
+uniform vec3 uColorA;  // shadows
+uniform vec3 uColorB;  // lights
+uniform float uParam;  // mix
+uniform float vignette; // @range(0, 1, 0.46, 0.01)
+uniform float contrast; // @range(0.5, 2, 1.18, 0.01)
+varying vec2 vUv;
+
+void main() {
+  vec3 src = texture2D(uGame, vUv).rgb;
+  float light = luminance(src);
+
+  // Split tone in linear light.
+  float blend = smoothstep(0.04, 0.72, light);
+  vec3 tint = mix(uColorA, uColorB, blend);
+  vec3 grade = mix(src, tint * (0.16 + light), 0.52);
+  grade = (grade - 0.18) * contrast + 0.18;
+
+  vec2 p = 2.0 * vUv - 1.0;
+  grade *= 1.0 - vignette * smoothstep(0.18, 1.8, dot(p, p));
+  vec3 color = mix(src, max(grade, 0.0), uParam);
+  gl_FragColor = vec4(color, 1.0);
+  #include <colorspace_fragment>
+}
+`,
+};
+
 export const SHADER_TEMPLATES: ShaderTemplate[] = [
   {
     id: 'toon',

@@ -67,7 +67,7 @@ test('Director searches and proposes without writing, then installs only the sel
       draft('Build a prototype of a knight in a forest.');
       await send();
       assert.match(reply(),/Vanguard adventurer, Woodland path/);
-      await assert.rejects(team.request('plan',request,[],'','Game','three.js','fake',null,[],[],undefined,undefined,undefined,false,ids),/require a new prototype build/);
+      await assert.rejects(team.request('plan',request,[],'','Game','three.js','fake',null,[],[],undefined,undefined,undefined,ids),/require a new prototype build/);
       assert.deepEqual(writes,[]);
       assert.deepEqual(sent,[]);
       draft(request,null);
@@ -82,6 +82,7 @@ test('Director searches and proposes without writing, then installs only the sel
       assert.deepEqual(writes,[{projectId:12,packIds:ids}]);
       assert.equal(sent.length,1);
       assert.equal(sent[0].role,'orchestrator');
+      assert.doesNotMatch(sent[0].prompt,/first build and playtest one room/);
       assert.ok(sent[0].prompt.includes(starterFiles(ids).manifest));
       assert.match(sent[0].prompt,/Use the run clip/);
       conflict=true;

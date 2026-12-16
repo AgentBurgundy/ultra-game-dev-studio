@@ -1,20 +1,36 @@
 .studio .worker-approval-toggle,
+.studio .worker-routine,
 .worker-approval-confirm button {
   display:inline-flex;align-items:center;justify-content:center;gap:7px;
   flex:none;min-height:33px;padding:6px 12px;font:600 13px/1.35 "Segoe UI Variable","Segoe UI",sans-serif;
   cursor:pointer;background:#2d2743;color:#e8daff;border:1px solid #665485;border-radius:8px;
 }
 .studio .worker-approval-toggle:hover:not(:disabled),
+.studio .worker-routine:hover:not(:disabled),
 .worker-approval-confirm button:hover:not(:disabled){border-color:#ae92ed;background:#413260}
 .studio .worker-approval-toggle:disabled,.worker-approval-confirm button:disabled{opacity:.65;cursor:wait}
 .studio .worker-approval-toggle[aria-pressed=true]{color:#ffd29c;background:#422c21;border-color:#90623d}
 .studio .worker-approval-toggle[aria-pressed=true]:hover:not(:disabled){background:#553725;border-color:#ce9559}
-.studio .worker-approval-toggle:focus-visible,.worker-approval-confirm button:focus-visible{
+.studio .worker-approval-toggle:focus-visible,.studio .worker-routine:focus-visible,.worker-approval-confirm button:focus-visible{
   outline:2px solid #f2eaff;outline-offset:3px;
 }
 .studio .approval-strip.worker-auto-status{padding-block:5px;font-size:12.5px;background:#32251e}
 .worker-auto-status .worker-approval-toggle{height:28px;min-height:28px;font-size:12px}
 .studio .approval-strip>button+.worker-approval-toggle{margin-left:0}
+.studio .approval-strip>button+.worker-routine{margin-left:0}
+.worker-routine-choice{display:flex;align-items:center;justify-content:space-between;gap:10px 16px;flex-wrap:wrap;
+  padding:11px 13px;margin:12px 0 0;background:#27233b;border:1px solid #484163;border-radius:10px;text-align:left}
+.worker-routine-choice>div{flex:1 1 225px;min-width:0;overflow-wrap:anywhere}
+.worker-routine-choice strong,.worker-routine-choice small{display:block;line-height:1.45}
+.worker-routine-choice strong{font-size:13px;color:#eee6ff}
+.worker-routine-choice small{font-size:12px;color:#c9c3dc;margin-top:3px}
+.studio .worker-routine{background:#46366e;color:#f5f0ff;border-color:#8c75bf}
+.studio .worker-routine:hover:not(:disabled){background:#58438a}
+.studio .worker-routine:disabled{opacity:.6;cursor:wait}
+.build-card>.worker-routine-choice{margin-inline:var(--build-gutter,16px)}
+.worker-policy .worker-routine-choice{border:0;padding:0;background:none}
+.worker-policy .worker-routine{width:100%}
+@media(max-width:1100px){.studio .approval-strip>.worker-routine{display:none}}
 .studio .approval-strip:has(.worker-approval-toggle) .permission-owner{flex-shrink:1;min-width:100px}
 .approval-center .worker-approval-toggle{margin-left:auto;margin-right:12px}
 .studio .build-card>.worker-approval-toggle{margin:10px var(--build-gutter,16px) 0}

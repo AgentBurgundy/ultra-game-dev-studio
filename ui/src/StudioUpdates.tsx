@@ -1,3 +1,5 @@
+/// <reference types="vite/client" />
+import license from '../../LICENSE?raw';
 import {platform,hostLabel} from './platform';
 import {Portrait} from './pixel';
 import {useEffect,useRef,useState} from 'react';
@@ -32,6 +34,7 @@ export function StudioUpdates({version,busy,draft}:Props){
   }
   useEffect(()=>{
     // Background checks never steal focus, download a binary or restart Studio.
+    if(window.__STUDIO_TEAM_LAUNCH__)return;
     const first=window.setTimeout(()=>void check(),1800);
     const timer=window.setInterval(()=>{if(!dialog.current?.open)void check()},6*60*60*1000);
     return ()=>{clearTimeout(first);clearInterval(timer)};
@@ -75,6 +78,10 @@ export function StudioUpdates({version,busy,draft}:Props){
         {!installing&&!busy&&draft&&<p className="update-wait">Send or clear your unsent chat draft before restarting.</p>}
       </>}
       {error&&<p role="alert">{error}</p>}
+      <details className="update-license">
+        <summary>MIT License</summary>
+        <div className="update-notes" tabIndex={0}>{license}</div>
+      </details>
       <footer>
         <button className="update-github" disabled={installing} onClick={()=>void call('open_studio_releases',{}).catch(e=>setError(String(e)))}>GitHub releases ↗</button>
         <button className="deck-btn" disabled={checking||installing} onClick={()=>void check()}><Icon d={ICONS.refresh}/> Check again</button>

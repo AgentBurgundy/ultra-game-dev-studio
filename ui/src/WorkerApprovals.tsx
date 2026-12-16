@@ -7,11 +7,11 @@ import './worker-approvals.css';
 
 type PolicyState={
   projectId?:number;name:string;enabled?:boolean;busy:boolean;error:string;
-  grants:Grant[];buildId?:number|null;toggle:()=>void;manage:()=>void;
+  grants:Grant[];buildId?:number|null;routine:boolean;trustFiles:()=>void;toggle:()=>void;manage:()=>void;
 };
 type Decision={
   at:number;project_id:number;job_id:number;provider:string;category:string;
-  decision:'allow'|'deny'|'other';duration:'once'|'persistent'|'unknown';source:'project'|'build'|'manual';
+  decision:'allow'|'deny'|'other';duration:'once'|'persistent'|'unknown';source:'project'|'build'|'manual'|'routine';
 };
 const Policy=createContext<PolicyState|null>(null);
 export const useApprovalManager=()=>useContext(Policy);
@@ -77,7 +77,7 @@ export function WorkerApprovals({project,projects,buildId,switching,refresh,chil
     try{
       const next=await activeApprovals();
       if(ticket!==request.current)return;
-      setGrants(old=>old?.length===next.length&&old.every((g,i)=>g.project_id===next[i].project_id&&g.build_id===next[i].build_id)?old:next);
+      setGrants(old=>old?.length===next.length&&old.every((g,i)=>g.project_id===next[i].project_id&&g.build_id===next[i].build_id&&!!g.routine===!!next[i].routine)?old:next);
       setError('');
     }catch(e){if(ticket===request.current)setError(String(e))}
   }
@@ -112,6 +112,10 @@ export function WorkerApprovals({project,projects,buildId,switching,refresh,chil
     else if(current)void change({action:'disable',projectId:id});
     else confirm({id,build:buildId,scope:buildId});
   }
+  function trustFiles(){
+    if(!id||busy||!grants||current||error)return;
+    void change({action:'routine',projectId:id});
+  }
   function manage(){
     setHistory(id??grants?.[0]?.project_id??projects[0]?.id);
     manager.current?.showModal();
@@ -120,7 +124,7 @@ export function WorkerApprovals({project,projects,buildId,switching,refresh,chil
   const scope=confirmFor?.scope;
   const expired=scope!==undefined&&scope!==buildId;
   return <Policy.Provider value={{projectId:id,name:project?.name??'',grants:grants??[],buildId:current?.build_id,
-    enabled:grants&&!!current,busy,error,toggle,manage}}>
+    enabled:grants&&!!current,routine:!!current?.routine,busy,error,trustFiles,toggle,manage}}>
     {children}
     <dialog ref={dialog} className="worker-approval-confirm" aria-labelledby="worker-approval-title"
       onCancel={e=>{if(saving)e.preventDefault()}} onClose={()=>confirm(undefined)}>
@@ -160,7 +164,7 @@ export function WorkerApprovals({project,projects,buildId,switching,refresh,chil
       {error&&<p role="alert">{error}</p>}
       {grants?.map(g=><div className="worker-grant" key={g.project_id}>
         <div><strong>{projectName(projects,g.project_id)}</strong>
-          <small>{g.build_id==null?'All workers until Studio quits':'Until build #'+g.build_id+' stops · once only'}</small></div>
+          <small>{g.routine?'Project file reads and assigned edits until Studio quits':g.build_id==null?'All workers until Studio quits':'Until build #'+g.build_id+' stops · once only'}</small></div>
         <button type="button" disabled={busy} onClick={()=>void change({action:'disable',projectId:g.project_id})}
           aria-label={'Turn off for '+projectName(projects,g.project_id)}>Turn off</button>
       </div>)}
@@ -178,6 +182,19 @@ export function WorkerApprovals({project,projects,buildId,switching,refresh,chil
   </Policy.Provider>;
 }
 
+export function RoutineApproval({compact=false}:{compact?:boolean}){
+  const policy=useWorkerApprovals();
+  if(!policy||policy.enabled!==false||policy.error)return null;
+  const summary='Until Studio quits, workers can read game files and edit assigned files in '+policy.name+'. Commands and unclear requests still need review.';
+  const button=<button type="button" className="worker-routine" disabled={policy.busy} onClick={policy.trustFiles} title={summary}>
+    <Icon d={ICONS.shield} size={15}/>Allow routine edits
+  </button>;
+  return compact?button:<div className="worker-routine-choice">
+    <div><strong>Fewer interruptions</strong><small>{summary}</small></div>
+    {button}
+  </div>;
+}
+
 export function WorkerApprovalButton({compact=false}:{compact?:boolean}){
   const policy=useWorkerApprovals();
   if(!policy)return null;
@@ -186,6 +203,6 @@ export function WorkerApprovalButton({compact=false}:{compact?:boolean}){
     disabled={busy} onClick={toggle}
     title={(enabled?'Turn off auto-approval for ':enabled===false?'Review automatic permissions for ':'Check worker permissions for ')+name}>
     <Icon d={enabled?ICONS.power:ICONS.shield}/>
-    {enabled===undefined?(busy?'Checking…':'Retry check'):enabled?(compact?'Turn off':buildId?'Build #'+buildId+' · On':'Auto-approve all · On'):'Auto-approve all'}
+    {enabled===undefined?(busy?'Checking…':'Retry check'):enabled?(compact?'Turn off':policy.routine?'Turn off routine edits':buildId?'Build #'+buildId+' · On':'Auto-approve all · On'):'Auto-approve all'}
   </button>;
 }

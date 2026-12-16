@@ -28,6 +28,7 @@ mod shader_export;
 mod provider_policy;
 mod unreal;
 mod updates;
+mod team_invite;
 mod bridge;
 pub mod jobs;
 mod progress;
@@ -589,6 +590,13 @@ async fn set_worker_auto_approve(store:tauri::State<'_,Store>,hub:tauri::State<'
     hub.set_worker_grant(&store,project_id,enabled,build_id)
 }
 
+// An older host must reject this narrow grant instead of treating it as a
+// project-wide approval after ignoring an unknown argument.
+#[tauri::command]
+async fn enable_worker_routine(store:tauri::State<'_,Store>,hub:tauri::State<'_,jobs::Hub>,project_id:i64)->Result<bool,String>{
+    hub.set_worker_permission(&store,project_id,true,None,true)
+}
+
 #[tauri::command]
 fn worker_approval_projects(hub:tauri::State<'_,jobs::Hub>)->Result<Vec<jobs::ApprovalProject>,String>{
     hub.worker_approval_projects()
@@ -638,6 +646,13 @@ async fn preview_motion(store:tauri::State<'_,Store>, project_id:Option<i64>, pa
 async fn install_motion(store:tauri::State<'_,Store>, project_id:i64, pack_id:String) -> Result<motion_library::Installed,String> {
     let root=store.project(project_id)?.path;
     tauri::async_runtime::spawn_blocking(move || motion_library::install(std::path::Path::new(&root), &pack_id))
+        .await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+async fn latest_game_frame(store:tauri::State<'_,Store>,project_id:i64)->Result<Option<workspace::Entry>,String>{
+    let root=store.project(project_id)?.path;
+    tauri::async_runtime::spawn_blocking(move||workspace::latest_game_frame(std::path::Path::new(&root)))
         .await.map_err(|e|e.to_string())?
 }
 
@@ -726,10 +741,13 @@ async fn install_studio_update(app:tauri::AppHandle, version:String) -> Result<(
 }
 
 pub fn run() {
+    let Some(inbox) = team_invite::startup() else { return };
+    acp::provider_history_entry();
     #[cfg(unix)]
     if let Some(path) = detect::desktop_path() { std::env::set_var("PATH", path); }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(inbox)
         .manage(dictation::Dictation::default())
         .setup(|app| {
             // UGDS_DATA_DIR lets the harness run against a throwaway database
@@ -763,6 +781,7 @@ pub fn run() {
             .on_page_load(|window, payload| {
                 if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                     window.state::<dictation::Dictation>().stop();
+                    window.state::<play::embedded::Embedded>().close();
                 }
             })
             .title(match local_revision {
@@ -771,6 +790,8 @@ pub fn run() {
             })
             .initialization_script(format!("window.__STUDIO_OS__ = '{}';window.__STUDIO_LOCAL_REVISION__ = {};",
                 std::env::consts::OS,serde_json::json!(local_revision)))
+            .initialization_script(format!("window.__STUDIO_TEAM_LAUNCH__ = {};",
+                app.state::<team_invite::Inbox>().pending()))
             // Let the HTML drop target receive user-selected files on Windows.
             .disable_drag_drop_handler()
             .inner_size(1400.0, 900.0)
@@ -806,12 +827,15 @@ pub fn run() {
         .manage(Providers::default())
         .manage(jobs::Hub::default())
         .manage(play::Preview::default())
+        .manage(play::embedded::Embedded::default())
+        .manage(play::unity_web::WebPlayer::default())
         .manage(mobile::Remote::default())
         .on_window_event(|window,event|{
             if window.label()=="main"&&matches!(event,tauri::WindowEvent::Focused(false)|tauri::WindowEvent::CloseRequested{..}|tauri::WindowEvent::Destroyed){
                 window.state::<dictation::Dictation>().stop();
             }
             if window.label()=="main"&&matches!(event,tauri::WindowEvent::Destroyed){
+                window.state::<play::embedded::Embedded>().close();
                 tauri::async_runtime::block_on(window.state::<mobile::Remote>().shutdown());
                 window.state::<jobs::Hub>().stop_all();
                 tauri::async_runtime::block_on(unreal::background::shutdown());
@@ -820,6 +844,9 @@ pub fn run() {
         .manage(verify::Running::default())
         .manage(updates::Installer::default())
         .invoke_handler(tauri::generate_handler![
+            team_invite::take_team_invite,
+            team_invite::team_links_enabled,
+            team_invite::enable_team_links,
             assignment::output_digests,
             godot::godot_pilot,
             checkpoint::checkpoint_begin,
@@ -855,6 +882,9 @@ pub fn run() {
             blender::choose_blender,
             blender::setup::blender_setup,
             starter::install_starters,
+            github::cloud::cloud_team_read,
+            github::cloud::cloud_team_revision,
+            github::cloud::cloud_team_write,
             github::github_status,
             github::github_repos,
             github::github_clone,
@@ -866,6 +896,7 @@ pub fn run() {
             director_tool_reply,
             verify::prepare_unity_project,
             dictation::start_dictation,
+            dictation::finish_dictation,
             dictation::cancel_dictation,
             mobile::mobile_addresses,
             mobile::mobile_lan_pair,
@@ -883,9 +914,13 @@ pub fn run() {
             inspect_game,
             workspace::verify_unreal_content,
             play::latest_build,
+            play::embedded::unity_embed,
+            play::unity_web::start_unity_web,
+            play::unity_web::stop_unity_web,
             play::open_game_folder,
             play::launch_latest,
             read_asset,
+            latest_game_frame,
             preview_motion,
             install_motion,
             export_world,
@@ -906,6 +941,7 @@ pub fn run() {
             background_approvals,
             worker_auto_approve,
             set_worker_auto_approve,
+            enable_worker_routine,
             cancel_job,
             answer_job,
             detect_agents,
@@ -934,6 +970,12 @@ pub fn run() {
             acp_respond_permission,
             acp_disconnect
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = _event {
+                team_invite::opened(_app, &urls);
+            }
+        });
 }

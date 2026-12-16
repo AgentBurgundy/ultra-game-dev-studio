@@ -1,4 +1,4 @@
-import { DEFAULT_VERTEX, SHADER_TEMPLATES, type MeshKind, type ShaderTemplate } from './shaderdata.ts';
+import { DEFAULT_VERTEX, GAME_FRAME, SHADER_TEMPLATES, type MeshKind, type ShaderTemplate } from './shaderdata.ts';
 import {assetPath,validBindings,type Bindings} from './shaderControls.ts';
 
 export type ShaderDraft = {
@@ -28,13 +28,19 @@ export const meshOptions: {id: MeshKind;label: string}[] = [
   {id:'knot',label:'Knot'}, {id:'character',label:'Character'},
 ];
 export const rates = [0.25, 0.5, 1, 1.5, 2];
-export const findTemplate = (id: string | null) => SHADER_TEMPLATES.find(t => t.id === id);
+export const findTemplate = (id: string | null) => id===GAME_FRAME.id?GAME_FRAME:SHADER_TEMPLATES.find(t => t.id === id);
+export function lastMeshTemplate(key:string){
+  try{
+    const previous=localStorage.getItem(key+':last-mesh');
+    return SHADER_TEMPLATES.find(t=>t.id===previous)??SHADER_TEMPLATES[0];
+  }catch{return SHADER_TEMPLATES[0]}
+}
 
 export function freshShader(t: ShaderTemplate): ShaderDraft {
   return {
     kind:'shader',version:1,name:t.title,template:t.id,mesh:t.mesh,
     vertex:t.vertex ?? DEFAULT_VERTEX,fragment:t.fragment,
-    colorA:t.colorA,colorB:t.colorB,param:0.5,speed:1,playing:true,grid:true,spin:false,
+    colorA:t.colorA,colorB:t.colorB,param:t.id===GAME_FRAME.id?0.8:0.5,speed:1,playing:true,grid:t.id!==GAME_FRAME.id,spin:false,
   };
 }
 
@@ -46,6 +52,7 @@ export function parseShader(json: string | null): ShaderDraft | undefined {
       typeof s.name !== 'string' || s.name.length > 80 ||
       typeof s.vertex !== 'string' || typeof s.fragment !== 'string' ||
       s.bindings!==undefined&&!validBindings(s.bindings) ||
+      s.template===GAME_FRAME.id&&(s.mesh!=='plane'||s.model!==undefined||s.bindings?.uGame!==undefined) ||
       s.model!==undefined&&(!assetPath(s.model)||!/\.glb$/i.test(s.model)) ||
       [s.slot,s.clip].some(n=>n!==undefined&&(!Number.isSafeInteger(n)||n<0)) ||
       ![s.colorA, s.colorB].every(c => typeof c === 'string' && /^#[\da-f]{6}$/i.test(c)) ||

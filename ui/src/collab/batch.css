@@ -1,0 +1,19 @@
+.ct-batch{display:grid;gap:12px;grid-template-columns:minmax(0,1fr);line-height:1.5;font-size:14px;color:var(--ct-fg);overflow-wrap:anywhere}
+.ct-batch p{margin:0;color:var(--ct-dim)}
+.ct-batch-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.ct-batch-tools>:first-child{margin-right:auto}
+.ct-batch-actions{position:sticky;bottom:0;padding:12px 0;border-top:1px solid var(--ct-line);background:var(--ct-panel)}
+.ct-batch-card,.ct-batch-empty{padding:14px;background:var(--ct-bg);border:1px solid var(--ct-line);border-radius:12px}
+.ct-batch-card{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+.ct-batch-card[data-selected=true]{border-color:var(--ct-accent)}
+.ct-batch .ct-batch-label{display:flex;align-items:center;gap:12px;color:var(--ct-fg);font-size:14px}
+.ct-batch .ct-batch-label input[type=checkbox]{width:17px;height:17px;flex:none;margin:0;accent-color:var(--ct-accent)}
+.ct-batch-label span{min-width:0}
+.ct-batch small{display:block;font-size:12px;color:var(--ct-dim)}
+.ct-batch-route,.ct-batch-card summary{font-size:13px}
+.ct-batch-card summary{color:var(--ct-accent);cursor:pointer}
+.ct-batch-card code,.ct-batch-card pre{font:12px/1.55 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.ct-batch-card code{color:var(--ct-dim)}
+.ct-batch-card pre{background:var(--ct-panel);margin:8px 0 0;padding:10px 12px;border-radius:8px;max-height:240px;overflow:auto}
+.ct-batch-card [role=status]{color:var(--ct-good)}
+.ct-batch [role=alert],.ct-batch-card .ct-batch-problem{color:#ffb2a6}

@@ -132,9 +132,10 @@ fn every_command_the_ui_invokes_exists() {
 #[test]
 fn every_event_the_ui_listens_for_is_emitted() {
     let mut emitted = BTreeSet::new();
-    for file in ["acp.rs", "dictation.rs", "director_mcp.rs"] {
+    for file in ["acp.rs", "dictation.rs", "director_mcp.rs", "team_invite.rs"] {
         let src = read(&manifest_dir().join("src").join(file));
         emitted.extend(extract_after(&src, "emit(", '"'));
+        emitted.extend(extract_after(&src, "emit_to(\"main\",", '"'));
     }
     assert!(!emitted.is_empty(), "no native emit() calls found");
 

@@ -105,7 +105,7 @@ impl Snapshot{
         Ok(Some(data))
     }
 }
-fn checked(root:&Path,rel:&str)->Result<PathBuf,String>{
+pub(crate) fn checked(root:&Path,rel:&str)->Result<PathBuf,String>{
     if !allowed(rel){return Err(UNSAFE.into())}
     let mut current=root.to_path_buf();
     for part in rel.split('/'){

@@ -2,6 +2,12 @@
 import './director-tools.mjs';
 import './custom-agents.test.mjs';
 import './custom-planning.test.mjs';
+import './collab-board.test.mjs';
+import './collab-aws.test.mjs';
+import './collab-machines.test.mjs';
+import './collab-planner.test.mjs';
+import './collab-run.test.mjs';
+import './collab-direction.test.mjs';
 import './art-tools.mjs';
 import './director-amendments.test.mjs';
 import './game-settings-web.mjs';

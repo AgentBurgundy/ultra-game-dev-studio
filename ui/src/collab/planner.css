@@ -1,0 +1,71 @@
+.ct-plan {
+  container-type:inline-size;
+  display:grid;
+  gap:14px;
+  grid-template-columns:minmax(0,1fr);
+  max-width:860px;
+  margin:0 auto;
+  color:var(--ct-fg);
+  overflow-wrap:anywhere;
+  font-size:13px;
+  line-height:1.45;
+}
+.ct-plan h3,.ct-plan p { margin:0 }
+.ct-plan h3 { font-size:17px;font-weight:650 }
+.ct-plan p,.ct-plan small { color:var(--ct-dim) }
+.ct-plan [role=alert] { color:#ffb3a6 }
+.ct-plan summary { color:var(--ct-accent);cursor:pointer }
+.ct-plan pre {
+  margin:10px 0 0;
+  padding:12px;
+  background:var(--ct-bg);
+  max-height:228px;
+  overflow:auto;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  user-select:text;
+}
+.ct-plan label { display:grid;gap:5px;min-width:0 }
+.ct-plan textarea { resize:vertical;min-height:54px }
+.ct-plan :is(select,textarea,input:not([type=checkbox])) { min-width:0;width:100%;box-sizing:border-box }
+.ct-plan-line { display:flex;align-items:center;gap:10px;flex-wrap:wrap }
+.ct-plan-line h3,.ct-plan-line input { flex:1 }
+.ct-plan-line .ct-primary { margin-left:auto }
+.ct-plan-item,.ct-plan-list,.ct-plan-progress {
+  margin:0;
+  padding:0;
+  min-width:0;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:12px;
+  border:0;
+}
+.ct-plan-item,.ct-plan-progress {
+  border:1px solid var(--ct-line);
+  background:var(--ct-panel);
+  border-radius:12px;
+  padding:16px;
+}
+.ct-plan-item:focus-within { border-color:var(--ct-accent) }
+.ct-plan-item .ct-plan-line { flex-wrap:nowrap }
+.ct-plan-item .ct-plan-line input { font-weight:600 }
+.ct-plan-number {
+  display:grid;
+  place-items:center;
+  flex-shrink:0;
+  width:26px;
+  height:26px;
+  border-radius:50%;
+  color:var(--ct-accent);
+  background:color-mix(in srgb,var(--ct-accent) 14%,var(--ct-panel));
+  font-weight:650;
+}
+.ct-plan-fields { display:grid;align-items:end;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:12px }
+.ct-plan-fields p { align-self:center }
+.ct-plan-deps label { display:flex;align-items:center;padding-top:7px;cursor:pointer }
+.ct-plan-deps input { width:16px;height:16px;flex-shrink:0;accent-color:var(--ct-accent) }
+@container (max-width:540px) {
+  .ct-plan-fields { grid-template-columns:minmax(0,1fr) }
+  .ct-plan-line .ct-primary { width:100% }
+  .ct-plan-item { padding:12px }
+}

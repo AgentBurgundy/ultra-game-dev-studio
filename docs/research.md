@@ -602,6 +602,86 @@ and EV no longer buys instant trust since 2024.
 | **Codex** | The packaged desktop app provided no CLI on PATH. Installing the CLI separately made it discoverable. |
 | **MiniMax Code** | The desktop app and connector tools were present. The agent CLI needed a separate install. |
 | Gemini config | The settings directory existed even though the binary was missing from PATH. |
+
+---
+
+## 11. Prompt craft for assets (verified against vendor docs, 13 Dec 2026)
+
+### The four-part formula for a 3D model prompt
+Meshy's official prompting guide: an effective prompt combines four parts,
+`[Subject] + [Material/Texture] + [Art Style] + [Technical Constraints]`, with the
+example *a medieval knight's helmet with scratched iron surface in dark fantasy art
+style, low-poly, game-ready asset*. The same page adds that a longer prompt is not
+always better and that the first words carry the most weight.
+Source: https://docs.meshy.ai/en/webapp/guides/prompting
+
+Meshy's own tutorial lists twelve rules: put key details first; describe one object,
+not a scene; stick to three to six core details; name real materials; use style
+references; state technical constraints such as `low-poly`, `game-ready` or a face
+budget like `5000 faces`; cut empty adjectives; do not stack materials; avoid
+non-physical elements such as smoke, glitter or magic energy; write exclusions into
+the prompt; specify T-pose or A-pose for a character you plan to rig; iterate.
+Source: https://www.meshy.ai/tutorials/3d-prompt-guide
+
+Tripo's Studio guide asks for five kinds of information: object identity, major
+structure, materials, style and exclusions. It says to describe structure before
+style, to mention the pose for characters (standing T-pose), and not to over-describe:
+five to ten key attributes rather than fifty adjectives. Its FAQ says English produces
+the best results.
+Source: https://www.tripo3d.ai/product-doc/studio/model-generation/text-to-3d
+
+Tripo's troubleshooting tutorial uses a slightly different order: subject, then key
+parts and materials, then style, then the intended use if it affects the shape.
+Source: https://www.tripo3d.ai/tutorials/text-to-3d-troubleshooting-guide
+
+### Exclusions are tool-specific — do not generalise
+Meshy's docs say to exclude unwanted elements by writing a negative phrase into the
+prompt (`no background elements`, `without floating particles`, `no text or labels`).
+Meshy's Help Center prompt guide says the opposite: negative prompts are not
+supported, and positive descriptors should be used instead. Tripo's API has a separate
+`negative_prompt` field. Any prompt pack has to branch on the tool.
+Sources: https://docs.meshy.ai/en/webapp/guides/prompting ·
+https://help.meshy.ai/en/articles/11972484-meshy-prompt-guide-best-practices-and-templates-by-asset-type ·
+https://developers.tripo3d.ai/en/docs/generation-text-to-model/p
+
+### Limits that shape the prompt
+| Tool | Prompt limit | Budget control | Notes |
+|---|---|---|---|
+| Tripo text-to-model | 1024 characters, `negative_prompt` 255 | `face_limit`: P1-20260311 50–20,000; P2-20260801 48–50,000 triangles, 48–25,000 with `quad=true` | API asks for shape, material, style and scale |
+| Roblox `generate_mesh` | text **or** image, not both | `maxTriangles`, `size`, `segmentation` auto / none / explicit with up to 8 `partNames` | a selected Part is used as the bounding box |
+| Roblox Prompt-to-Avatar | text | — | see the avatar formula below |
+| Meshy 7.5 text-to-3D | 600 characters (secondary source) | remesh 100–300,000 faces, default 30,000 | source is a partner's model page, not Meshy |
+
+Sources: https://developers.tripo3d.ai/en/docs/generation-text-to-model/p ·
+https://create.roblox.com/docs/studio/mcp ·
+https://create.roblox.com/docs/assistant/guide ·
+https://help.scenario.com/articles/5709143930-meshy-the-essentials
+
+### Avatars and rigging
+Roblox's Prompt-to-Avatar guidance gives a formula: `<style anchor>, full body,
+<proportions>, <character>, <outfit, top to bottom>, <2–3 colors and one accent>`.
+It says to open with a style anchor and proportions because style words steer the
+result more than anything else, to watch for build and face words that fight the
+anchor, that long prompts work but early details can fade, and to retry the same
+prompt before rewriting it when a 3D build fails.
+Source: https://devforum.roblox.com/t/studio-beta-generate-game-characters-with-prompt-to-avatar/4964945
+
+Rigging inputs are narrower than generation inputs. Section 8 records Meshy's hard cap
+of 380,000 triangles, the +Z facing requirement and the skeleton templates; the prompt
+side of that is the pose line (T-pose or A-pose) plus a single welded mesh with no
+floating parts. Roblox's `generate_avatar` takes a text prompt and returns a rigged R15
+avatar; `generate_animation` takes a text prompt with a duration of up to 10 seconds in
+the official page.
+Sources: https://docs.meshy.ai/api/v2/rigging · https://create.roblox.com/docs/studio/mcp
+
+### Workflow change worth re-checking
+Meshy's Help Center says the Text to 3D tab was retired on 31 October 2026 and that
+text-to-3D now happens in Meshy Agent, which generates an image first and then the
+model. That is the web app; whether the `/openapi/v2/text-to-3d` endpoint in section 8
+is still served was not verified.
+Sources: https://help.meshy.ai/en/articles/9996858-how-to-use-meshy-text-to-3d ·
+https://help.meshy.ai/en/articles/11972484-meshy-prompt-guide-best-practices-and-templates-by-asset-type
+
 | OpenCode | absent |
 | **Roblox Studio MCP** | **`%LOCALAPPDATA%\Roblox\mcp.bat` present** |
 | Unity | `C:\Program Files\Unity` and `Unity Hub` present |
@@ -611,3 +691,94 @@ and EV no longer buys instant trust since 2024.
 installed as packaged desktop apps with no CLI on PATH. The detection registry must
 also check packaged-app locations, MSIX packages (`Get-AppxPackage`), and config
 directories, and must distinguish "app installed" from "CLI drivable".
+
+## 12. Shader authoring (verified against vendor docs, 13 Dec 2026)
+
+### three.js
+- `ShaderMaterial` is "A material rendered with custom shaders. A shader is a small program written in GLSL". Built-in attributes and uniforms are passed to the shaders along with the code; `RawShaderMaterial` is the one that does not prepend them. Both work only with `WebGLRenderer`.
+- Uniforms are `{ value }` definitions and are refreshed on every frame. Fog needs `UniformsUtils.merge([UniformsLib['fog'], ...])` and `fog: true`.
+- `glslVersion` is typed `GLSL1 | GLSL3`; the source initialises it to `null`.
+- Colour space is a shader chunk, not automatic: `colorspace_fragment` is exactly `gl_FragColor = linearToOutputTexel( gl_FragColor );`. `colorspace_pars_fragment` supplies `LinearTransferOETF`, `sRGBTransferEOTF` and `sRGBTransferOETF`. `WebGLRenderer` defaults to sRGB output.
+- Tone mapping runs only under `#if defined( TONE_MAPPING )`.
+- In the installed three.js 0.187 (`src/renderers/webgl/WebGLProgram.js`), every `ShaderMaterial` source is compiled as `#version 300 es` with `#define varying in`, `layout(location = 0) out highp vec4 pc_fragColor; #define gl_FragColor pc_fragColor`, `#define texture2D texture`, and the built-in uniforms `viewMatrix`, `cameraPosition` and `isOrthographic` in the fragment stage (the matrices and `position`, `normal`, `uv` in the vertex stage). The Shader tab mirrors this prefix so that its compile check agrees with three.js.
+
+Sources: https://threejs.org/docs/pages/ShaderMaterial.html · https://threejs.org/docs/pages/RawShaderMaterial.html · https://github.com/mrdoob/three.js/blob/dev/src/renderers/shaders/ShaderChunk/colorspace_fragment.glsl.js · https://github.com/mrdoob/three.js/blob/dev/src/renderers/webgl/WebGLProgram.js
+
+### Unity
+- A `Shader` wraps Properties, one or more SubShaders, an optional custom editor and a Fallback; URP, HDRP, custom SRP and Built-in are all supported.
+- HLSL programs are written inside a `Pass` block, introduced with the `HLSLPROGRAM` directive.
+- A minimal URP shader needs `Tags { "RenderType"="Opaque" "RenderPipeline"="UniversalPipeline" }`, `#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"`, `TransformObjectToHClip` and `half4 frag() : SV_Target`. With Depth Priming Mode enabled on the URP asset, that minimal shader renders opaque objects as invisible.
+- SRP Batcher: every material property in a single constant buffer named `UnityPerMaterial`, and no `MaterialPropertyBlock` on the object.
+- Performance guidance for custom shaders: watch texture bandwidth, buffer bandwidth and ALU cost; use math instead of sampling textures, pack textures, keep mipmaps.
+
+Sources: https://docs.unity3d.com/6000.0/Documentation/Manual/SL-Shader.html · https://docs.unity3d.com/6000.0/Documentation/Manual/SL-ShaderPrograms.html · https://docs.unity3d.com/6000.0/Documentation/Manual/urp/writing-shaders-urp-basic-unlit-structure.html · https://docs.unity.com/en-us/engine/6000.0/manual/analysis/graphics-performance-profiling/in-urp/reduce-draw-calls-urp/srpbatcher/srpbatcher-materials · https://docs.unity3d.com/6000.0/Documentation/Manual/SL-ShaderPerformance.html
+
+### Roblox
+- No creator-facing shader API appears in the documentation. The materials page says base material shaders work differently from the `MaterialVariant` shader, "so you can't create custom materials that look exactly like base material". The documentation index lists no page with "shader" in its name.
+- `MaterialVariant` objects only work as descendants of `MaterialService`; `SurfaceAppearance` applies PBR maps to a single `MeshPart`.
+- Studio MCP `generate_material` "Generates a custom material variant. Returns the base material and material variant name to apply to parts." It makes a variant, not shader code.
+
+Sources: https://create.roblox.com/docs/parts/materials · https://create.roblox.com/docs/reference/engine/classes/MaterialVariant · https://create.roblox.com/docs/reference/engine/classes/SurfaceAppearance · https://create.roblox.com/docs/studio/mcp
+
+### What a shader prompt has to state
+Neither Anthropic nor OpenAI publishes shader-specific prompt guidance; the general guidance applies: be clear and direct, be specific about the output format and constraints, give the context the model needs, and include examples (Anthropic suggests three to five). The engine fields the documentation makes mandatory are therefore what a prompt has to name: the GLSL version, uniform names and types, the colour-space chunk, the tone-mapping define, the URP pipeline tag and `Core.hlsl` include, the `UnityPerMaterial` CBUFFER, and the target platform.
+
+Sources: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices · https://platform.openai.com/docs/guides/prompt-engineering
+
+### Portability
+MDN WebGL best practices (a secondary source): an `int` passed between shaders must be `highp` to be 32-bit; iOS requires `highp sampler2D` for float textures; `highp float` support in WebGL 1 fragment shaders is optional; using `highp` unconditionally in fragment shaders prevents content from working on some older mobile hardware.
+
+Source: https://developer.mozilla.org/en-US/docs/Web/API/WebGL_API/WebGL_best_practices
+
+### Conflicts
+- The three.js documentation restricts `ShaderMaterial` and `RawShaderMaterial` to `WebGLRenderer`, while the official TSL wiki describes TSL as keeping the renderer agnostic.
+- The `glslVersion` documentation lists only `GLSL1 | GLSL3`; the source default is `null`.
+
+### Not verified
+- Whether `NodeMaterial` requires `WebGPURenderer`.
+- Any `ShaderMaterial.precision` property: absent from the documentation page and from the source. Do not assert it exists.
+- GLSL ES 3.00 body rules: the specification PDF could only be read as far as its table of contents.
+- A statement in those words that Roblox does not support custom shaders; the documentation only says what is quoted above.
+
+## 13. 2D art: sprites, pixel art and textures (verified against vendor docs, 13 Dec 2026)
+
+### Sprite sheets
+- Unity: Sprite Mode must be `Multiple` to divide a texture into several sprites. `Automatic` slicing needs transparent pixels between the sprites; `Grid By Cell Size` slices equal cells. Sprite Atlas `Padding` "Sets how many pixels Unity uses between individual sprites. The default value is 4", and `Alpha Dilation` expands edge colours into the transparent area.
+- Godot: `Sprite2D.Hframes` and `Vframes` are "the number of horizontal and vertical frames in your sprite sheet"; `AtlasTexture.filter_clip` is "clipped to avoid bleeding of the surrounding texture pixels".
+- Roblox: "Sprite sheets can be implemented through the use of `ImageRectOffset` and `ImageRectSize`".
+- Aseprite CLI: `--sheet-type`, `--border-padding`, `--shape-padding`, `--extrude`, and `--data` with `--format json-hash`.
+- Tiled: tilesets support a margin around tiles and spacing between them, for images "that have extruded the border pixels of each tile to avoid color bleeding".
+
+Sources: https://docs.unity.com/en-us/engine/6000.0/manual/unity2d/sprite/import-images-sprites · https://docs.unity3d.com/6000.0/Documentation/Manual/sprite/sprite-editor/sprite-editor-window-reference.html · https://docs.unity3d.com/6000.0/Documentation/Manual/class-SpriteAtlas.html · https://raw.githubusercontent.com/godotengine/godot-docs/master/tutorials/2d/2d_sprite_animation.rst · https://create.roblox.com/docs/reference/engine/classes/ImageLabel.md · https://aseprite.org/docs/cli/ · https://doc.mapeditor.org/en/stable/manual/editing-tilesets/
+
+### Pixel art
+- Nearest filtering: Unity `TextureImporter.filterMode`; Godot `TEXTURE_FILTER_NEAREST` "reads from the nearest pixel only"; Roblox `ImageLabel.ResampleMode` `Pixelated` "preserves the sharp edges".
+- Godot: `Detect 3D` compression damages pixel art; import it lossless.
+- Scaling in code: Pillow `Resampling.NEAREST` "Pick one nearest pixel from the input image"; canvas `imageSmoothingEnabled` has to be turned off.
+- Roblox textures: png, jpg, tga, bmp, "up to 4096×4096"; UVs "must be created within a 0:1 space".
+
+Sources: https://docs.unity3d.com/6000.0/Documentation/ScriptReference/TextureImporter-filterMode.html · https://raw.githubusercontent.com/godotengine/godot/master/doc/classes/CanvasItem.xml · https://raw.githubusercontent.com/godotengine/godot-docs/master/tutorials/assets_pipeline/importing_images.rst · https://create.roblox.com/docs/reference/engine/classes/ImageLabel.md · https://pillow.readthedocs.io/en/stable/handbook/concepts.html · https://developer.mozilla.org/en-US/docs/Web/API/CanvasRenderingContext2D/imageSmoothingEnabled · https://create.roblox.com/docs/en-us/art/modeling/texture-specifications.md
+
+### Texture and material prompts
+- Tripo: prompt "up to 1024 characters. Describe shape, material, style, and scale"; `negative_prompt` up to 255 characters; `model_seed` — "same seed with the same input will produce an identical 3D mesh". Texture input is text, an image or images, and exactly one of them; a style image should be at least 256×256.
+- Meshy retexture: "Generate new textures for an existing 3D model from a text prompt or reference images". A style input is required unless `image_style_url` or `multiview_image_urls` is sent; a style image is at most 20 MB and at least 32 pixels on each side; a `text_style_prompt` over the cap returns `400`.
+- Roblox Studio MCP `generate_material`: "Generates a custom material variant. Returns the base material and material variant name to apply to parts."
+
+Sources: https://developers.tripo3d.ai/en/docs/generation-text-to-model/standard.md · https://developers.tripo3d.ai/en/docs/models-texture · https://docs.meshy.ai/en/api/text-to-texture · https://create.roblox.com/docs/studio/mcp
+
+### Image generation
+- OpenAI: size, quality, format, compression and background are output controls, with background "Transparent, opaque, or automatic". Documented limits: the model "can still struggle with precise text placement and clarity", "may occasionally struggle to maintain visual consistency for recurring characters or brand elements across multiple generations", and "may have difficulty placing elements precisely in structured or layout-sensitive compositions".
+- Midjourney: `--ar` sets the aspect ratio (1:1 by default); `--seed` is "for testing and experimenting" and "Seeds are 99% identical in V8.X"; text is added "with double quotation marks"; Omni Reference keeps a character consistent.
+
+Sources: https://developers.openai.com/api/docs/guides/image-generation.md · https://docs.midjourney.com/hc/en-us/articles/31894244298125-Aspect-Ratio · https://docs.midjourney.com/hc/en-us/articles/32604356340877-Seeds · https://docs.midjourney.com/hc/en-us/articles/32502277092109-Text-Generation · https://docs.midjourney.com/hc/en-us/articles/36285124473997-Character-Reference
+
+### Conflicts
+- Roblox texture specifications, on the same page: "up to 4096×4096 pixel texture resolutions (4K)" against "up to 1024×1024 pixel spaces for texture maps" under UV mapping. The page does not resolve the difference.
+- Godot: the project setting `rendering/textures/canvas_textures/default_texture_filter` defaults to `1`, and `TEXTURE_FILTER_NEAREST` is `1` in `CanvasItem`; that the default is nearest is only visible by reading both files.
+
+### Not verified
+- Meshy's exact prompt character limit.
+- Whether Meshy retexture exposes a negative prompt at all.
+- Unity's default `maxTextureSize`.
+- Any vendor guidance on limited palettes, palette ramps or silhouette readability.
+- Aseprite's JSON field names.

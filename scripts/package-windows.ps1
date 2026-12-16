@@ -18,7 +18,7 @@ New-Item -ItemType Directory -Path $Output -Force | Out-Null
 $app=Join-Path $Output 'Ultra-Studio-Latest.exe'
 $archive=Join-Path $Output "ultra-game-dev-studio-$Version-windows-x64.zip"
 Copy-Item -LiteralPath $Exe -Destination $app
-Compress-Archive -LiteralPath $app,(Join-Path $repo 'README.md') -DestinationPath $archive
+Compress-Archive -LiteralPath $app,(Join-Path $repo 'README.md'),(Join-Path $repo 'LICENSE') -DestinationPath $archive
 $lines=foreach ($file in $app,$archive) {
     (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()+'  '+(Split-Path -Leaf $file)
 }

@@ -91,6 +91,17 @@ test('Native check results take precedence over an agent PASS and cannot replace
   assert.equal(jobLabel({...job,native_checks:[skipped,failed]}),'Needs fixes');
 });
 
+test('a Unity replay needs both background playback and current package evidence',()=>{
+  const player='Builds/StudioReplay/Snow.exe';
+  const qa={backgroundReplay:true,buildId:'a'.repeat(64),target:player};
+  const job={...review,spec:{...review.spec,engine:'Unity',qa},reply:report.replace('Builds/Windows/Snow.exe',player)+'\nLaunch: '+player};
+  const replay={check:'Unity background replay',status:'Passed'};
+  const identity={check:'Unity package identity',status:'Passed'};
+  assert.equal(jobLabel({...job,native_checks:[identity]}),'Untested');
+  assert.equal(jobLabel({...job,native_checks:[replay]}),'Untested');
+  assert.equal(jobLabel({...job,native_checks:[replay,identity]}),'QA passed');
+});
+
 test('An Unreal startup screenshot never supplies a gameplay or motion frame',()=>{
   const startup='Playtests/Captures/task-11/unreal-start.png';
   const native_checks=[{check:'Unreal startup frame',status:'Passed',detail:startup},

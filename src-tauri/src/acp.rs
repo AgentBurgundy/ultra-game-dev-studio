@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -14,7 +14,51 @@ use tokio::sync::{mpsc, oneshot, Mutex};
 mod provider_history;
 pub use provider_history::provider_history_entry;
 
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
+// ACP sends the assistant's text before the prompt response on the same pipe.
+// WebView events can arrive later than the command result, so the Director
+// must decide on actions from that ordered stream, never its live preview.
+#[derive(Default)]
+struct DirectorText {
+    session: String,
+    text: String,
+    oversized: bool,
+}
+
+impl DirectorText {
+    fn append(&mut self, params: &Value) -> bool {
+        if self.oversized || params.get("sessionId").is_some_and(|s| s.as_str() != Some(self.session.as_str())) {
+            return false;
+        }
+        let Some(part) = params.pointer("/update/content/text").and_then(Value::as_str) else { return false };
+        if self.text.len() + part.len() > 512 * 1024 {
+            self.oversized = true;
+            self.text.clear();
+            return false;
+        }
+        self.text.push_str(part);
+        true
+    }
+}
+
+#[test]
+fn director_replies_reject_other_sessions_and_never_use_truncated_actions() {
+    let mut reply = DirectorText {session:"this".into(), ..Default::default()};
+    let chunk = |session:&str, text:&str| json!({"sessionId":session,"update":{"content":{"text":text}}});
+    assert!(!reply.append(&chunk("previous", "other")));
+    assert!(reply.append(&chunk("this", "Answer")));
+    assert!(reply.append(&chunk("this", " one")));
+    assert_eq!(reply.text, "Answer one");
+    assert!(!reply.append(&chunk("this", &"a".repeat(512 * 1024))));
+    assert!(!reply.append(&chunk("this", "<<<STUDIO>>>")));
+    assert!(reply.oversized && reply.text.is_empty());
+}
+
+type Response = (Value, Option<DirectorText>);
+struct PendingRequest {
+    tx: oneshot::Sender<Response>,
+    director: Option<DirectorText>,
+}
+type Pending = Arc<Mutex<HashMap<u64, PendingRequest>>>;
 // The worker event sink can answer immediately while holding its job lock.
 // Only touch this table for insert/remove/clear. Never hold it across I/O,
 // an await or a call to the event sink.
@@ -315,6 +359,9 @@ pub struct ConnectInfo {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct PromptOutcome {
+    // Returned to the Director only. The usage ledger never stores a copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub director_reply: Option<String>,
     pub stop_reason: String,
     pub model: String,
     pub input_tokens: i64,
@@ -353,6 +400,7 @@ impl PermissionPolicy {
 }
 
 struct Conn {
+    director: bool,
     provider_endpoint: Option<String>,
     studio: Option<crate::director_mcp::Bridge>,
     pinned_models: Option<Vec<String>>,
@@ -386,6 +434,9 @@ pub struct AcpManager {
     /// session, not just to the next one.
     policy: Arc<Mutex<PermissionPolicy>>,
     perm_pending: PermPending,
+    // The UI uses integers. Provider JSON-RPC IDs may be strings, may exceed
+    // JS precision and may be reused after a reconnect.
+    next_permission: Arc<AtomicU64>,
 }
 
 impl Default for PermissionPolicy {
@@ -414,7 +465,7 @@ fn reported_token_zero_is_distinct_from_absent_or_invalid_usage() {
     assert_eq!(reported_tokens(&json!({"input_tokens":0}),keys),Some(0));
 }
 
-fn permission_reply(id: u64, chosen: Option<String>) -> Value {
+fn permission_reply(id: &Value, chosen: Option<String>) -> Value {
     match chosen {
         Some(option_id) => json!({
             "jsonrpc": "2.0", "id": id,
@@ -429,15 +480,21 @@ fn permission_reply(id: u64, chosen: Option<String>) -> Value {
 
 fn pick_option(options: &Value, want_allow: bool) -> Option<String> {
     let arr = options.as_array()?;
-    for o in arr {
-        let kind = o.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-        let id = o.get("optionId").and_then(|v| v.as_str())?;
-        let expected = if want_allow { ["allow_once", "allow_always"] } else { ["reject_once", "reject_always"] };
-        if expected.contains(&kind) {
-            return Some(id.to_string());
+    let expected = if want_allow { ["allow_once", "allow_always"] } else { ["reject_once", "reject_always"] };
+    for kind in expected {
+        if let Some(option) = arr.iter().find(|o| o["kind"] == kind) {
+            return option["optionId"].as_str().map(str::to_owned);
         }
     }
     None
+}
+
+fn usable_options(options: &Value) -> bool {
+    let Some(items) = options.as_array() else { return false };
+    let mut ids = std::collections::HashSet::new();
+    !items.is_empty() && items.iter().all(|o| {
+        o["optionId"].as_str().is_some_and(|id| !id.trim().is_empty() && ids.insert(id))
+    })
 }
 
 fn collect_values(options:&Value,models:&mut Vec<String>){
@@ -545,7 +602,7 @@ impl AcpManager {
         bridge.reply(request,result,error)
     }
 
-    async fn begin(conn: &mut Conn, method: &str, params: Value) -> Result<oneshot::Receiver<Value>, String> {
+    async fn begin(conn: &mut Conn, method: &str, params: Value) -> Result<oneshot::Receiver<Response>, String> {
         // Register under the same lock used when a pipe closes. A lost
         // connection must never leave a request parked after the final drain.
         let mut pending = conn.pending.lock().await;
@@ -555,7 +612,10 @@ impl AcpManager {
         let id = conn.next_id;
         conn.next_id += 1;
         let (tx, rx) = oneshot::channel();
-        pending.insert(id, tx);
+        let director = (conn.director && method == "session/prompt").then(|| DirectorText {
+            session: conn.session_id.clone(), ..Default::default()
+        });
+        pending.insert(id, PendingRequest {tx, director});
         let msg = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         if conn.outbound.send(format!("{msg}\n")).is_err() {
             pending.remove(&id);
@@ -568,7 +628,7 @@ impl AcpManager {
     // work is sent separately in prompt_files and has no deadline.
     async fn call(conn: &mut Conn, method: &str, params: Value) -> Result<Value, String> {
         let rx = Self::begin(conn, method, params).await?;
-        let resp = tokio::time::timeout(std::time::Duration::from_secs(90), rx)
+        let (resp, _) = tokio::time::timeout(std::time::Duration::from_secs(90), rx)
             .await.map_err(|_| format!("{method} timed out"))?
             .map_err(|_| "agent closed the connection".to_string())?;
         Self::decode(method,resp)
@@ -667,6 +727,12 @@ impl AcpManager {
         let stdout = child.stdout.take().expect("stdout");
 
         let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
+        // Adapters can reuse an ACP ID after restarting. Keep a distinct
+        // Studio key for each connection, including its native tool calls.
+        let director_key = if sink.director() {
+            Some(format!("director-{:016x}", getrandom::u64().map_err(|_| "Could not create a Director session ID.")?))
+        } else { None };
+        let stream_key = director_key.clone();
         let alive = Arc::new(AtomicBool::new(true));
         let pending_writer = pending.clone();
         let alive_writer = alive.clone();
@@ -683,6 +749,7 @@ impl AcpManager {
         });
 
         let perm_pending = self.perm_pending.clone();
+        let next_permission = self.next_permission.clone();
         let policy_holder = self.policy.clone();
         let pending_reader = pending.clone();
         let outbound_reader = outbound.clone();
@@ -698,39 +765,49 @@ impl AcpManager {
                 }
                 let Ok(msg) = serde_json::from_str::<Value>(trimmed) else { continue };
                 let has_method = msg.get("method").and_then(|v| v.as_str()).is_some();
-                let id = msg.get("id").and_then(|v| v.as_u64());
+                let id = msg.get("id");
 
                 match (id, has_method) {
                     // Response to one of our requests.
                     (Some(id), false) => {
-                        if let Some(tx) = pending_reader.lock().await.remove(&id) {
-                            let _ = tx.send(msg);
+                        let Some(id) = id.as_u64() else { continue };
+                        if let Some(request) = pending_reader.lock().await.remove(&id) {
+                            let _ = request.tx.send((msg, request.director));
                         }
                     }
                     // A request FROM the agent. We must answer or it will hang.
                     (Some(id), true) => {
                         let method = msg.get("method").and_then(|v| v.as_str()).unwrap_or("");
                         if method == "session/request_permission" {
-                            let options = msg.pointer("/params/options").cloned().unwrap_or(Value::Null);
+                            let options = &msg["params"]["options"];
+                            // A card without unambiguous buttons can never be
+                            // answered. Cancel it without granting anything.
+                            if !usable_options(options) {
+                                let reply = permission_reply(id, None);
+                                let _ = outbound_reader.send(format!("{reply}\n"));
+                                continue;
+                            }
                             let policy = if sink_reader.decline_request(&msg["params"]) {
                                 PermissionPolicy::AutoDeny
                             } else { *policy_holder.lock().await };
                             let chosen = match policy {
-                                PermissionPolicy::AutoAllow => pick_option(&options, true),
-                                PermissionPolicy::AutoDeny => pick_option(&options, false),
+                                PermissionPolicy::AutoAllow => pick_option(options, true),
+                                PermissionPolicy::AutoDeny => pick_option(options, false),
                                 PermissionPolicy::Ask => {
                                     // The host answers from another task so this
                                     // reader keeps draining stdout and can still
                                     // notice the agent dying while a card is open.
                                     let (tx, rx) = oneshot::channel::<String>();
-                                    perm_pending.lock().unwrap().insert(id, tx);
+                                    let request_id = next_permission.fetch_add(1, Ordering::Relaxed) + 1;
+                                    perm_pending.lock().unwrap().insert(request_id, tx);
                                     sink_reader.emit(
                                         "acp://permission",
-                                        json!({ "requestId": id, "params": msg.get("params") }),
+                                        json!({ "requestId": request_id, "params": msg.get("params") }),
                                     );
+                                    let wire_id = id.clone();
                                     let outbound_reply = outbound_reader.clone();
                                     tokio::spawn(async move {
-                                        let reply = permission_reply(id, rx.await.ok());
+                                        let reply = permission_reply(&wire_id, rx.await.ok());
                                         let _ = outbound_reply.send(format!("{reply}\n"));
                                     });
                                     continue;
@@ -760,7 +837,18 @@ impl AcpManager {
                             if kind == "available_commands_update" {
                                 continue;
                             }
-                            sink_reader.emit("acp://update", json!({ "kind": kind, "update": update }));
+                            let mut event = json!({ "kind": kind, "update": update });
+                            if let Some(key) = &stream_key {
+                                if kind == "agent_message_chunk" {
+                                    // A connection accepts one prompt at a time. The response
+                                    // removes its buffer before any later update can append.
+                                    let mut requests = pending_reader.lock().await;
+                                    let Some(reply) = requests.values_mut().find_map(|r| r.director.as_mut()) else { continue };
+                                    if !reply.append(&msg["params"]) { continue; }
+                                }
+                                event["sessionId"] = json!(key);
+                            }
+                            sink_reader.emit("acp://update", event);
                         }
                     }
                     _ => {}
@@ -775,6 +863,7 @@ impl AcpManager {
         });
 
         let mut conn = Conn {
+            director: director_key.is_some(),
             provider_endpoint:server.as_ref().map(|s|s.url.clone()),
             editor:None,
             pinned_models:None,
@@ -866,7 +955,7 @@ impl AcpManager {
             .and_then(|v| v.as_str())
             .ok_or("session/new returned no sessionId")?
             .to_string();
-        conn.client_session_id = sink.isolated_session().unwrap_or(&conn.session_id).to_owned();
+        conn.client_session_id = director_key.unwrap_or_else(|| sink.isolated_session().unwrap_or(&conn.session_id).to_owned());
         if let Some(bridge)=&conn.studio {bridge.set_session(&conn.client_session_id);}
 
         let mut settings = sess.get("configOptions").cloned().unwrap_or(json!([]));
@@ -1186,7 +1275,7 @@ impl AcpManager {
         drop(guard);
         // An export or validation run may stay silent indefinitely. Stop
         // remains available because the connection lock was released above.
-        let reply = rx.await.map_err(|_| "agent closed the connection".to_string())?;
+        let (reply, director) = rx.await.map_err(|_| "agent closed the connection".to_string())?;
         let res = Self::decode("session/prompt", reply)?;
 
         let usage = res.get("usage").cloned().unwrap_or(Value::Null);
@@ -1238,7 +1327,11 @@ impl AcpManager {
         };
         store.record_turn(&record, job_id, missing_usage)?;
 
+        if director.as_ref().is_some_and(|d| d.oversized) {
+            return Err("The Director reply was too long. No action ran. Ask for a shorter answer.".into());
+        }
         Ok(PromptOutcome {
+            director_reply: director.map(|d| d.text),
             stop_reason: res
                 .get("stopReason")
                 .and_then(|v| v.as_str())

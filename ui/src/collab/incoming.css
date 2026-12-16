@@ -1,0 +1,14 @@
+.app.studio:has(>.studio-invite){grid-template-rows:var(--header) auto minmax(0,1fr)}
+.app.studio:has(>.studio-invite):has(>.approval-strip){grid-template-rows:var(--header) auto auto minmax(0,1fr)}
+.studio-invite{display:flex;align-items:center;gap:12px;padding:11px 22px;background:#26213e;color:#f4f1ff;border-bottom:1px solid #574a85;font:14px/1.45 "Segoe UI",sans-serif}
+.studio-invite>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.studio-invite span{display:block;font-size:13px;color:#d3cdea}
+.studio-invite button{background:#c9b3ff;color:#241738;font-weight:600;padding:8px 16px;border:1px solid transparent;border-radius:8px;cursor:pointer}
+.studio-invite button:last-child{background:transparent;border-color:#675c88;color:#e3dcfa}
+.studio-invite button:hover{filter:brightness(1.12)}
+.studio-invite button:focus-visible{outline:2px solid white;outline-offset:2px}
+.ct-join-panel{display:grid;gap:10px;margin-bottom:16px;padding:16px 18px;background:#211f34;border:1px solid #51476d;border-radius:12px}
+.ct-join-panel input{max-width:540px}
+.ct-join-panel [role=alert]{color:#ffbab2}
+.ct-join-panel.ct-joined{background:#132e2c;border-color:#2c645c;color:var(--ct-good)}
+@media(max-width:620px){.studio-invite{flex-wrap:wrap}.studio-invite>div{flex-basis:100%}}

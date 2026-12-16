@@ -162,10 +162,10 @@ impl Layout {
     }
     fn ready(&self) -> bool { self.assets && self.version && self.settings && self.manifest==Manifest::Valid }
     fn confirmation(&self,root:&Path)->Result<Option<String>,String>{
-        if self.ready()||self.manifest==Manifest::Invalid{return Ok(None)}
-        if !self.version{
-            return if self.manifest==Manifest::Missing||self.manifest==Manifest::Valid{Ok(None)}else{Err("Restore ProjectSettings/ProjectVersion.txt before repairing an existing manifest.".into())}
-        }
+        // Approved builds can fill missing files using create_new, including
+        // on a pinned project. Rewriting a dependency file still needs review.
+        if !matches!(self.manifest, Manifest::Recoverable(_)){return Ok(None)}
+        if !self.version{return Err("Restore ProjectSettings/ProjectVersion.txt before repairing an existing manifest.".into())}
         let identity=(root.canonicalize().map_err(|_|INVALID)?,unity_version(root)?,self);
         Ok(Some(Sha256::digest(format!("{identity:?}").as_bytes()).iter().map(|b|format!("{b:02x}")).collect()))
     }
@@ -310,7 +310,7 @@ const TIMEOUT:&str="Unity setup timed out after five minutes. Close any editor d
 const ACTIVATION:&str="Unity could not activate. Sign in to Unity Hub, check the license for this editor and retry.";
 const PACKAGES:&str="Unity could not resolve packages. Check Package Manager registry access, network or cache, then retry.";
 const MISMATCH:&str="Unity reports an editor version mismatch. Install the version recorded in ProjectSettings/ProjectVersion.txt through Unity Hub and retry.";
-fn diagnostic(bytes:&[u8])->Option<&'static str>{
+pub(super) fn diagnostic(bytes:&[u8])->Option<&'static str>{
     let text=String::from_utf8_lossy(bytes).to_ascii_lowercase();
     let has=|patterns:&[&str]|patterns.iter().any(|s|text.contains(s));
     if has(&["no valid unity editor license","no valid license","license is not active","license activation failed",
@@ -427,6 +427,31 @@ mod tests {
             assert!(!help.contains("private"))
         }
         assert_eq!(diagnostic(b"License active, packages resolved."),None);
+    }
+    #[test]
+    fn pinned_incomplete_game_uses_only_missing_defaults_without_a_second_approval(){
+        let temp=TemporaryProject::create().unwrap();
+        let root=temp.0.join("game");
+        let template=temp.0.join("template");
+        for path in [&root,&template]{
+            fs::create_dir_all(path.join("Assets")).unwrap();
+            put(path,VERSION,"m_EditorVersion: 6000.0.84f1");
+        }
+        put(&template,SETTINGS,"editor defaults");
+        put(&template,MANIFEST,r#"{"dependencies":{}}"#);
+        put(&root,"Assets/Player.cs","original");
+        let plan=unity_setup_missing(&root).unwrap();
+        assert!(plan.confirmation.is_none()&&plan.manual.is_none());
+        assert_eq!(plan.issues,[SETTINGS,MANIFEST]);
+        let before=Layout::inspect(&root).unwrap();
+        put(&root,MANIFEST,r#"{"dependencies":{"custom":"file:mine"}}"#);
+        assert!(install(&root,&template,"6000.0.84f1",&before).is_err());
+        let changed=Layout::inspect(&root).unwrap();
+        assert!(changed.confirmation(&root).unwrap().is_none());
+        install(&root,&template,"6000.0.84f1",&changed).unwrap();
+        assert!(unity_files_valid(&root));
+        assert_eq!(fs::read_to_string(root.join(MANIFEST)).unwrap(),r#"{"dependencies":{"custom":"file:mine"}}"#);
+        assert_eq!(fs::read_to_string(root.join("Assets/Player.cs")).unwrap(),"original");
     }
     #[test]
     fn selective_repair_previews_invalid_manifest_and_missing_settings_without_overwriting_custom_data(){

@@ -9,6 +9,7 @@
 .shader-lab .shader-header {
   grid-column: 1 / -1;
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   align-items: center;
   padding: 13px 18px;
@@ -35,9 +36,24 @@
   flex: 0 1 240px;
   min-width: 75px;
 }
-.shader-header span { margin-right: auto; color: var(--dim); font-size: 12px }
+.shader-header>span { margin-right: auto; color: var(--dim); font-size: 12px }
 .shader-header .warning { color: #ffd194 }
 .shader-header .btn { height: 34px; white-space: nowrap }
+.shader-header .shader-game{background:#1c3437;color:#9cedd5;border:1px solid #335957}
+.shader-header .shader-game:hover:enabled{background:#294446;border-color:#61968a}
+.shader-header .shader-game[aria-pressed=true]{color:#ded6ff;background:#302749;border-color:#63518d}
+.shader-header .shader-game[aria-pressed=true]:hover:enabled{background:#40345f}
+.shader-frame-source{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:11px;background:#1d1d30;border:1px solid #35344e;border-radius:10px}
+.shader-frame-source strong{color:#ccf3ee;font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.shader-frame-source code{color:#e2d3ff;font:12px var(--mono)}
+.shader-monitor .shader-frame-compare{touch-action:none;user-select:none;cursor:pointer}
+.shader-monitor .shader-frame-compare:disabled{cursor:default;opacity:.5}
+.shader-monitor .shader-frame-follow:before{content:"";width:7px;height:7px;border-radius:50%;background:#848399}
+.shader-monitor .shader-frame-follow[aria-pressed=true]:before{background:#7ee7c9}
+.shader-monitor .shader-frame-empty{position:absolute;z-index:1;inset:0;display:flex;align-items:center;flex-direction:column;justify-content:center;text-align:center;gap:14px;padding:16px;overflow:auto}
+.shader-monitor .shader-frame-empty small{max-width:295px}
+.shader-monitor .shader-frame-empty button{flex:none;color:#201d31;background:#ceb7ff;font-weight:600}
+.shader-monitor .shader-frame-empty button:hover{background:#deceff;color:#201d31}
 .shader-lab .shpvedit { background: #10111b }
 .shader-lab .shpvtabs {
   padding: 10px 14px;
@@ -68,6 +84,8 @@
   grid-template-rows: auto minmax(0,1fr) auto;
   background: radial-gradient(ellipse at 50% 42%,#292643,#151622 55%,#0e0e19);
 }
+.shader-screen { position: relative; min-height: 0; min-width: 0 }
+.shader-screen .shpvstage { position: absolute; inset: 0 }
 .shader-lab .shader-camera,.shader-lab .shader-clock {
   display: flex;
   align-items: center;
@@ -94,7 +112,7 @@
 .shader-clock button { width: 32px; justify-content: center; padding: 0 }
 .shader-clock button:first-child { color: #d9c8ff; background: #372e55 }
 .shader-clock output { color: #9fe1d9; font: 12px var(--mono); margin: 0 auto 0 4px }
-.shader-clock select { background: #1f202f; border-color: var(--line2) }
+.shader-clock select { background: #1f202f; border-color: var(--line2); width: auto }
 .shader-monitor .shader-error {
   position: absolute;
   bottom: 70px;
@@ -198,14 +216,16 @@
   .shader-lab .shader-tools,.shader-lab .shpvfoot { padding: 11px }
   .shader-lab .shader-camera { padding-inline: 3px; gap: 1px }
   .shader-camera button { font-size: 11px; padding-inline: 6px; gap: 4px }
-  .shader-header span:not(.warning) { display: none }
-  .shader-header input { margin-right: auto }
+  .shader-header>span:not(.warning) { display: none }
+  .shader-lab .shader-header { gap: 6px; padding: 8px }
+  .shader-header input { margin-right: auto; flex-basis: 15cqw }
+  .shader-header .btn { font-size: 12px; padding-inline: 9px }
+  .shader-header .btn:not(.shader-game) svg { display: none }
   .shader-lab .shpvtabs .seg button { padding-inline: 8px }
 }
 @container shader (max-width:740px) {
-  .shader-lab .shader-header { gap: 6px; padding: 8px; flex-wrap: wrap }
-  .shader-lab .shader-header input { flex-basis: 136px }
   .shader-lab .shader-header h2 { font-size: 14px }
+  .shader-header .unity-live-state { display: none }
   .shader-lab .shpvtabs { flex-wrap: wrap; padding: 6px; gap: 4px }
   .shader-lab .shader-camera { gap: 0 }
 }

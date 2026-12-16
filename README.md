@@ -51,6 +51,7 @@
 | What you want to change | Where to go |
 | --- | --- |
 | “The landing feels weightless.” | [Revise the animation assignment](docs/guide.md#revise-a-build) while unrelated work continues. |
+| “Can my desktop and laptop work on one game?” | [Share a private GitHub board or pair computers with Ultra Teams](docs/cloud-teams.md). Paid workspace owners can copy an invite link and route assignments. You start workers on each computer. |
 | “Which rig moves better?” | [Compare two models in Test lab](docs/guide.md#compare-agents-in-test-lab). Orbit both cameras and scrub the clips together. |
 | “Save this look for the next level.” | [Create a game piece](docs/guide.md#work-on-a-game-piece) with its own chat and version history. Try it in Shader lab or Post-processing. |
 | “Can I test it yet?” | [Check the engine and playtest options](docs/guide.md#background-engine-control), or [find what blocked the build](docs/guide.md#when-a-build-pauses-before-playtesting). |
@@ -75,3 +76,7 @@ npm --prefix ui run dev
 Open [the browser preview](http://localhost:5173/preview.html). The [contributor guide](CONTRIBUTING.md) covers native builds, tests and pull requests. Changes merged into `main` start a [desktop release](docs/release.md).
 
 [Report a bug or suggest a feature](https://github.com/AgentBurgundy/ultra-game-dev-studio/issues/new/choose) · [Report a vulnerability privately](https://github.com/AgentBurgundy/ultra-game-dev-studio/security/advisories/new)
+
+## License
+
+Ultra Game Dev Studio is open source under the [MIT License](LICENSE). Hosted Ultra Teams access is a separate paid service. Third-party dependencies and assets retain their own licenses, including the [World Kit CC0 dedication](ui/public/world-kit/LICENSE-ASSETS).

@@ -146,6 +146,8 @@ export function reviewFacts(report:string,job?:Review){
   if(marked?.status==='untested')missing.push('Marked frame comparison at '+marked.test.time+' · '+marked.test.view);
   const expected=target||values.Build;
   if(contract?.buildId&&job&&['Unreal','Unity','Unity Web'].includes(job.spec.engine)){
+    if(contract.backgroundReplay&&!job.native_checks?.some(c=>c.check==='Unity background replay'&&c.status==='Passed'))
+      missing.push('Verified Unity background replay');
     const check=job.spec.engine==='Unreal'?'Unreal package identity':'Unity package identity';
     if(!launched&&!values.Launch)missing.push('Actual launch path');
     if(!job.native_checks?.some(c=>c.check===check&&c.status==='Passed'))

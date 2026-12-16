@@ -516,6 +516,37 @@ async fn an_unknown_agent_id_without_an_override_is_rejected() {
 // ---- prompting --------------------------------------------------------------
 
 #[tokio::test]
+async fn director_answers_are_complete_and_bound_to_one_connection_and_prompt() {
+    struct Director;
+    impl EventSink for Director {
+        fn director(&self) -> bool { true }
+        // Deliberately discard all streamed events to exercise late WebView delivery.
+        fn emit(&self, _: &str, _: Value) {}
+    }
+    let dir = workdir("director-ordered-reply");
+    let first = "Opening the workspace.\n<<<STUDIO>>>{\"tool\":\"open\",\"page\":\"teams\"}";
+    let cfg = write_config(&dir, json!({
+        "sessionId":"fixed", "replyChunk":3, "replyDelayMs":0, "turnReplies":[first,"Second answer"]
+    }));
+    let mgr = AcpManager::default();
+    let db = store(&dir);
+    let project = db.create_project("demo","C:/work").unwrap();
+    let options = opts(project.id, "C:/work", agent_command(&cfg));
+    let before = connect_ok(&mgr, Arc::new(Director), options.clone()).await;
+    assert_ne!(before.session_id, "fixed");
+    for expected in [first,"Second answer"] {
+        let outcome = prompt_ok(&mgr, "message", &db, &pricing()).await;
+        assert_eq!(outcome.director_reply.as_deref(), Some(expected));
+    }
+    mgr.disconnect().await.unwrap();
+    let after = connect_ok(&mgr, Arc::new(Director), options).await;
+    assert_ne!(after.session_id, before.session_id);
+    assert!(mgr.prompt_checked("stale", &db, &pricing(), Some((project.id,&before.session_id))).await.is_err());
+    assert_eq!(db.ledger(project.id).unwrap().total_turns, 2);
+    mgr.disconnect().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_prompt_streams_and_is_recorded_in_the_ledger() {
     let dir = workdir("prompt");
     let log_path = dir.join("agent.log");
@@ -533,6 +564,7 @@ async fn a_prompt_streams_and_is_recorded_in_the_ledger() {
     assert_eq!(info.session_id, "fake-session-1");
 
     let outcome = prompt_ok(&mgr, "build me a level", &s, &pricing()).await;
+    assert!(outcome.director_reply.is_none());
 
     assert_eq!(outcome.stop_reason, "end_turn");
     assert_eq!(outcome.model, "claude-opus-5-5");
@@ -785,6 +817,65 @@ async fn ask_policy_surfaces_the_request_and_waits_for_the_host() {
         resp.pointer("/body/result/outcome/optionId").and_then(|v| v.as_str()),
         Some("allow_always")
     );
+}
+
+#[tokio::test]
+async fn string_request_ids_survive_round_trip_and_stale_approval_cannot_replay() {
+    let dir = workdir("string-permission-ids");
+    let log_path = dir.join("agent.log");
+    let cfg = write_config(&dir, json!({
+        "log": log_path, "permission":true, "unknownRequest":true, "stringHostIds":true,
+    }));
+    let mgr = AcpManager::default();
+    let s = store(&dir);
+    let project = s.create_project("demo", "C:/work").unwrap();
+    let mut previous = None;
+    for _ in 0..2 {
+        let (sink, mut rx) = recorder();
+        connect_ok(&mgr, sink, opts(project.id, "C:/work", agent_command(&cfg))).await;
+        let decide = async {
+            let event = wait_event(&mut rx, "acp://permission").await;
+            let id = event["requestId"].as_u64().unwrap();
+            if let Some(old) = previous {
+                assert_ne!(old, id);
+                assert!(mgr.respond_permission(old, "allow_once".into()).await.is_err());
+            }
+            mgr.respond_permission(id, "reject_once".into()).await.unwrap();
+            previous = Some(id);
+        };
+        let prices = pricing();
+        tokio::join!(prompt_ok(&mgr, "hi", &s, &prices), decide);
+        mgr.disconnect().await.unwrap();
+    }
+    let log = read_log(&log_path);
+    let responses: Vec<_> = log.iter().filter(|e| e["kind"] == "host-response").collect();
+    assert_eq!(responses.len(), 4);
+    for turns in responses.chunks(2) {
+        assert_eq!(turns[0]["body"]["id"], "request-10000");
+        assert_eq!(turns[0]["body"]["error"]["code"], -32601);
+        assert_eq!(turns[1]["body"]["id"], "request-10001");
+        assert_eq!(turns[1]["body"]["result"]["outcome"]["optionId"], "reject_once");
+    }
+}
+
+#[tokio::test]
+async fn malformed_permission_is_cancelled_without_a_stuck_card() {
+    let dir = workdir("malformed-permission");
+    let log_path = dir.join("agent.log");
+    let cfg = write_config(&dir, json!({
+        "log": log_path, "permission":true, "permissionOptions":[
+            {"kind":"allow_once","optionId":"same"}, {"kind":"reject_once","optionId":"same"}
+        ]
+    }));
+    let mgr = AcpManager::default();
+    let (sink, _rx) = recorder();
+    let s = store(&dir);
+    let project = s.create_project("demo", "C:/work").unwrap();
+    connect_ok(&mgr, sink.clone(), opts(project.id, "C:/work", agent_command(&cfg))).await;
+    prompt_ok(&mgr, "hi", &s, &pricing()).await;
+    assert!(!sink.events.lock().unwrap().iter().any(|(k,_)| k=="acp://permission"));
+    let response = host_response(&read_log(&log_path));
+    assert_eq!(response["body"]["result"]["outcome"]["outcome"], "cancelled");
 }
 
 #[tokio::test]

@@ -17,6 +17,7 @@ case "$(uname -s)" in
     [[ "$(uname -m)" == x86_64 ]]
     root="$stage/deb"
     install -Dm755 "src-tauri/target/release/$bin" "$root/usr/bin/$bin"
+    install -Dm644 LICENSE "$root/usr/share/doc/$bin/copyright"
     install -Dm644 "$icon" "$root/usr/share/icons/hicolor/256x256/apps/$bin.png"
     mkdir -p "$root/DEBIAN" "$root/usr/share/applications"
     cat > "$root/usr/share/applications/$bin.desktop" <<EOF
@@ -30,6 +31,19 @@ Terminal=false
 Categories=Development;IDE;
 EOF
     desktop-file-validate "$root/usr/share/applications/$bin.desktop"
+    # Offer URL handling to the desktop without changing the user's defaults.
+    # Keep the regular launcher and isolated smoke-test profiles independent.
+    cat > "$root/usr/share/applications/$bin-invite.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Ultra Studio team invitation
+NoDisplay=true
+Exec=/usr/bin/$bin --studio-team-invite %u
+Icon=$bin
+Terminal=false
+MimeType=x-scheme-handler/ultrastudio;
+EOF
+    desktop-file-validate "$root/usr/share/applications/$bin-invite.desktop"
     cat > "$root/DEBIAN/control" <<EOF
 Package: $bin
 Version: $version
@@ -47,13 +61,15 @@ EOF
     dpkg-deb --root-owner-group --build "$root" "$out/$deb"
     [[ "$(dpkg-deb -f "$out/$deb" Version)" == "$version" ]]
     dpkg-deb -x "$out/$deb" "$stage/extracted"
+    cmp LICENSE "$stage/extracted/usr/share/doc/$bin/copyright"
     executable="$stage/extracted/usr/bin/$bin"
     mkdir "$stage/Ultra-Studio"
-    cp "$executable" README.md "$stage/Ultra-Studio/"
+    cp "$executable" README.md LICENSE "$stage/Ultra-Studio/"
     tar -C "$stage" -czf "$out/$tarball" Ultra-Studio
     mkdir "$stage/portable"
     tar -C "$stage/portable" -xzf "$out/$tarball"
     cmp "$stage/portable/Ultra-Studio/$bin" "$executable"
+    cmp LICENSE "$stage/portable/Ultra-Studio/LICENSE"
     (cd "$out" && sha256sum "$deb" "$tarball" > linux.sha256)
     xvfb-run -a dbus-run-session -- node scripts/smoke-unix.mjs "$executable"
     ;;
@@ -61,6 +77,7 @@ EOF
     app="$stage/image/Ultra Studio.app"
     contents="$app/Contents"
     mkdir -p "$contents/MacOS" "$contents/Resources" "$stage/Studio.iconset"
+    cp LICENSE "$contents/Resources/LICENSE"
     for size in 16 32 128 256 512; do
       sips -z "$size" "$size" "$icon" --out "$stage/Studio.iconset/icon_${size}x${size}.png" >/dev/null
       sips -z "$((size*2))" "$((size*2))" "$icon" --out "$stage/Studio.iconset/icon_${size}x${size}@2x.png" >/dev/null
@@ -84,6 +101,11 @@ EOF
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLName</key><string>com.agentburgundy.ugds.team</string>
+<key>CFBundleTypeRole</key><string>Viewer</string>
+<key>CFBundleURLSchemes</key><array><string>ultrastudio</string></array>
+</dict></array>
 </dict></plist>
 EOF
     plutil -lint "$contents/Info.plist"

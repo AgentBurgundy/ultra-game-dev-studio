@@ -93,6 +93,27 @@ async fn worker_auto_approve_drains_the_selected_project_and_follows_live_toggle
         };
         tokio::join!(manual.execute(&store, &pricing), decide);
         hub.finish(&store, &manual).unwrap();
+
+        // Same provider, same title, different targets. Only the worker
+        // assigned this file gets a one-time approval without intervention.
+        let mut fixture: Value = serde_json::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+        fixture["permissionTool"] = json!({"kind":"edit","rawInput":{"file_path":"scripts/move.luau","content":"-- movement"}});
+        fs::write(&cfg,fixture.to_string()).unwrap();
+        assert!(hub.set_worker_permission(&store, first, true, None, true).unwrap());
+        let scoped = hub.start(&store,task(first,"scripts")).unwrap();
+        let outside = hub.start(&store,task(first,"ui")).unwrap();
+        let decide = async {
+            let id = pending(&outside).await;
+            outside.answer(id,"refused".into()).await.unwrap();
+        };
+        tokio::join!(scoped.execute(&store,&pricing),outside.execute(&store,&pricing),decide);
+        for worker in [&scoped,&outside] {
+            assert_eq!(worker.snapshot().status,"review");
+            hub.finish(&store,worker).unwrap();
+        }
+        let history = store.worker_permission_history(first).unwrap();
+        assert!(history.iter().any(|d|d.job_id==scoped.snapshot().id && d.source=="routine" && d.duration=="once"));
+        assert!(history.iter().any(|d|d.job_id==outside.snapshot().id && d.source=="manual" && d.decision=="deny"));
     }).await.unwrap();
     let mut choices: Vec<_> = fs::read_to_string(log).unwrap().lines()
         .map(|s| serde_json::from_str::<Value>(s).unwrap())
@@ -100,5 +121,5 @@ async fn worker_auto_approve_drains_the_selected_project_and_follows_live_toggle
         .map(|v| v["body"]["result"]["outcome"]["optionId"].as_str().unwrap().to_string())
         .collect();
     choices.sort();
-    assert_eq!(choices, ["one", "one", "one", "refused", "refused", "refused"]);
+    assert_eq!(choices, ["one", "one", "one", "one", "refused", "refused", "refused", "refused"]);
 }

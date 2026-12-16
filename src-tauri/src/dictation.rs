@@ -1,12 +1,16 @@
-//! Local, single-phrase dictation. The webview supplies only a request ID.
+//! Local dictation. The webview supplies only a request ID. The microphone
+//! belongs to the recognizer and the bridge receives text only.
 
 use std::sync::Mutex;
 use tokio::sync::watch;
 #[cfg(any(windows, test))]
 use std::time::Duration;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action { Listen, Finish, Cancel }
+
 #[derive(Default)]
-pub(crate) struct Dictation(Mutex<Option<(String, watch::Sender<bool>)>>);
+pub(crate) struct Dictation(Mutex<Option<(String, watch::Sender<Action>)>>);
 
 fn allowed(window: &str, id: &str, disabled: bool) -> Result<(), String> {
     if window != "main" || disabled {
@@ -25,16 +29,25 @@ impl Dictation {
         if active.is_some() {
             return Err("A dictation request is already active.".into());
         }
-        let (signal, stop) = watch::channel(false);
+        let (signal, stop) = watch::channel(Action::Listen);
         *active = Some((id, signal));
         Ok(Request { owner: self, stop })
     }
 
-    fn cancel(&self, id: Option<&str>) -> Option<watch::Sender<bool>> {
+    fn finish(&self, id: &str) {
+        let active = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((current, signal)) = active.as_ref() {
+            if id == current && *signal.borrow() == Action::Listen {
+                signal.send_replace(Action::Finish);
+            }
+        }
+    }
+
+    fn cancel(&self, id: Option<&str>) -> Option<watch::Sender<Action>> {
         let active = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let (current, signal) = active.as_ref()?;
         if id.is_some_and(|request| request != current) { return None; }
-        signal.send_replace(true);
+        signal.send_replace(Action::Cancel);
         Some(signal.clone())
     }
 
@@ -48,7 +61,7 @@ impl Dictation {
 #[cfg(any(windows, test))]
 struct Request<'a> {
     owner: &'a Dictation,
-    stop: watch::Receiver<bool>,
+    stop: watch::Receiver<Action>,
 }
 
 #[cfg(any(windows, test))]
@@ -76,8 +89,8 @@ fn decode(code: Option<i32>, data: &[u8]) -> Result<String, String> {
             Err("No speech recognized. Try speaking after the microphone is ready.".into())
         }
         Some(0 | 6) => Err("That phrase is too long. Try a shorter phrase.".into()),
-        Some(1 | 2) => Err("Windows dictation is unavailable. Install a speech language in Windows Settings.".into()),
-        Some(3) => Err("Check the default microphone and allow desktop apps to use it in Windows Settings.".into()),
+        Some(1 | 2) => Err("Install a speech language in Windows Settings → Time & language → Speech, then retry.".into()),
+        Some(3) => Err("Check your input device in Windows Settings → System → Sound and allow desktop apps in Microphone privacy settings.".into()),
         Some(4) => Err("No speech recognized. Try speaking after the microphone is ready.".into()),
         _ => Err(FAILED.into()),
     }
@@ -86,15 +99,27 @@ fn decode(code: Option<i32>, data: &[u8]) -> Result<String, String> {
 #[cfg(any(windows, test))]
 async fn listen(
     child: &mut tokio::process::Child,
-    stop: &mut watch::Receiver<bool>,
+    stop: &mut watch::Receiver<Action>,
     limit: Duration,
     ready: impl FnOnce() -> Result<(), String>,
+    mut preview: impl FnMut(&str) -> Result<(), String>,
 ) -> Result<String, String> {
-    use tokio::io::AsyncReadExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, AsyncBufReadExt, BufReader};
+    let mut finish = stop.clone();
+    let mut control = child.stdin.take();
     let result = tokio::select! {
         biased;
-        _ = stop.changed() => Err(CANCELLED.to_string()),
+        _ = stop.wait_for(|action| *action == Action::Cancel) => Err(CANCELLED.to_string()),
         _ = tokio::time::sleep(limit) => Err(TIMEOUT.to_string()),
+        _ = async {
+            let _ = finish.wait_for(|action| *action == Action::Finish).await;
+            if let Some(pipe) = control.as_mut() {
+                let _ = pipe.write_all(&[1]).await;
+            }
+            // Give the recognizer a chance to finalize speech before reaping
+            // a stalled helper. Explicit cancellation still takes priority.
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        } => Err(TIMEOUT.to_string()),
         result = async {
             let mut pipe = child.stdout.take().ok_or(FAILED)?;
             let mut marker = [0];
@@ -102,9 +127,15 @@ async fn listen(
                 if marker != [1] { return Err(FAILED.to_owned()); }
                 ready()?;
             }
+            let mut reader = BufReader::new(pipe.take(MAX_TEXT as u64 + 1));
             let mut bytes = Vec::new();
-            pipe.take(MAX_TEXT as u64 + 1).read_to_end(&mut bytes).await.map_err(|_| FAILED)?;
-            if bytes.len() > MAX_TEXT { return decode(Some(6), &[]); }
+            while reader.read_until(b'\n', &mut bytes).await.map_err(|_| FAILED)? != 0 {
+                if bytes.len() > MAX_TEXT { return decode(Some(6), &[]); }
+                if bytes.last() == Some(&b'\n') {
+                    *bytes.last_mut().unwrap() = b' ';
+                    preview(std::str::from_utf8(&bytes).map_err(|_| FAILED)?.trim())?;
+                }
+            }
             decode(child.wait().await.map_err(|_| FAILED)?.code(), &bytes)
         } => result,
     };
@@ -122,7 +153,7 @@ fn powershell() -> Result<tokio::process::Command, String> {
     let mut command = tokio::process::Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"));
     crate::spawn::hide_window_async(&mut command)
         .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command"])
-        .current_dir(system).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        .current_dir(system).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     Ok(command)
 }
 
@@ -140,7 +171,7 @@ pub(crate) async fn start_dictation(
     {
         use tauri::Emitter;
         let mut request = state.begin(request_id.clone())?;
-        if !window.is_focused().unwrap_or(false) || *request.stop.borrow() {
+        if !window.is_focused().unwrap_or(false) || *request.stop.borrow() == Action::Cancel {
             return Err(CANCELLED.into());
         }
         let mut command = powershell()?;
@@ -148,10 +179,21 @@ pub(crate) async fn start_dictation(
         // The Windows job also terminates the recognizer if Studio exits.
         let (mut child, _tree) = crate::process_tree::spawn(&mut command)
             .map_err(|_| "Could not start Windows PowerShell for offline dictation.")?;
-        listen(&mut child, &mut request.stop, Duration::from_secs(30), || {
-            window.emit("dictation-ready", &request_id).map_err(|_| CANCELLED.to_string())
+        listen(&mut child, &mut request.stop, Duration::from_secs(75), || {
+            window.emit_to("main", "dictation-ready", &request_id).map_err(|_| CANCELLED.to_string())
+        }, |text| {
+            window.emit_to("main", "dictation-preview", (&request_id, text)).map_err(|_| CANCELLED.to_string())
         }).await
     }
+}
+
+#[tauri::command]
+pub(crate) fn finish_dictation(
+    window: tauri::WebviewWindow, request_id: String, state: tauri::State<'_, Dictation>,
+) -> Result<(), String> {
+    allowed(window.label(), &request_id, false)?;
+    state.finish(&request_id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -183,13 +225,17 @@ mod tests {
         let first = state.begin("first".into()).unwrap();
         assert!(state.begin("second".into()).is_err());
         assert!(state.cancel(Some("other")).is_none());
-        assert!(!*first.stop.borrow());
+        assert!(*first.stop.borrow() == Action::Listen);
         drop(first);
         let second = state.begin("second".into()).unwrap();
         assert!(state.cancel(Some("first")).is_none());
-        assert!(!*second.stop.borrow());
+        state.finish("first");
+        assert!(*second.stop.borrow() == Action::Listen);
+        state.finish("second");
+        assert!(*second.stop.borrow() == Action::Finish);
         state.cancel(None);
-        assert!(*second.stop.borrow());
+        state.finish("second");
+        assert!(*second.stop.borrow() == Action::Cancel);
     }
 
     #[test]
@@ -218,15 +264,44 @@ mod tests {
             $pipe.Flush()
         "#);
         let (mut child, _tree) = crate::process_tree::spawn(&mut command).unwrap();
-        let (_signal, mut stop) = watch::channel(false);
+        let (_signal, mut stop) = watch::channel(Action::Listen);
         let mut notified = false;
         // Allow the normal dictation budget for cold PowerShell startup on CI.
         let result = listen(&mut child, &mut stop, Duration::from_secs(30), || {
             notified = true;
             Ok(())
-        }).await;
+        }, |_| Ok(())).await;
         assert_eq!(result.unwrap(), "Café");
         assert!(notified);
+        assert!(child.id().is_none());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn finish_signals_the_helper_and_waits_for_the_final_phrase() {
+        let mut command = powershell().unwrap();
+        command.arg(r#"
+            $pipe = [Console]::OpenStandardOutput()
+            $pipe.WriteByte(1)
+            $bytes = [Text.Encoding]::UTF8.GetBytes('Build a' + [char]10)
+            $pipe.Write($bytes, 0, $bytes.Length)
+            $pipe.Flush()
+            if ([Console]::OpenStandardInput().ReadByte() -ne 1) { exit 5 }
+            $tail = [Text.Encoding]::UTF8.GetBytes('new world' + [char]10)
+            $pipe.Write($tail, 0, $tail.Length)
+            $pipe.Flush()
+        "#);
+        let (mut child, _tree) = crate::process_tree::spawn(&mut command).unwrap();
+        let state = Dictation::default();
+        let mut request = state.begin("demo".into()).unwrap();
+        let mut phrases = vec![];
+        let result = listen(&mut child, &mut request.stop, Duration::from_secs(30), || Ok(()), |text| {
+            phrases.push(text.to_owned());
+            state.finish("demo");
+            Ok(())
+        }).await;
+        assert_eq!(phrases, ["Build a", "Build a new world"]);
+        assert_eq!(result.unwrap(), "Build a new world");
         assert!(child.id().is_none());
     }
 
@@ -250,7 +325,7 @@ mod tests {
             let mut request = state.begin("utterance".into()).unwrap();
             let (mut child, _tree) = sleeper();
             let limit = if cancel { Duration::from_secs(3) } else { Duration::from_millis(25) };
-            let (reply, _) = tokio::join!(listen(&mut child, &mut request.stop, limit, || panic!("unexpected audio")), async {
+            let (reply, _) = tokio::join!(listen(&mut child, &mut request.stop, limit, || panic!("unexpected audio"), |_| panic!("unexpected text")), async {
                 if cancel {
                     tokio::task::yield_now().await;
                     state.cancel(Some("utterance")).unwrap();

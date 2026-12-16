@@ -8,6 +8,22 @@ Remove tokens, local account names, private game assets, chat history, database 
 
 For routine crashes, setup questions or design suggestions, use the [public issue forms](https://github.com/AgentBurgundy/ultra-game-dev-studio/issues/new/choose).
 
+## Publishing Cloud and Teams changes
+
+Keep customer boards, invitations, personal CloudFormation downloads and deployment outputs outside the repository. The public [AWS template](cloud/aws/ultra-teams.json) must have no default owner and must ship with paid access disabled. Only the operator of a hosted stack should configure that stack's owner and access period after verifying payment. A client setting cannot authorize access to the hosted service. Anyone running a separate copy controls their own infrastructure.
+
+Before pushing, run `node scripts/check-public-cloud.mjs` from the Git root. It checks tracked files, staged changes and unignored new files for common deployment identifiers, template overrides, invitations and credential files. The check reports the path and category without printing matching content. Review the staged diff too. This check cannot detect every secret or inspect Git history. CI repeats it before packaging, after the code has already reached GitHub.
+
+Use disposable identities and synthetic endpoints in tests.
+
+## Team invitations
+
+**Copy invite link** creates a single-use grant to read and edit a paid board. Send it privately. Anyone with the link can redeem it for 15 minutes. Hiding the link or disconnecting does not invalidate it. If it leaks, monitor **Cloud sync → Team machines** through expiry and use **Revoke** on unfamiliar computers. Revocation cannot stop local workers or recall existing copies.
+
+Only use **Join team** with a trusted link on the clipboard. That button joins directly. Pasting an invite elsewhere in Studio or opening it through the desktop link handler displays a review banner first. Verify the game and destination before joining. Members still choose which workers to run on their computers.
+
+Clipboard managers and synced histories may retain copied invites. Opening links can also expose them in browser or OS history, process arguments and diagnostic logs. Keep invites out of prompts, screenshots, support tickets and shell commands. Windows link handling is optional and per user. See [pairing options](docs/cloud-teams.md#pair-computers-on-a-paid-ultra-teams-workspace).
+
 ## Working with projects and providers
 
 - **Opening a game.** Start with **Local scan only**. Inspect unfamiliar scripts and plugins before starting an agent, engine or playtest. Run untrusted projects in an isolated environment without personal credentials.

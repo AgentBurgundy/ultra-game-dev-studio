@@ -1,4 +1,5 @@
 import {installSteps,type Install} from './assetInstall.ts';
+import {teamPlanning} from './collab/jobs.ts';
 import {customBrief,customIdentity,readCustomAgents,resolveCustomAgent} from './customAgents.ts';
 import {worldSteps,type WorldOrder} from './world/request.ts';
 import {settingsBrief,smokeImplementation} from './gameSettings.ts';
@@ -285,7 +286,7 @@ export function schedule(plan:Job,artFirst:boolean,inferredAssets:string[]=[],op
 export function findLinks(plan:Job,items:ReturnType<typeof schedule>,rows:Job[],links:Links){
   const result={...links};
   // On upgrade, recover exact assignments launched manually from the old plan.
-  const next=rows.filter(j=>j.id>plan.id&&j.spec.role==='orchestrator').sort((a,b)=>a.id-b.id)[0];
+  const next=rows.filter(j=>j.id>plan.id&&j.spec.role==='orchestrator'&&!teamPlanning(j)).sort((a,b)=>a.id-b.id)[0];
   for(const t of items){
     const i=t.slot;
     if(result[i])continue;
@@ -415,6 +416,7 @@ export function jobLabel(j:Job,reviewArt=false){
     if(blockedReport(j))return 'Blocked';
     if(j.tree&&!j.applied)return 'Review patch';
     if(reviewArt)return 'Review art';
+    if(teamPlanning(j))return 'Team proposal';
     if(j.spec.role==='orchestrator')return parsePlan(j.reply).length?'Plan ready':'Invalid plan';
     if(j.spec.role==='review')return playtestLabel(j.reply,j);
     return 'Complete';

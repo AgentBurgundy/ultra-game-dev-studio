@@ -105,7 +105,7 @@ pub(crate) async fn prepare_roblox_session(
         spawn::hide_window_async(&mut cmd);
         cmd.args(["build","default.project.json","-o"]).arg(&file).current_dir(&root)
             .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
-        if !super::execute(cmd,42,Duration::from_secs(120)).await?.0{
+        if !super::execute(cmd,42,Duration::from_secs(120),false).await?.0{
             return Err("Rojo could not create a local XML place. Verify the project and retry.".into())
         }
         file

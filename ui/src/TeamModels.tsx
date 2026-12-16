@@ -3,7 +3,7 @@ import {ROLES} from './specialists';
 import {chooseModel,denyReason,optionId,projectAccess,readRouting,savedSelection,writeRouting,type Provider,type Selection} from './modelRouting';
 import {ProjectProviderPolicy} from './ProjectProviderPolicy';
 import {Portrait} from './pixel';
-import {WorkerApprovalButton,useWorkerApprovals} from './WorkerApprovals';
+import {RoutineApproval,WorkerApprovalButton,useWorkerApprovals} from './WorkerApprovals';
 import {CustomAgents} from './CustomAgents.tsx';
 
 const roles=[...ROLES.filter(r=>r.id!=='import'),{id:'integration',name:'Integration engineer'}];
@@ -58,7 +58,9 @@ export function TeamModels({id,providers,director,connect}:{id:number;providers:
     {error&&<p role="alert">{error}</p>}
     {workers&&<div className="worker-policy" data-enabled={workers.enabled}>
       <strong>Worker permissions</strong>
-      <p>{workers.enabled?(workers.buildId?'One-time requests only, until build #'+workers.buildId+' stops.':'Pending and new worker tool requests are approved until you turn this off or quit Studio.'):'Choose when Studio can approve worker tools on this project.'}</p>
+      <RoutineApproval/>
+      <p>{workers.routine?'Routine edits are on until you quit Studio. Commands, unclear requests and permanent access still need review.':
+        workers.enabled?(workers.buildId?'One-time requests only, until build #'+workers.buildId+' stops.':'Pending and new worker tool requests are approved until you turn this off or quit Studio.'):'For broader access, review which worker tools to approve automatically.'}</p>
       <WorkerApprovalButton/>
       <button type="button" className="worker-approval-manage" onClick={workers.manage}>Projects &amp; permission history</button>
       {workers.error&&<p role="alert">{workers.error}</p>}

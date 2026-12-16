@@ -4,6 +4,7 @@ import {getDetails} from './design';
 import {buildEngine} from './planning';
 import type {Job} from './specialists';
 import {blockedReport,jobLabel,taskTitle} from './workflow';
+import {teamPlanning} from './collab/jobs.ts';
 
 type Player={path:string;archive?:string;build_id?:string;planId?:number};
 type Target=Player&{kind:string;archives?:string[]};
@@ -18,7 +19,7 @@ function progress(j:Job):Progress{
 }
 function summarize(projectId:number,jobs:Job[]){
   const rows=jobs.filter(j=>j.spec.project_id===projectId).sort((a,b)=>(b.ended??b.started)-(a.ended??a.started)||b.id-a.id);
-  const plans=rows.filter(j=>j.spec.role==='orchestrator').sort((a,b)=>b.id-a.id);
+  const plans=rows.filter(j=>j.spec.role==='orchestrator'&&!teamPlanning(j)).sort((a,b)=>b.id-a.id);
   const plan=plans[0],run=plan&&progress(plan);
   const links=new Set(Object.values(run?.links??{}));
   const current=rows.filter(j=>!plan||j.id>plan.id&&!run?.links||links.has(j.id)||j.id===plan.id||j.id===rows[0]?.id);

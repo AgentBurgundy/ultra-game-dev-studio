@@ -1,0 +1,10 @@
+.unity-live{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;position:relative;max-width:100%}
+.studio .unity-live .unity-live-start{background:#baa4fa;color:#201632;border-color:#baa4fa;font-weight:650}
+.studio .unity-live .unity-live-stop{background:#402c40;color:#ffd2d8;border-color:#84505e}
+.unity-live-state{font-size:11px;color:#83e0c1;white-space:nowrap}
+.unity-live-hint{display:flex;align-items:start;gap:6px;max-width:340px;color:#ddd6f7;font:12px/1.5 "Segoe UI",sans-serif;white-space:normal}
+.unity-live-hint button{border:none;background:none;font:18px/1 sans-serif;color:#ddd6f7;cursor:pointer;padding:1px}
+.unity-live-surface{position:absolute;inset:0;overflow:hidden;z-index:3;pointer-events:none}
+.unity-live-surface>iframe{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) scale(var(--unity-scale,0));width:1280px;height:720px;max-width:none;max-height:none;border:0;pointer-events:auto;background:#0d0c16}
+.unity-live-surface[data-ready=true]>iframe{opacity:.001}
+.unity-live-surface:focus-within{box-shadow:inset 0 0 0 1px #82e5c7}

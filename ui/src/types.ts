@@ -45,6 +45,7 @@ export type ConnectInfo = {
   settings?:{id:string;currentValue:string;options?:ConfigChoice[]}[];
 };
 export type PromptOutcome = {
+  director_reply?:string;
   missing_usage?:boolean;
   stop_reason: string;
   model: string;

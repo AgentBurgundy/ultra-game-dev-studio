@@ -13,6 +13,8 @@
 .update-notes{padding:12px;max-height:22vh;overflow:auto;scrollbar-width:thin;background:#10111c;border-radius:10px;white-space:pre-wrap}
 .update-dialog p{margin:12px 0 0}
 .update-dialog .update-wait,.update-dialog [role=alert]{color:#ffce8c}
+.update-license summary{margin-top:14px;font-size:13px;color:#cab3fd;cursor:pointer}
+.update-license .update-notes{margin-top:8px;user-select:text}
 .update-dialog footer{margin-top:23px;gap:8px;flex-wrap:wrap}
 .update-github{margin-right:auto;background:none;border:none;padding:0;color:#cab3fd;font-size:13px}
 .update-github:hover{text-decoration:underline}

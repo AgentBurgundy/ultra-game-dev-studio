@@ -7,6 +7,8 @@ use tokio::{net::TcpListener,io::{AsyncBufReadExt,AsyncWriteExt,BufReader},sync:
 
 mod unreal;
 mod unity;
+pub(crate) mod embedded;
+pub(crate) mod unity_web;
 mod web;
 pub(crate) mod share;
 pub(crate) use unreal::{verified_unreal_build,verify_pending_archive};

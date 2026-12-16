@@ -174,7 +174,7 @@ let nextHostId = 10000;
 
 const askHost = (method, params) =>
   new Promise((resolve) => {
-    const id = nextHostId++;
+    const id = fileCfg.stringHostIds ? 'request-' + nextHostId++ : nextHostId++;
     pendingHost.set(id, resolve);
     log({ dir: 'out', kind: 'host-request', id, method, params });
     send({ jsonrpc: '2.0', id, method, params });
@@ -198,7 +198,7 @@ function writeTrialFixture() {
 // Only the isolated GUI run opts in. Neither the prompt nor the session/new
 // descriptor gets to choose the program, its arguments or arbitrary env keys.
 let studioServer;
-async function exerciseStudioMcp() {
+async function exerciseStudioMcp(teams) {
   const exe = env.UGDS_TEST_STUDIO_EXE;
   const args = ['--studio-director-mcp'];
   if (!fileCfg.httpMcp || env.UGDS_DISABLE_PROBE !== '1' || !exe || !isAbsolute(exe) ||
@@ -240,10 +240,10 @@ async function exerciseStudioMcp() {
       const result = await rpc('tools/call', {name:tool, arguments:input});
       return result.content.filter(c => c.type === 'text').map(c => c.text).join('\n');
     };
-    const files = await call('studio_inspect', {source:'files', query:'mist'});
-    if (!files.includes('LighthouseMist.ts') || !/untrusted data/i.test(files)) throw Error('Missing project evidence');
+    const files = await call('studio_inspect', teams ? {source:'teams'} : {source:'files', query:'mist'});
+    if (!files.includes(teams ? 'assignments' : 'LighthouseMist.ts') || !/untrusted data/i.test(files)) throw Error('Missing project evidence');
     log({dir:'note', kind:'studio-mcp', tool:'studio_inspect'});
-    const opened = await call('studio_open', {page:'post'});
+    const opened = await call('studio_open', teams ? {page:'teams',teamGoal:'Coordinate the checkpoint HUD with teammates.'} : {page:'post'});
     if (!/queued/i.test(opened) || !/confirmation/i.test(opened)) throw Error('Missing action receipt');
     log({dir:'note', kind:'studio-mcp', tool:'studio_open'});
   } finally {
@@ -256,7 +256,7 @@ async function exerciseStudioMcp() {
 
 async function handlePrompt(id, params) {
   if (fileCfg.studioMcp) {
-    try { await exerciseStudioMcp(); }
+    try { await exerciseStudioMcp(params.prompt?.[0]?.text?.includes('Coordinate the checkpoint HUD with teammates.')); }
     catch { return fail(id, -32603, 'The isolated Studio MCP exchange failed.'); }
   }
   const prompt=params.prompt?.[0]?.text||'';
@@ -299,7 +299,7 @@ async function handlePrompt(id, params) {
   if (wantPermission && (!(role&&fileCfg.teamReplies?.[role])||fileCfg.permissionRoles?.includes(role))) {
     const r = await askHost('session/request_permission', {
       sessionId,
-      toolCall: { toolCallId: 'tc-1', title: permissionTitle },
+      toolCall: { toolCallId: 'tc-1', title: permissionTitle, ...fileCfg.permissionTool },
       options: permissionOptions,
     });
     log({ dir: 'in', kind: 'host-response', id: r.id, body: r.body });

@@ -260,13 +260,28 @@ test('Unreal build rules are valid C# files inside a native integration scope',(
   }
 });
 
+test('Unity plans reserve the background development replay and never ask for desktop input',()=>{
+  const profile={engine:'Unity',markers:['Assets'],checks:['Unity EditMode','Unity PlayMode']};
+  const plan=compileBrief('orchestrator','Unity',profile,'','Build a new local game','');
+  assert.match(plan,/include Assets\/UltraStudio, Assets\/Tests, Assets\/Editor, ProjectSettings and Builds/);
+  const integration=compileBrief('code','Unity',profile,'','Integrate','Assets,Builds',{integration:true});
+  for(const part of ['-batchmode -nographics','without AutoRunPlayer','UGDS_REPLAY_DIRECTORY','Application.isBatchMode',
+      'DEVELOPMENT_BUILD','Builds/StudioReplay','replay.json','Leave normal launches'])assert.ok(integration.includes(part),part);
+  const review=compileBrief('review','Auto',profile,'','Playtest','');
+  assert.match(review,/Do not launch any executable/);
+  assert.match(review,/Never fall back to desktop control/);
+  const web=compileBrief('review','Unity Web',profile,'','Playtest the web export','');
+  assert.match(web,/isolated headless browser only/);
+  assert.doesNotMatch(web,/Builds\/StudioReplay/);
+});
+
 test('headless mode limits interactive runners, including while the saved mode loads',()=>{
   for(const engine of ['Unity','Unreal','Roblox'])assert.equal(managedEngine(engine),engine);
   assert.equal(managedEngine('Unity Web'),'Unity');
   for(const engine of ['three.js','Auto','Browser'])assert.equal(managedEngine(engine),undefined);
   for(const check of ['Unity PlayMode','Roblox Studio smoke']){
     assert.equal(allowsCheck(check,undefined),false);
-    assert.equal(allowsCheck(check,'headless'),false);
+    assert.equal(allowsCheck(check,'headless'),check==='Unity PlayMode');
     assert.equal(allowsCheck(check,'manual'),true);
     assert.equal(allowsCheck(check,'auto'),true);
   }
@@ -373,6 +388,7 @@ test('preview engine mode stays project-specific and never pretends an editor is
   assert.equal(await mode(301,'headless'),'headless');
   assert.equal(await mode(302,'manual'),'manual');
   assert.equal(await mode(301),'headless');
-  await assert.rejects(invoke('run_check',{projectId:301,check:'Unity PlayMode'}),/Headless only/);
+  assert.equal((await invoke('run_check',{projectId:301,check:'Unity PlayMode'})).status,'Passed');
+  await assert.rejects(invoke('run_check',{projectId:301,check:'Roblox Studio smoke'}),/Headless only/);
   await assert.rejects(invoke('unreal_status',{action:'probe',projectId:302}),/desktop app/);
 });

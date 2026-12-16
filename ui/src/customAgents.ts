@@ -30,10 +30,14 @@ function validate(list:CustomAgent[]):CustomAgent[]{
     return {id:item.id,name,description,role:item.role,prompt,enabled:item.enabled};
   });
 }
+export {validate as validateCustomAgents};
 
-export function readCustomAgents(projectId:number):CustomAgent[]{
+export function readCustomAgents(projectId:number,mode:'silent'|'strict'='silent'):CustomAgent[]{
   if(!Number.isSafeInteger(projectId)||projectId<=0)return [];
-  try{return validate(JSON.parse(localStorage.getItem(key(projectId))??'[]'))}catch{return []}
+  try{return validate(JSON.parse(localStorage.getItem(key(projectId))??'[]'))}catch{
+    if(mode==='strict')throw Error('Cannot read this game’s custom agents. Check the local roster before importing a template.');
+    return [];
+  }
 }
 
 export function writeCustomAgents(projectId:number,list:CustomAgent[]){

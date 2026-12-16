@@ -27,7 +27,33 @@ ugds.sqlite3-*
 *.local.json
 ugds.local.toml
 
+# Local handoffs and one-off machine diagnostics
+/CODEX_HANDOFF.md
+/spikes/dbcheck.py
+/spikes/inspect-window.mjs
+/spikes/set-config-probe.mjs
+/spikes/set-config-verify.mjs
+/spikes/windowcheck.ps1
+/spikes/windowprobe.ps1
+
+# Team board exports, personal stack downloads and deployment state
+UltraTeam.json
+ultra-teams*.json
+!/cloud/aws/ultra-teams.json
+*.invite
+.aws-sam/
+samconfig.toml
+cdk.out/
+*.tfstate*
+*.tfvars*
+/cloud/aws/outputs*.json
+/cloud/aws/parameters*.json
+
 # Developer credentials and signing material
+.aws/
+.ssh/
+credentials
+credentials.json
 .env
 .env.*
 !.env.example

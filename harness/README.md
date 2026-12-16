@@ -43,6 +43,30 @@ The MCP fixture discovers Studio tools, reads project evidence, opens a requeste
 
 To run the desktop pass against a specific local executable, set `UGDS_EXE` to its absolute path and `UGDS_EXPECT_LOCAL_REVISION` to the value of `ULTRA_LOCAL_REVISION` used when compiling it, then run `node harness/gui-e2e.mjs`. Leave both unset when testing a numbered build.
 
+## Unity playback in Studio
+
+After building the desktop UI, run these checks with Chrome or Edge installed.
+
+    node harness/unity-window.mjs
+    node harness/unity-play.mjs
+
+The window test simulates the desktop player commands. The second test passes WebGL frames through the actual sandbox bridge, drives keyboard input, and compares pixels while editing effects in both labs. It uses a synthetic WebGL scene by default. To test an actual uncompressed Unity Web export under `Builds/Web`, set `UGDS_TEST_UNITY_WEB_ROOT` to a disposable project root in both shells, start the ignored Rust test `play::unity_web::tests::temporary_web_player`, then run the second command while it serves the game. Only use a disposable copy. The fixture writes a temporary preview address in that directory. Keep it private.
+
+## Cloud & Teams
+
+The desktop pass asks Director to inspect a local team and open the planner with an editable goal through MCP. It also adds the offline checkpoint example, claims the two independent assignments and opens the batch preview. Neither operation should start a specialist. Rust fixtures cover private repository access, isolated branch creation, stale saves and commit ID validation.
+
+Run the browser pass separately with Chrome or Edge installed. Set `CHROME_PATH` if the browser is outside the standard locations.
+
+    node harness/cloud-teams.mjs
+    node harness/aws-teams.mjs
+
+The AWS pass pairs two disposable profiles using the signing client and Lambda handler with in-memory storage. It checks **Start a team**, **Copy invite link**, clipboard **Join team**, manual fallback, paste and native invitation review, and **Reconnect**. It simulates clipboard and native link delivery without registering a handler or touching your clipboard.
+
+The pass also verifies the paid access gate, expiry, machine availability, routing, explicit local worker launches, handoffs, revocation and rejected invite reuse. The default runner runs the service and CloudFormation template tests without AWS credentials. Run `node scripts/check-public-cloud.mjs` before publishing source.
+
+The GitHub pass simulates two checkouts with separate claims. It checks publishing and joining, parallel workers, handoff review on the second checkout, a missing source commit and a successful retry. Both GitHub and AI providers are simulated. Screenshots and a report are saved under `harness/artifacts/teams-*`.
+
 ## Optional adapter and project checks
 
 Pass a built Studio executable and the installed Codex ACP entry script to the offline compatibility check. The adapter runs against a temporary app-server fixture. It checks the temporary thread flag and the Studio MCP configuration without sending a prompt.
@@ -88,7 +112,10 @@ to avoid running unrelated ignored tests.
 Each check creates a temporary project. The UE 5.9 checks verify that two
 writers reuse one editor, wait for the 90-second idle shutdown, and capture a
 nonblank frame using a template map and a graphics device. Unity runs an
-EditMode test and advances a frame in PlayMode. Roblox Studio may display a
+EditMode test and advances a frame in PlayMode with the null graphics device.
+On Windows, add `disposable_unity_replay` to build and run a temporary Unity
+Development player in batch mode. This checks three fresh offscreen frames,
+the typed replay receipt and the exported player's identity. Roblox Studio may display a
 window while loading the local place. The test requires both a unique load
 confirmation and a clean exit. It does not publish anything.
 

@@ -6,9 +6,10 @@ import { EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lin
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { buildSampleRig, resetPose } from './samples';
 import { glsl, studioHighlight, theme } from './cmtheme';
-import { DEFAULT_VERTEX, SHADER_TEMPLATES, lintShader, validateProgram, type Lint, type MeshKind, type ShaderIssue, type Stage } from './shaderdata';
-import { findTemplate, freshShader, loadShader, meshOptions, parseShader, rates, shaderFileStem, shaderLimit, type ShaderDraft } from './shaderDraft';
+import { DEFAULT_VERTEX, GAME_FRAME, SHADER_TEMPLATES, lintShader, validateProgram, type Lint, type MeshKind, type ShaderIssue, type ShaderTemplate, type Stage } from './shaderdata';
+import { findTemplate, freshShader, lastMeshTemplate, loadShader, meshOptions, parseShader, rates, shaderFileStem, shaderLimit, type ShaderDraft } from './shaderDraft';
 import {shaderControls,bindingValues} from './shaderControls';
+import {createFramePass,useShaderFrame} from './shaderFrame';
 import {bindModel,skinVertex} from './shaderModel';
 import {loadAsset,release} from './world/assets';
 import { Icon, ICONS, Segmented } from './kit';
@@ -16,7 +17,7 @@ import { CopyText } from './CopyText';
 import { call,type GameIndex } from './game';
 import './shader-lab.css';
 
-type Checked = Pick<ShaderDraft,'vertex'|'fragment'> & {issues:ShaderIssue[];lints:Lint[]};
+type Checked = Pick<ShaderDraft,'vertex'|'fragment'|'template'> & {issues:ShaderIssue[];lints:Lint[]};
 type Props = {
   projectId:number|null;
   projectName:string|null;
@@ -47,7 +48,9 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
   const [revision,setRevision]=useState(0);
   const {template:tpl,vertex,fragment,mesh,param,colorA,colorB,speed,playing,grid,spin,name} = draft;
   const {model,slot=0,clip=0,bindings}=draft;
-  const controls=useMemo(()=>shaderControls(vertex,fragment,bindings),[vertex,fragment,bindings]);
+  const onFrame=tpl===GAME_FRAME.id;
+  const controls=useMemo(()=>shaderControls(vertex,fragment,bindings)
+    .filter(c=>!onFrame||c.name!=='uGame'),[vertex,fragment,bindings,onFrame]);
   const settings=()=>JSON.stringify({...draft,name:name.trim(),bindings:bindingValues(controls)},null,2);
   const models=useMemo(()=>game?.entries.filter(e=>e.kind==='GLB').map(e=>e.path)??[],[game]);
   const images=useMemo(()=>game?.entries.filter(e=>e.kind==='Image'&&/\.(?:png|jpe?g|webp)$/i.test(e.path)).map(e=>e.path)??[],[game]);
@@ -60,6 +63,8 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
   const viewRef = useRef<EditorView | null>(null);
   const holderRef = useRef<THREE.Group | null>(null);
   const materialRef = useRef<THREE.ShaderMaterial | null>(null);
+  const frameRef = useRef<ReturnType<typeof createFramePass>>();
+  const previousMesh = useRef<ShaderTemplate>();
   const glRef = useRef<WebGL2RenderingContext | null>(null);
   const clock = useRef<HTMLOutputElement>(null);
   const resetCamera = useRef<() => void>(()=>{});
@@ -69,6 +74,7 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
   live.current = draft;
 
   function patch(change:Partial<ShaderDraft>) {
+    if(change.template&&change.template!==GAME_FRAME.id&&(frame.unity.active||frame.unity.pending))frame.unity.stop();
     setDraft(old => ({...(change.template?{...old,bindings:undefined,model:undefined,slot:undefined,clip:undefined}:old),...change}));
     if(change.template||'model' in change)setOriginal(false);
     setReset(false);
@@ -77,16 +83,24 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
   }
 
   const scratch = useRef(new Map<string,ShaderDraft>());
+  function choose(t:ShaderTemplate){
+    if(t.id===tpl)return;
+    if(t===GAME_FRAME)setStage('fragment');
+    patch(scratch.current.get(t.id)??loadShader(key,initial,t).draft);
+    restart();
+  }
   useEffect(() => {
     // Preserve the open document in memory even if storage fills up.
     scratch.current.set(tpl,draft);
+    if(!onFrame)previousMesh.current=template;
     try {
       localStorage.setItem(key + ':' + tpl,JSON.stringify(draft));
       localStorage.setItem(key,tpl);
+      if(!onFrame)localStorage.setItem(key+':last-mesh',tpl);
     } catch {
       setWarning('Draft storage is full or unavailable. Save a copy before leaving.');
     }
-  },[key,draft,tpl]);
+  },[key,draft,tpl,onFrame,template]);
 
   // The WebGL context and material survive edits. Start from a known valid
   // pair so an unfinished or invalid local draft never reaches the renderer.
@@ -128,6 +142,8 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
     });
     material.onBeforeCompile=program=>{program.vertexShader=skinVertex(program.vertexShader)};
     materialRef.current = material;
+    const screen=createFramePass(material.uniforms);
+    frameRef.current=screen;
     const controls = new OrbitControls(camera,renderer.domElement);
     controls.enableDamping = true;
     controls.minDistance = 1.1;
@@ -160,10 +176,13 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
       material.uniforms.uParam.value = s.param;
       material.uniforms.uColorA.value.set(s.colorA);
       material.uniforms.uColorB.value.set(s.colorB);
-      controls.autoRotate = s.spin && s.playing;
-      controls.update(dt);
-      floor.visible = s.grid;
-      renderer.render(scene,camera);
+      controls.enabled=s.template!==GAME_FRAME.id;
+      if(controls.enabled){
+        controls.autoRotate = s.spin && s.playing;
+        controls.update(dt);
+        floor.visible = s.grid;
+        renderer.render(scene,camera);
+      }else screen.render(renderer);
       host.dataset.time = material.uniforms.uTime.value.toFixed(3);
       if (clock.current) clock.current.value = material.uniforms.uTime.value.toFixed(2)+' s';
       host.dataset.ready = '1';
@@ -175,6 +194,8 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
       observer.disconnect();
       controls.dispose();
       floor.dispose();
+      screen.dispose();
+      frameRef.current=undefined;
       material.dispose();
       renderer.dispose();
       holderRef.current = null;
@@ -184,39 +205,41 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
     };
   },[]);
 
+  const frame=useShaderFrame(onFrame,projectId,game,frameRef,()=>choose(GAME_FRAME));
   useEffect(() => {
-    const gl = glRef.current, material = materialRef.current;
+    const gl = glRef.current, material = onFrame?frameRef.current?.material:materialRef.current;
     if (!gl || !material) return;
     const timer = window.setTimeout(() => {
       const issues = validateProgram(gl,vertex,fragment,true);
       if (!issues.some(i=>i.blocking)) {
         for(const c of shaderControls(vertex,fragment,live.current.bindings)){
+          if(onFrame&&c.name==='uGame')continue;
           material.uniforms[c.name]={value:c.kind==='texture'?null:c.kind==='color'?new THREE.Color(c.value):c.value};
         }
         material.vertexShader = vertex;
         material.fragmentShader = fragment;
         material.needsUpdate = true;
       }
-      setChecked({vertex,fragment,issues,lints:[...lintShader('vertex',vertex),...lintShader('fragment',fragment)]});
+      setChecked({template:tpl,vertex,fragment,issues,lints:[...lintShader('vertex',vertex),...lintShader('fragment',fragment)]});
     },175);
     return () => window.clearTimeout(timer);
-  },[vertex,fragment]);
+  },[vertex,fragment,onFrame,tpl]);
 
-  const valid=checked?.vertex===vertex&&checked.fragment===fragment&&!checked.issues.some(i=>i.blocking);
+  const valid=checked?.template===tpl&&checked.vertex===vertex&&checked.fragment===fragment&&!checked.issues.some(i=>i.blocking);
   useEffect(()=>{
-    const material=materialRef.current;
+    const material=onFrame?frameRef.current?.material:materialRef.current;
     if(!material||!valid)return;
     for(const c of controls){
       if(c.kind==='float')material.uniforms[c.name].value=c.value;
       if(c.kind==='color')material.uniforms[c.name].value.set(c.value);
     }
-  },[controls,valid]);
+  },[controls,valid,onFrame]);
 
   // Texture loading is independent of slider changes. Use only indexed project
   // files and close decoded bitmaps when a preset, project or binding changes.
   const textureKey=JSON.stringify(controls.filter(c=>c.kind==='texture'&&c.value).map(c=>[c.name,c.value]));
   useEffect(()=>{
-    const material=materialRef.current;
+    const material=onFrame?frameRef.current?.material:materialRef.current;
     if(!material||!valid)return;
     let closed=false;
     const textures:THREE.Texture[]=[];
@@ -242,7 +265,7 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
       for(const t of textures){t.dispose();(t.image as ImageBitmap).close()}
       for(const [key] of JSON.parse(textureKey) as [string,string][])if(material.uniforms[key])material.uniforms[key].value=null;
     };
-  },[projectId,images,textureKey,valid,checked]);
+  },[projectId,images,textureKey,valid,checked,onFrame]);
 
   // The object the shader is drawn on. Everything here is rebuilt when the
   // mesh changes; the material itself is shared, so the shader survives.
@@ -252,6 +275,7 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
     const host = hostRef.current;
     if (!holder || !material || !host) return;
     setLoaded(undefined);setModelError('');
+    if(onFrame){host.dataset.mesh='game-frame';return}
     if(model){
       if(!available||projectId===null){setModelError('Choose a GLB available in this project.');return}
       let closed=false;
@@ -328,7 +352,7 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
       for (const g of geometry) g.dispose();
       for (const m of replaced) m.dispose();
     };
-  }, [mesh,projectId,model,available]);
+  }, [mesh,projectId,model,available,onFrame]);
   useEffect(()=>{loaded?.select(original?null:slot)},[loaded,original,slot]);
   useEffect(()=>{loaded?.play(clip,materialRef.current?.uniforms.uTime.value??0)},[loaded,clip]);
 
@@ -426,7 +450,7 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
     modelRef.current?.mixer.setTime(0);
   }
 
-  const pending = checked?.vertex !== vertex || checked?.fragment !== fragment;
+  const pending = checked?.template!==tpl || checked.vertex !== vertex || checked.fragment !== fragment;
   const issues = pending ? [] : checked.issues;
   const lints = pending ? [] : checked.lints;
   const blocking = issues.filter(i=>i.blocking).length;
@@ -463,6 +487,9 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
     <div
       className={'shpv shader-lab'+(showCode?'':' focus-preview')}
       data-template={tpl}
+      data-game-frame={onFrame?frame.state:undefined}
+      data-game-live={frame.unity.active?'true':undefined}
+      data-original={onFrame&&frame.before?'true':undefined}
       data-stage={stage}
       data-mesh={mesh}
       data-compiled={pending?'pending':compiled?'1':'0'}
@@ -474,6 +501,12 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
         <h2><Icon d="M4 7l8-4 8 4-8 4zM4 12l8 4 8-4M4 17l8 4 8-4" size={21}/>Shader lab</h2>
         <input aria-label="Shader name" maxLength={80} value={name} placeholder="Name this shader" onChange={e=>patch({name:e.target.value})}/>
         <span className={warning?'warning':''} role="status">{warning||'Local draft'}</span>
+        <button className="btn shader-game" disabled={saving} aria-pressed={onFrame} onClick={()=>choose(onFrame?previousMesh.current??lastMeshTemplate(key):GAME_FRAME)}
+          title={onFrame?'Return to the last material and mesh':'Edit a full-screen shader on your latest game capture'}>
+          <Icon d={onFrame?'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10':'M3 4h18v14H3zM7 21h10M12 18v3M7 11h4M9 9v4M15 10h.01M17 12h.01'}/>
+          {onFrame?'Back to mesh':'My game'}
+        </button>
+        {frame.unity.controls}
         <button className="btn" aria-pressed={showCode} onClick={()=>setShowCode(!showCode)}>
           <Icon d="M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/>{showCode?'Hide code':'Show code'}
         </button>
@@ -518,16 +551,19 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
       </section>
 
       <section className="shader-monitor" aria-label="Shader preview">
-        <div className="shader-camera">
+        {onFrame?frame.camera:<div className="shader-camera">
           <button aria-pressed={grid} onClick={()=>patch({grid:!grid})}><Icon d="M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18"/>Grid</button>
           <button aria-pressed={spin} onClick={()=>patch({spin:!spin})}><Icon d="M16 7c10 2 6 10-4 10S-2 9 8 7M5 4l4 3-4 3M12 2v20"/>Orbit</button>
           <button title="Reset camera" onClick={()=>resetCamera.current()}><Icon d="M3 9V4h5M21 9V4h-5M21 15v5h-5M3 15v5h5M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0"/>Recenter</button>
+        </div>}
+        <div className="shader-screen">
+          <div className="shpvstage" ref={hostRef}>{onFrame&&frame.empty}</div>
+          {frame.unity.surface}
         </div>
-        <div className="shpvstage" ref={hostRef}/>
         {failed&&<div className="view3dfail">{failed}</div>}
         {!!blocking&&<button className="shader-error" onClick={()=>setShowCode(true)}>Compilation failed · Showing last valid shader</button>}
         <div className="shader-clock">
-          <button title={playing?'Pause':'Play'} aria-label={playing?'Pause':'Play'} onClick={()=>patch({playing:!playing})}>
+          <button title={playing?'Pause shader time':'Play shader time'} aria-label={playing?'Pause':'Play'} onClick={()=>patch({playing:!playing})}>
             <Icon d={playing?'M8 5v14M16 5v14':'M6 4l13 8-13 8z'} size={18}/>
           </button>
           <button title="Restart animation" aria-label="Restart animation" onClick={restart}><Icon d={ICONS.refresh}/></button>
@@ -540,15 +576,12 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
 
       <aside className="shpvside">
         <div className="shader-tools">
-          <span className="flabel">Presets</span>
+          {onFrame?<>{frame.source}<p>{template.note}</p></>:<>
+          <span className="flabel">Material presets</span>
           <div className="tpllist">
             {SHADER_TEMPLATES.map(t=>(
               <button key={t.id} data-id={t.id} className={'tplbtn'+(t.id===tpl?' on':'')}
-                aria-pressed={t.id===tpl} disabled={saving} onClick={()=>{
-                  if(t.id===tpl)return;
-                  patch(scratch.current.get(t.id)??loadShader(key,initial,t).draft);
-                  restart();
-                }}>
+                aria-pressed={t.id===tpl} disabled={saving} onClick={()=>choose(t)}>
                 <i aria-hidden="true"/>{t.title}
               </button>
             ))}
@@ -557,7 +590,7 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
 
           <Segmented label="Preview mesh" value={model?'project':mesh} options={meshOptions} onPick={v=>patch({mesh:v as MeshKind,model:undefined,slot:undefined,clip:undefined})}/>
           {(projectId!==null||model)&&<div className="shader-model">
-            <label>Project model<select value={model??''} disabled={!models.length&&!model}
+            <label>Game model<select value={model??''} disabled={!models.length&&!model}
               onChange={e=>patch({model:e.target.value||undefined,slot:0,clip:0})}>
               <option value="">{models.length?'Use sample mesh':'No indexed GLBs'}</option>
               {model&&!available&&<option value={model}>Missing · {model}</option>}
@@ -575,6 +608,7 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
               <button className="btn" aria-pressed={original} onClick={()=>setOriginal(!original)}>{original?'Show shader':'Show original material'}</button>
             </>)}
           </div>}
+          </>}
 
           <div className="shader-parameters">
             <span className="flabel">Uniforms</span>
@@ -588,7 +622,7 @@ export function ShaderPreview({projectId,projectName,game,storageKey,initial,onS
               </button>
               <label>uColorB<input type="color" value={colorB} onChange={e=>patch({colorB:e.target.value})}/></label>
             </div>
-            <small>uTime runs in seconds. uResolution tracks the canvas in pixels.</small>
+            <small>uTime runs in seconds. uResolution tracks the {onFrame?'displayed frame':'canvas'} in pixels.</small>
             {controls.map(c=><label className="shader-custom" key={c.name}>{c.name}
               {c.kind==='float'?<><output>{Number(c.value.toPrecision(5))}</output>
                 <input aria-label={c.name} type="range" min={c.min} max={c.max} step={c.step} value={c.value}

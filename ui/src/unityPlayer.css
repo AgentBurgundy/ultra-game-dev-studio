@@ -1,0 +1,49 @@
+.deck-btn.unity-embed-launch {background:#193933;color:#a9f3de;border-color:#366e61;gap:6px}
+.deck-btn.unity-embed-launch:hover:not(:disabled) {background:#235447}
+.studio .side .project-actions[data-unity=true] {gap:4px}
+.studio .side .project-actions[data-unity=true] .play-build {gap:4px;padding-inline:4px;white-space:nowrap}
+.studio .side .project-actions[data-unity=true] :is(.unity-external,.open-folder) {width:30px;flex:none;padding:0}
+.studio[data-sidebar=rail] .side .project-actions[data-unity=true] {flex-direction:column}
+.studio[data-sidebar=rail] .side .project-actions[data-unity=true] .deck-btn {width:100%;flex:none}
+
+.unity-player {
+  width:calc(100vw - 48px);height:calc(100vh - 48px);max-width:none;max-height:none;
+  margin:auto;padding:0;border:1px solid #524968;border-radius:16px;overflow:hidden;
+  background:#1c192c;color:#f6f4ff;box-shadow:0 28px 100px #000b;
+  font:13px/1.4 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;
+}
+.unity-player[open] {display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.unity-player::backdrop {background:#080710cf;backdrop-filter:blur(6px)}
+.unity-player header,.unity-player footer {display:flex;align-items:center;gap:12px;padding:12px 16px;min-width:0}
+.unity-player header {border-bottom:1px solid #413b55;background:linear-gradient(115deg,#29213f,#1b192c)}
+.unity-player-mark {display:grid;place-items:center;width:34px;height:34px;background:#42365f;color:#deceff;border-radius:9px;flex:none}
+.unity-player header strong,.unity-player footer span:last-child {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.unity-player header strong {font-size:15px;letter-spacing:-.2px}
+.unity-player-state {display:flex;align-items:center;gap:7px;color:#cfc6e4;margin-right:auto;font-size:12px;flex:none}
+.unity-player-state:before {content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.unity-player[data-state=playing] .unity-player-state {color:#81eac6}
+.unity-player[data-state=error] .unity-player-state {color:#ffbca6}
+.unity-player .deck-btn {height:33px;padding:0 12px;font-size:12px;flex:none;gap:6px}
+.unity-player .unity-player-stop {background:#462934;border-color:#7a4253;color:#ffcbca}
+.unity-player .unity-player-stop:hover:not(:disabled) {background:#653747;border-color:#cc6e86}
+.unity-player-screen {min-width:0;min-height:0;background:#090913;display:grid;place-items:center;overflow:hidden}
+.unity-player-message {
+  display:grid;justify-items:center;gap:14px;padding:28px;text-align:center;
+  font-size:17px;max-width:560px;max-height:100%;overflow:auto
+}
+.unity-player-message p {font-size:14px;line-height:1.6;color:#d6cfe6;margin:0;overflow-wrap:anywhere}
+.unity-player-message i {
+  width:28px;height:28px;border:3px solid #382c53;border-top-color:#bd9aff;
+  border-radius:50%;animation:unity-opening 1s linear infinite
+}
+@keyframes unity-opening {to {transform:rotate(1turn)}}
+@media (prefers-reduced-motion:reduce){.unity-player-message i{animation:none}}
+.unity-player footer {border-top:1px solid #39334a;color:#bcb3d3;padding-block:9px;font-size:12px;white-space:nowrap}
+.unity-player footer span:nth-child(2) {font-variant-numeric:tabular-nums}
+.unity-player footer span:last-child {margin-left:auto}
+@media(max-width:720px){
+  .unity-player {width:calc(100vw - 16px);height:calc(100vh - 16px)}
+  .unity-player .unity-player-mark,.unity-player .unity-player-state,.unity-player footer span:nth-child(2):not(:last-child){display:none}
+  .unity-player header {padding:8px;gap:6px}
+  .unity-player header strong {margin-right:auto}
+}

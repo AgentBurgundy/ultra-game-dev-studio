@@ -9,12 +9,8 @@ export const roomTask=(slot:number)=>slot===roomSlot||slot===roomReviewSlot;
 export type PlayerTarget={path:string;kind:string;build_id?:string;archive?:string};
 export type FirstPlayable={reviewId?:number;player?:PlayerTarget;approved?:'creator'|'playtest'};
 
-export function roomEligible(requested:boolean,engine:string,fullGame:boolean){
-  return requested&&fullGame&&['Unreal','Unity','Unity Web','three.js','Browser','Auto'].includes(engine);
-}
-
-export const roomPlanning='Studio will first build and playtest one room with temporary art, then pause for the creator. Plan the full game once. Give gameplay and integration sufficient files for a runnable entry and export at the project root. Keep the core mechanic independent of production art. Name a consequential choice in the shared moment.';
-
+// Legacy runs may still have real jobs and reviews attached to these slots.
+// New builds use the ordinary assignment list from the start.
 export function roomSteps(items:Assignment[],room?:FirstPlayable):Assignment[]{
   if(!room||room.approved||!items.length||!items.some(t=>t.role==='code'&&!t.prepareAssets))return items;
   if(items.some(t=>t.role==='shaders'||t.role==='post-process')&&

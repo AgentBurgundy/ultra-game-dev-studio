@@ -1,4 +1,5 @@
 import {assetOrder,assetRequest,assetRole,checkInstall,installBrief} from './assetInstall';
+import {teamPlanning,teamWorker} from './collab/jobs.ts';
 import {customAgentsChanged,customBrief,customIdentity,resolveCustomAgent} from './customAgents.ts';
 import {checkCustomPlan,withCustomRoster} from './customPlanning';
 import {motionBrief,motionForBuild,motionPath,type MotionCopy} from './motionLibraryData';
@@ -28,7 +29,7 @@ import {hudModule,retryBrief,type ModuleEdit} from './hudRecovery';
 import {unrealOutputs,unrealSourceIssue,unrealSourceWork} from './unrealDelivery';
 import {insertPreparation,preparationFor,preparationSlot,stagedFiles,stagingEvidence,declaredContent,requiredContent,type Preparation} from './unrealPreparation';
 import {cancelAndWait,exactRevision,revisionChecks,revisionGoal,revisionTargets} from './buildRevision';
-import {roomEligible,roomPlan,roomPlanning,roomReview,roomReviewSlot,roomSchedule,roomSlot,roomSteps,roomTask,type FirstPlayable} from './firstPlayable';
+import {roomPlan,roomReview,roomReviewSlot,roomSchedule,roomSlot,roomSteps,roomTask,type FirstPlayable} from './firstPlayable';
 import {amendmentChecks,blockedForEdits,mergeInputs,previewEdit,revisedTasks,reviseText,specialistPlan,type EditState,type PendingEdit,type PlanEdit} from './planEdits';
 import {worldOrder} from './world/request';
 import {planningBoundary,shorten,shortenRequest} from './briefContext';
@@ -266,13 +267,13 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     }
     return runs.get(job.id)!;
   };
-  const latest=board.rows.find(j=>j.spec.role==='orchestrator'&&j.status==='review'&&get(j).project===pid);
-  const pending=board.rows.find(j=>j.spec.role==='orchestrator'&&get(j).review==='pending'&&!get(j).complete);
+  const latest=board.rows.find(j=>j.spec.role==='orchestrator'&&!teamPlanning(j)&&j.status==='review'&&get(j).project===pid);
+  const pending=board.rows.find(j=>j.spec.role==='orchestrator'&&!teamPlanning(j)&&get(j).review==='pending'&&!get(j).complete);
   // An intervening playtest does not replace the production milestone.
   // A completed milestone must never send "continue" back to an obsolete one.
   function milestone(rows:Job[]){
     return rows.find(j=>{
-      if(j.spec.project_id!==pid||j.spec.role!=='orchestrator'||j.status!=='review')return false;
+      if(j.spec.project_id!==pid||j.spec.role!=='orchestrator'||teamPlanning(j)||j.status!=='review')return false;
       const run=get(j);
       return !run.testOnly&&steps(j,run).some(t=>t.role!=='review');
     });
@@ -438,7 +439,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     if(run.active||run.changing||run.stopped||run.planOnly||run.review||run.deciding||run.complete&&!run.references.length||run.firstPlayable&&!run.firstPlayable.approved)return;
     const sheet=steps(latest,run).find(t=>t.role==='concept');
     if(!sheet)return;
-    const artist=board.rows.find(j=>j.id>latest.id&&j.spec.role==='concept'&&j.spec.scope===sheet.scope);
+    const artist=board.rows.find(j=>j.id>latest.id&&!teamWorker(j)&&j.spec.role==='concept'&&j.spec.scope===sheet.scope);
     if(!artist||isActive(artist)||artist.tree&&!artist.applied)return;
     let live=true;
     void checkConcept(project.id,index,sheet).then(files=>{
@@ -697,6 +698,9 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const requested=new Set<number>();
     const recovery=new Map<number,string>();
     const attempted=new Set<number>();
+    // Only new integration work from this run can earn a single export repair.
+    // Never re-dispatch a saved job, a manual retry or a test-only request.
+    const freshExports=new Set<number>();
     const checkoutHolds=new Map<number,string>();
     let checkedVersion=run.editVersion;
     let detailsChecked=false;
@@ -932,8 +936,22 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
             const problem=unityProblem(index,engine,target)||target?.stale_reason||(run.clips&&target&&animators.length?
               animationBuildProblem(index.entries,animators,target,parent.started):
               run.install&&(!target?.assets_at||target.assets_at<parent.started)?'The Unity player data predates this asset or is missing. Rebuild the game with the new asset.':undefined);
-            if(problem)rejectOutput(child.id,problem);
-            else if(target){
+            if(problem){
+              const step=items[slot];
+              const canExport=!step.scope.trim()||step.scope.split(',').some(path=>{
+                const folder=path.trim().replace(/\\/g,'/').replace(/\/+$/,'');
+                return folder==='Builds'||(engine==='Unity Web'?folder==='Builds/Web':
+                  /^Builds\/(StudioReplay|Windows|Win64|Mac|macOS|Linux)$/.test(folder));
+              });
+              rejectOutput(child.id,problem+(canExport?'':' Ask the Director to include Builds in the integration assignment.'));
+              // The host inspected the export independently. Re-enter the ordinary
+              // scheduler so file locks, budget checks and approval policy still run.
+              if(freshExports.delete(child.id)&&canExport&&!child.tree&&child.spec.scope===step.scope&&
+                 !run.stopped&&!run.changing&&run.editVersion===editVersion&&!run.editInbox?.length&&
+                 unityRootReady(index)&&entryPoints(index,engine).length){
+                corrections.set(step.slot,{job:child,reason:problem,continuing:true});
+              }
+            }else if(target){
               if(run.stopped||run.changing)return;
               run.entry=target.path;
               if(target.build_id){run.player=target;await save(run,parent)}
@@ -1130,10 +1148,13 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
             if(target.build_id){
               run.player=target;
               spec.qa.buildId=target.build_id;
-              spec.prompt+='\nLaunch this exact export. Record its relative path in both Build and Launch.';
+              spec.prompt+=engine==='Unity'?
+                '\nUse Studio’s background replay for this exact export. Only record the path in Build and Launch if Studio confirmed the replay. Never open a game window.':
+                '\nTest this exact export in a headless browser only. Record its relative path in both Build and Launch.';
             }
             if(step.slot===roomReviewSlot)spec.prompt+='\nPlay only the first room at '+JSON.stringify(target.path)+'. State this exact relative path in Build.';
             const newer=newerGameplay(index.entries,target);
+            if(engine==='Unity'&&target.build_id&&!newer)spec.qa.backgroundReplay=true;
             if(newer)spec.prompt+='\nStudio found newer Unity source: '+JSON.stringify(newer.path)+'. This build cannot establish a pass for the current source. Report UNTESTED for the update. Identify what was actually playable.';
             spec.prompt+='\nPlayer timestamps (Unix seconds): data '+(target.assets_at??'unknown')+', gameplay '+(target.code_at??'unknown')+'. Compare shipped code and data to the relevant source and clips. If this player is outdated, report UNTESTED for the update. Timestamps alone cannot prove playback.';
           }else{
@@ -1177,6 +1198,8 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
           throw error;
         }
         if(delivery)run.deliveries={...run.deliveries,[child.id]:delivery};
+        if(delivery&&step.integration&&step.role==='code'&&unityEngine(engine)&&!room&&!run.testOnly&&
+           !correction&&!resumeBrief&&!earlier&&!run.revisions?.[step.slot])freshExports.add(child.id);
         if(resumeBrief){
           attempted.add(step.slot);
           if(step.role==='rigging')run.rigChecks={...run.rigChecks,[child.id]:earlier};
@@ -1202,13 +1225,18 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
   }
   function checkBuildTarget(plan:Job,agent:string){
     if(!project||project.id!==plan.spec.project_id||agent==='imported')throw Error('Choose a built-in Director provider for this project.');
-    const choice=buildEngine(localStorage.getItem('engine-'+project.id)||'Auto',getDetails(project.id).planning,index?.profile.engine);
+    const selected=localStorage.getItem('engine-'+project.id)||'Auto';
+    const planning=getDetails(project.id).planning;
+    const choice=buildEngine(selected,planning,index?.profile.engine);
     if(plan.status==='review'){
       const items=steps(plan,get(plan));
       const engine=planEngine(plan,items,detected);
       const issue=layoutIssue(engine,items);
       if(issue)throw Error(issue);
-      if((unityEngine(choice)||unityEngine(engine)||choice==='Unreal'||engine==='Unreal')&&choice!=='Auto'&&engine!=='Auto'&&engine!==choice)
+      // Unity project markers do not identify the chosen export platform.
+      // Respect a saved Web target unless a different target was explicitly set.
+      const webProject=selected==='Auto'&&!planning?.release&&choice==='Unity'&&engine==='Unity Web';
+      if(!webProject&&(unityEngine(choice)||unityEngine(engine)||choice==='Unreal'||engine==='Unreal')&&choice!=='Auto'&&engine!=='Auto'&&engine!==choice)
         throw Error('The saved plan uses '+engine+'. Ask the Director for a new build with '+choice+'.');
     }
     return project;
@@ -1302,7 +1330,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     begin(plan,{assets},agent,model);
     return plan.id;
   }
-  async function request(mode:Intent,input:string,lines:Line[],notes:string,title:string,engine:string,agent:string,model:string|null,files:File[]=[],provided:string[]=[],recoveryPlanId?:number,directorDirection?:string,baselineId?:number,roomFirst=false,packIds?:string[]){
+  async function request(mode:Intent,input:string,lines:Line[],notes:string,title:string,engine:string,agent:string,model:string|null,files:File[]=[],provided:string[]=[],recoveryPlanId?:number,directorDirection?:string,baselineId?:number,packIds?:string[]){
     if(!project)throw Error('Choose a game folder first.');
     if(files.length&&mode==='resume')throw Error('Start a new build to use new files.');
     const install=mode==='build'?assetOrder(input):undefined;
@@ -1401,7 +1429,6 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const ui=producing&&!iteration&&playableBuild(briefRequest);
     const preferences=getDetails(project.id);
     const displayProfile=producing&&!install&&!clips&&(ui||preferences.settingsOnUpdate)?preferences.displayProfile??'desktop':undefined;
-    const firstPlayable=roomEligible(roomFirst,engine,producing&&!install&&!existing&&!replacement&&!cinematics&&!clips)?{}:undefined;
     const supplied=mode==='test'||install&&install.source!=='Create'?[]:provided;
     let references=supplied;
     if(replacement&&!supplied.length){
@@ -1417,7 +1444,6 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const constraints=mode==='test'?['Return only a single read-only review task. No implementation or production work.']:install?[
       installBrief(install),artwork?'Start with a separate concept reference for the requested asset.':'Use the supplied assets. Skip concept generation.',
     ]:[
-      firstPlayable&&roomPlanning,
       world?'The workshop has already scheduled routes, model bindings, generation, decoration, rendering, integration and a playtest. Use the supplied seed and models. Plan only this level.':iterationGuide(iteration),
       packIds?starterBrief(packIds):!source&&(clips?clipBoundary:reuseActors&&actorBoundary),
       clips&&!clips.assetsOnly&&motionPlan,
@@ -1461,7 +1487,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const job=await board.launch({role:'orchestrator',inputs,scope:'',project_id:project.id,agent:pick.agent,model:pick.model,engine,effort:roleOf('orchestrator').effort,goal,prompt});
     const nativeReview=mode==='test'&&managedEngine(engine)?shortenRequest(input,9500):undefined;
     const motionOrigin=source?{pack:source.pack.id,clips:source.clips}:undefined;
-    begin(job,{starterIds:packIds,motionOrigin,marked,deliveryAware:producing,plannedProfile:preferences.displayProfile??'desktop',settingsOnUpdate:preferences.settingsOnUpdate,displayProfile,firstPlayable,baselineId:baseline?.id,directorDirection,world,install,iteration,reuseActors,clips,cinematics,references,approvedReferences:references!==supplied,artFirst:artwork,assets,ui,post,staff:install||world?undefined:staffFor(undefined,input),pixelHud:!install&&style.pixelHud,allowSprites:!!install||style.sprites,testOnly:mode==='test',planOnly:mode==='plan',nativeReview},agent,model);
+    begin(job,{starterIds:packIds,motionOrigin,marked,deliveryAware:producing,plannedProfile:preferences.displayProfile??'desktop',settingsOnUpdate:preferences.settingsOnUpdate,displayProfile,baselineId:baseline?.id,directorDirection,world,install,iteration,reuseActors,clips,cinematics,references,approvedReferences:references!==supplied,artFirst:artwork,assets,ui,post,staff:install||world?undefined:staffFor(undefined,input),pixelHud:!install&&style.pixelHud,allowSprites:!!install||style.sprites,testOnly:mode==='test',planOnly:mode==='plan',nativeReview},agent,model);
     return job.id;
   }
   const working=(ids:number[])=>Array.from(runs.values()).some(r=>ids.includes(r.project)&&(r.active||r.changing));

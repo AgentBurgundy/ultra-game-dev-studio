@@ -2,7 +2,7 @@ import {QualityReview} from './QualityReview';
 import {customIdentity} from './customAgents.ts';
 import {BuildCheckpoint} from './BuildCheckpoint';
 import {buildRoute} from './buildRoute';
-import {WorkerApprovalButton} from './WorkerApprovals';
+import {RoutineApproval,WorkerApprovalButton} from './WorkerApprovals';
 import {layoutIssue,planEngine,recoveryDraft} from './buildReadiness';
 import {finalReport} from './briefContext';
 import {reviewFacts} from './quality';
@@ -254,6 +254,7 @@ function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps
      {canStop&&<button className="deck-btn stop-build" title="Stop this build and keep files already written" onClick={()=>void change(()=>builds.stop(run))} disabled={busy}>Cancel build</button>}
    </div>
    {notice&&<p className="build-note" role="status">{notice}</p>}
+   {(run.active||planning)&&!run.stopped&&<RoutineApproval/>}
    {run.fileUndoIssue&&<p className="build-note">{run.fileUndoIssue}</p>}
    {run.fileUndo&&<BuildCheckpoint key={run.fileUndo.stamp} snapshot={run.fileUndo} projectId={job.spec.project_id} planId={job.id}
      disabled={!!(busy||live||builds.active||otherBuild)} refresh={()=>void board.refresh()}/>}

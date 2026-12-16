@@ -39,6 +39,10 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: ui/package-lock.json
+      - name: Check public Cloud and Teams release inputs
+        run: node scripts/check-public-cloud.mjs
+      - name: Test the public release guard with disposable fixtures
+        run: node --test harness/public-cloud.test.mjs
       - name: Install WebKitGTK and headless display
         if: runner.os == 'Linux'
         run: |
@@ -64,11 +68,15 @@ jobs:
       - run: npm ci --prefix ui
       - run: node ui/node_modules/typescript/bin/tsc --noEmit -p ui/tsconfig.json
       - run: node --experimental-strip-types --test harness/director.test.mjs
+      - name: Check paid access and the AWS deployment template offline
+        run: node --test cloud/aws/service.test.cjs cloud/aws/template.test.cjs
       - run: node --experimental-strip-types scripts/check-prompts.mjs
       - name: Check the generated prompt library
         if: runner.os == 'Linux'
         run: node --experimental-strip-types scripts/export-prompts.mjs --check
       - run: npm --prefix ui run build
+      - name: Check desktop assets before embedding them
+        run: node scripts/check-public-cloud.mjs --desktop
       - name: Test the native host
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Check Ollama discovery against a loopback server

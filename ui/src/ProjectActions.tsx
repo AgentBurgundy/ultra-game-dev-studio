@@ -12,6 +12,7 @@ function subscribe(f:()=>void){
 import {cancelPackage,chooseArchive,packageGame,packageState,preferredArchive,watchPackages,type PackageTarget as Target} from './unrealPackage';
 import {PlayerSmoke} from './PlayerSmoke';
 import {TesterPackage} from './TesterPackage';
+import {UnityPlayer,canEmbedUnity} from './UnityPlayer';
 import './playerPackages.css';
 export function ProjectActions({project,revision,report,detected,ask}:{project:Project;revision:number;detected:string;report:(s:string)=>void;ask:(draft:string)=>void}){
   const [target,setTarget]=useState<Target|null>(null);
@@ -24,6 +25,7 @@ export function ProjectActions({project,revision,report,detected,ask}:{project:P
   const progress=useSyncExternalStore(watchPackages,()=>packageState(projectId));
   const archive=useSyncExternalStore(watchPackages,()=>preferredArchive(projectId));
   const unreal=engine==='Unreal';
+  const embedded=engine==='Unity'&&canEmbedUnity(target);
   const [result,setResult]=useState('');
   const editor=target?.kind==='Unity project'?'Unity':target?.kind==='Unreal project'?'Unreal':'';
   const caption=scanning?'Checking build…':failed?'Retry check':!target?'Find build':editor?'Open in '+editor:engine==='Unity'?'Play Unity':engine==='Unity Web'?'Play Unity Web':unreal&&archive?'Play selected':'Play latest';
@@ -64,10 +66,14 @@ export function ProjectActions({project,revision,report,detected,ask}:{project:P
     finally{setBusy(false)}
   }
   return <div className="launcher" data-ready={!!target}>
-    <div className="project-actions">
+    <div className="project-actions" data-unity={embedded}>
+    {target&&embedded&&<UnityPlayer projectId={projectId} target={target} className="play-build" disabled={busy||scanning||!!progress}/>}
+    {embedded?<button type="button" className="deck-btn unity-external" aria-label="Play Unity in a separate window"
+      title={'Play Unity in a separate window · '+target?.path} disabled={busy||scanning||!!progress} onClick={play}>
+      <Icon d="M14 3h7v7M21 3L11 13M10 5H4v15h15v-6" size={16}/></button>:
     <button className="deck-btn play-build" title={editor?'Open the source project with its matching '+editor+' Editor. No native player is available.':target?target.kind+' · '+target.path:'Check for a playable build'} disabled={busy||scanning||!!progress} onClick={play}>
       <Icon d={target?'M6 4l13 8-13 8z':ICONS.refresh} size={15}/><span>{busy?target?'Opening…':'Checking…':caption}</span>
-    </button>
+    </button>}
     <button className="deck-btn open-folder" aria-label="Open game folder" title={'Open folder · '+project.path}
       onClick={()=>call('open_game_folder',{projectId}).catch(e=>report(String(e)))}><Icon d={ICONS.folder} size={16}/></button>
     </div>

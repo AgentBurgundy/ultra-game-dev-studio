@@ -11,8 +11,8 @@ import {loadDraft,saveDraft} from './directorAction';
 import {moveIdea} from './gameIdeas';
 import {blockedReason,jobLabel,stepName,taskSummary} from './workflow';
 import {hudModule} from './hudRecovery';
-import {nativeStudioTurn,repairInstructions,roleNames,studioInstructions,studioMarker,studioPages,studioResponse,toolResult,
-  type Destination,type Inspection,type StudioRequest,type StudioTool} from './directorTools';
+import {roleNames,studioInstructions,studioMarker,studioPages,type Destination,type Inspection} from './directorTools';
+import {directorExchange} from './directorExchange';
 import {layoutIssue,migrationSource,planEngine} from './buildReadiness';
 import {sharedDesign,type PlanEdit} from './planEdits';
 import {readPinnedBaseline} from './reportPin';
@@ -27,7 +27,7 @@ import {motionCommand,searchMotion,type MotionCopy} from './motionLibraryData';
 import {starterEvidence,starterNames,starterSelection} from './starterLibrary';
 import {prototypeOrder} from './starterDraft';
 import {roleOf} from './specialists';
-import type {AgentStatus,ConnectInfo,Project,PromptOutcome} from './types';
+import type {AgentStatus,ConnectInfo,Project} from './types';
 
 type Thread={id:number; lines:Line[]; draft:string; provider:string; model:string};
 function load(id:number):Thread {
@@ -49,8 +49,8 @@ function load(id:number):Thread {
 // Only hand off a build on the project creation that was requested in this
 // session. Opening old history or a failed handoff cannot restart paid work.
 type Order='build'|'plan'|'resume'|'test';
-type Desktop={open:(page:Destination)=>void;create:()=>void};
-type QueuedOrder={request:string;order:Order;directorDirection?:string;roomFirst?:boolean;packIds?:string[]};
+type Desktop={open:(page:Destination,teamGoal?:string)=>void;create:()=>void};
+type QueuedOrder={request:string;order:Order;directorDirection?:string;packIds?:string[]};
 type DirectorInput={desktop?:Desktop;remoteText?:string;asset?:{text:string;files:File[]};queued?:QueuedOrder};
 type ConfirmAction={tool:'edit';roles:string[];edit:PlanEdit;expected:string;files:File[]}|
   {tool:'migrate'|'startDraft'|'starters';apply:()=>Promise<void>}|
@@ -96,7 +96,6 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
   const [storageError,setStorageError]=useState('');
   const [pending,setPending]=useState('');
   const [proposal,setProposal]=useState<Proposal>();
-  const [firstRoom,setFirstRoom]=useState<number>();
   const [operation,setOperation]=useState('');
   const turn=useRef(0);
   // Keep drafts in memory, isolated by project. Persist only project paths
@@ -255,7 +254,6 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     const typed=asset?.text||queued?.request||remoteText||thread.draft.trim();
     const outgoing=asset?.files??files;
     const baselineId=project&&!queued&&!asset&&!remoteText?readPinnedBaseline(id):undefined;
-    const roomFirst=queued?.roomFirst??(designing&&!asset&&!remoteText&&firstRoom===id);
     const input=typed||(files.length?fileQuestion:'');
     if(!input||busy)return;
     setProposal(undefined);
@@ -297,7 +295,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     if(!selected||selected.auth==='signed out')return;
     async function dispatch(mode:Order,target:string,recovery?:number,directorDirection?:string,packIds?:string[]){
       if(!project){
-        queuedConcept={idea:id,pending:{request:input,order:mode,directorDirection,roomFirst,packIds}};
+        queuedConcept={idea:id,pending:{request:input,order:mode,directorDirection,packIds}};
         update({provider,draft:'',lines:[...lines,{who:'director',text:report('Choose a project folder so I can work on the game there. I’ll pick up this request when it’s created.'),queued:true}]});
         desktop?.create();
         return;
@@ -308,9 +306,8 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
         // A queued turn can itself mark the design pivot. Apply that boundary
         // before removing the current request from the planner's history.
         const history=currentConcept(lines).slice(0,-1);
-        const planId=await builds.request(mode,input,history,direction(context),context.title||project.name,target,provider,thread.model||null,inputs,provided,recovery,directorDirection,baselineId,roomFirst,packIds);
+        const planId=await builds.request(mode,input,history,direction(context),context.title||project.name,target,provider,thread.model||null,inputs,provided,recovery,directorDirection,baselineId,packIds);
         if(packIds)refresh?.();
-        if(roomFirst)setFirstRoom(undefined);
         showPlan(planId,packIds?'Using '+starterNames(packIds)+' from `Art/Prototype` for this build.':mode==='plan'?'Preparing a plan for review.':builds.pending?.id===planId?'Waiting for concept approval.':
           builds.active?.id===planId?'The team is already working on this build.':
           builds.paused?.id===planId?'Continuing the existing build.':'Coordinating the team.');
@@ -324,25 +321,17 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     const job=builds.board.rows.find(j=>j.id===builds.active?.id)??builds.pending??builds.paused??builds.lastBuild;
     const run=job&&builds.get(job);
     const release=job&&builds.holdPlan(job.id);
-    let off:(()=>void)|undefined,offTools:(()=>void)|undefined;
-    let raw='';
+    let answered=false;
     try{
       setError('');setPending(input);setPartial('');setThread(old=>({...old,draft:''}));
       setPhase(session?'thinking':'connecting');
-      let active=session;
-      if(!active){
-        active=await call<ConnectInfo>('director_connect',{projectId,agentId:provider,model:thread.model||null});
-        if(ticket!==turn.current)return;
-        setSession(active);
+      const live=()=>ticket===turn.current;
+      async function connect(){
+        setPhase('connecting');
+        const active=await call<ConnectInfo>('director_connect',{projectId,agentId:provider,model:thread.model||null});
+        if(live()){setSession(active);setPhase('thinking')}
+        return active;
       }
-      const sessionId=active.session_id;
-      off=await window.__TAURI__.event.listen('acp://update',({payload:p}:any)=>{
-        if(ticket!==turn.current||p.agentId!=='director'||p.projectId!==projectId||p.sessionId&&p.sessionId!==sessionId||p.kind!=='agent_message_chunk')return;
-        raw+=p.update?.content?.text??'';
-        setPartial(parseReply(raw).text);
-      });
-      if(ticket!==turn.current)return;
-      setPhase('thinking');
       const items=job&&run?builds.steps(job,run):[];
       const version=run?.editVersion??0;
       const priorEngine=job&&planEngine(job,items,index?.profile.engine||'Auto');
@@ -361,7 +350,8 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
           const child=builds.board.rows.find(j=>j.id===run.links[t.slot]);
           const state=t.role==='concept'&&run.review?(run.review==='pending'?'Review art':'Approved'):
             child?run.missing?.[child.id]||jobLabel(child):'Waiting';
-          const problem=child?.status==='review'&&blockedReason(child);
+          const problem=child&&(run.missing?.[child.id]||(child.status==='review'&&blockedReason(child))||
+            (['failed','interrupted'].includes(child.status)&&child.activity));
           const moduleFile=problem&&child&&hudModule(t,child,index);
           const prep=problem&&child&&t.role==='code'&&builds.preparationOffer(job,t.slot,child.id);
           return (i+1)+' '+stepName(t)+' ['+t.role+', slot '+t.slot+'] '+state+' · '+taskSummary(t)+(run.revisions?.[t.slot]?' · '+shorten(run.revisions[t.slot],360):'')+
@@ -376,11 +366,11 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
         'A returned report alone cannot establish a playable game. Inspect the latest build for launch evidence.',
       ].filter(Boolean).join('\n'):'';
       const envelope={project:projectId,plan:job?.id??0,turn:crypto.randomUUID(),version};
-      const text=[conversation(input,context,engine,session?[]:thread.lines,project?.name,undefined,noProseEnabled(id),
+      const initial=(native:boolean,fresh:boolean)=>[conversation(input,context,engine,fresh?thread.lines:[],project?.name,undefined,noProseEnabled(id),
         {sketch:designing,newConcept,tools:true}),project&&index?gameSummary(index,context.gameEntry):'',project&&index?gameLandmarks(index,engine,1050):'',status,
         provided.length?'The developer has pinned '+provided.length+' approved concept images. Use those in place of new concept generation.':'',
         project?withCustomRoster('',projectId,true):'',
-        studioInstructions(envelope,active.studio_tools)].filter(Boolean).join('\n\n');
+        studioInstructions(envelope,native)].filter(Boolean).join('\n\n');
       const attachments=await readFiles(files);
       if(ticket!==turn.current)return;
       const current=()=>ticket===turn.current&&(!project||builds.currentPlanId()===envelope.plan);
@@ -388,6 +378,10 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
         setOperation('Checking '+source+'…');
         const match=(s:string)=>s.toLowerCase().includes(query.toLowerCase());
         if(source==='starters')return starterEvidence(query);
+        if(source==='teams'&&project){
+          const {teamEvidence}=await import('./collab/workspace');
+          return teamEvidence(project.id,query);
+        }
         if(source==='blender')return call('blender_status',{});
         if(source==='prerequisites')return engine==='Auto'?{next:'Select the project engine to check its prerequisites.'}:
           call('engine_prerequisites',{projectId:projectId||null,engine});
@@ -398,64 +392,18 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
         return (await builds.board.refresh()||[]).filter(j=>j.spec.project_id===projectId&&match(j.id+' '+j.spec.role+' '+roleOf(j.spec.role).name))
           .slice(0,7).map(j=>[j.id,j.spec.role,jobLabel(j),shorten(checkHandoff(j),580)]);
       }
-      const native=active.studio_tools?nativeStudioTurn(envelope,current,inspect):undefined;
-      let deliveryFailed=false;
-      if(native){
-        offTools=await window.__TAURI__.event.listen('director-tool-request',async({payload:p}:{payload:StudioRequest})=>{
-          if(p.projectId!==projectId||p.sessionId!==sessionId)return;
-          let reply;
-          try{reply=await native.request(p.name,p.args)}
-          catch{reply={error:true,result:'Studio could not process this request.'}}
-          try{await call('director_tool_reply',{projectId,sessionId,requestId:p.requestId,...reply})}
-          catch{deliveryFailed=true}
-          if(ticket===turn.current)setOperation('');
-        });
-        if(ticket!==turn.current)return;
-      }
-      let prompt=text,result:PromptOutcome,tool:StudioTool|undefined;
-      let inspections=0,repair:string|undefined,originalAnswer='';
+      const answer=await directorExchange({session,connect,envelope,initial,attachments,inspect,live,current,
+        preview:setPartial,operation:setOperation,usage});
+      if(!answer||!live())return;
+      answered=true;
+      const {raw,result,repaired,tool}=answer;
       function rejected(reason:string){
-        const answer=parseReply(raw).text||originalAnswer;
-        const notice=reason+' No action was applied.';
-        if(!answer){setError(notice);if(!remoteText)draft(typed);return}
-        setFiles([]);
-        update({provider,draft:'',lines:[...lines,{who:'director',text:answer+'\n\n**Studio** · '+notice}]});
+        // Preserve the request and attachments so a failed operation never
+        // costs the developer their original brief or selected files.
+        setError(reason+' No action was applied.');
+        if(!remoteText)draft(typed);
       }
-      for(let pass=0;;pass++){
-        result=await call<PromptOutcome>('acp_prompt',{agentId:'director',text:prompt,projectId,sessionId,attachments:pass?[]:attachments});
-        if(ticket!==turn.current)return;
-        usage();
-        if(native){
-          const response=native.finish(result.stop_reason==='end_turn');
-          if(deliveryFailed)return rejected('Studio lost the connection to the Director.');
-          if(raw.includes(studioMarker))return rejected('The Director sent a text command outside its registered tools.');
-          if(response.issue)return rejected(response.issue);
-          tool=response.tool;
-          break;
-        }
-        if(result.stop_reason!=='end_turn'){tool=undefined;break}
-        const response=studioResponse(raw,envelope,repair);
-        if(response.issue)return rejected(response.issue);
-        if(response.repair!==undefined){
-          if(!current())return rejected('The plan changed during this turn.');
-          repair=response.repair;
-          originalAnswer=parseReply(raw).text;
-          setOperation('Checking the Director’s request…');
-          envelope.turn=crypto.randomUUID();
-          prompt=repairInstructions(envelope);
-          raw='';setPartial('');
-          continue;
-        }
-        tool=response.tool;
-        if(tool?.tool!=='inspect')break;
-        if(++inspections>2)return rejected('The Director reached the inspection limit.');
-        if(!current())return rejected('The plan changed during this turn.');
-        const evidence=await inspect(tool);
-        if(ticket!==turn.current)return;
-        envelope.turn=crypto.randomUUID();
-        prompt=toolResult(evidence,envelope);
-        raw='';setPartial('');
-      }
+      if(answer.issue)return rejected(answer.issue);
       if(tool){
         const reply=(text:string)=>{setFiles([]);update({provider,draft:'',lines:[...lines,{who:'director',text:report(text)}]})};
         const planId=job?.id??0;
@@ -471,7 +419,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
         if(tool.tool==='open'){
           const destination=tool.page;
           reply('Opened '+studioPages(!!project).find(p=>p.key===destination)!.label+'.');
-          desktop?.open(destination);return;
+          desktop?.open(destination,tool.teamGoal);return;
         }
         if(tool.tool==='engine'||tool.tool==='build'||tool.tool==='plan'||tool.tool==='resume'){
           const choice=tool;
@@ -570,14 +518,14 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
           if(ticket!==turn.current)return;
           if(!target||target.kind.endsWith(' project')){reply('I couldn’t find a playable export for this project.');return}
           setProposal({plan:planId,project:projectId,action:{tool:'play',path:target.path,engine}});
-          reply('Ready to launch **'+target.path+'**.');return;
+          reply('Open **'+target.path+'** in the foreground to play it yourself?');return;
         }
         if(tool.tool==='test')return await dispatch('test',engine);
       }
       const reply=parseReply(raw);
-      if(!reply.text&&repair!==undefined)return rejected('The Director did not return a usable answer.');
+      if(!reply.text&&repaired)return rejected('The Director did not return a usable answer.');
       if(!reply.text)throw Error('The provider returned no text ('+result.stop_reason+'). Retry or choose another provider.');
-      const conversationOnly=repair===undefined&&!raw.includes(studioMarker);
+      const conversationOnly=!repaired&&!raw.includes(studioMarker);
       reply.suggestions=conversationOnly?chatDetails(input,reply.suggestions,designing):undefined;
       if(conversationOnly&&result.stop_reason==='end_turn'&&(reply.suggestions||newConcept)){
         if(newConcept)lines[lines.length-1].newConcept=true;
@@ -589,14 +537,17 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       if(result.stop_reason!=='end_turn')setError('Reply interrupted ('+result.stop_reason+'). Ask the Director to continue.');
     } catch(e) {
       if(ticket!==turn.current)return;
-      setPhase('closing');setError(String(e));if(!remoteText)draft(typed);
+      const detail=String(e).replace(/^Error:\s*/,'');
+      setError(detail==='agent closed the connection'?'The provider disconnected mid-reply. Check your connection and resend the draft.':detail);
+      if(!remoteText)draft(typed);
+      // A failed local action does not break a healthy provider connection.
+      if(answered)return;
+      setPhase('closing');
       // Rebuild a failed session from completed turns on retry.
       try{await call('acp_disconnect',{agentId:'director'})}catch{ /* already closed */ }
       if(ticket===turn.current)setSession(null);
     } finally {
       if(release)release();
-      offTools?.();
-      off?.();
       if(ticket===turn.current){setOperation('');setPending('');setPhase('idle');setPartial('')}
     }
   }
@@ -670,7 +621,6 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
   const hasDraftFiles=Object.values(drafts).some(list=>list.length>0);
   const attachedIdeas=Object.keys(drafts).map(Number).filter(k=>k<=0&&drafts[k].length>0);
   return {composer,proposal,operation,confirmAction,dismissAction:()=>setProposal(undefined),dismissError:()=>setError(''),replacePlan,thread,files,setFiles,forgetFiles,hasDraftFiles,attachedIdeas,designing,
-    roomFirst:firstRoom===id,setRoomFirst:(enabled:boolean)=>setFirstRoom(enabled?id:undefined),
     provided,pin,isPinned,unpin,attach,transfer,cancelCreation,takeHandoff,provider,selected,available,session,phase,busy,partial,pending,error,storageError,draft,choose,send,startAsset,clear,disconnect,lost};
 }
 export type DirectorState=ReturnType<typeof useDirector>;

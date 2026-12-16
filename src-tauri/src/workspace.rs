@@ -4,6 +4,9 @@ use std::{io::Read,path::Path,collections::{HashMap,BTreeSet}};
 use rusqlite::OptionalExtension;
 use serde::Serialize;
 
+mod game_frames;
+pub use game_frames::latest_game_frame;
+
 pub fn kind(path:&Path)->Option<&'static str> {
     let ext=path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match ext.as_str(){

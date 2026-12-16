@@ -34,6 +34,27 @@ test('build confirmation cannot silently become a project-wide grant or apply af
   await assert.rejects(changeApprovals([],enable,{projectId:8,buildId:42},async()=>false),/confirm/);
 });
 
+test('one project choice covers routine requests across builds and cannot silently widen',async()=>{
+  const calls=[];
+  const invoke=async(method,args)=>{calls.push([method,args]);return method==='enable_worker_routine'||args.enabled};
+  const change={action:'routine',projectId:8};
+  await assert.rejects(changeApprovals([],change,{projectId:7},invoke),/changed/);
+  const grants=await changeApprovals([],change,{projectId:8,buildId:42},invoke);
+  assert.deepEqual(grants,[{project_id:8,build_id:null,routine:true}]);
+  assert.deepEqual(calls,[['enable_worker_routine',{projectId:8}]]);
+  await assert.rejects(changeApprovals([],change,{projectId:8},async method=>{
+    assert.equal(method,'enable_worker_routine');
+    throw Error('Unsupported command');
+  }),/Unsupported/);
+  await assert.rejects(changeApprovals(grants,{action:'enable',projectId:8},{projectId:8,buildId:43},invoke),/changed/);
+  assert.equal(calls.length,1);
+  assert.deepEqual(await activeApprovals(async()=>grants),grants);
+  for(const patch of [{routine:'yes'},{build_id:42}]){
+    await assert.rejects(activeApprovals(async()=>[{...grants[0],...patch}]),/verify/);
+  }
+  assert.deepEqual(await changeApprovals(grants,{action:'disable',projectId:8},{projectId:7},invoke),[]);
+});
+
 const job=(job_id,fields={})=>({
   job_id,build_id:10,build_slot:0,started:100,ended:110,role:'code',status:'review',
   applied:false,agent:'PRIVATE_AGENT',trial:null,turns:1,unpriced_turns:0,missing_turns:0,cost_usd:1,

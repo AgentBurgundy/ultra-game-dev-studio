@@ -44,9 +44,9 @@ If a build pauses, choose **Review issue** or the issue count to jump to a block
 
 ### Dictate a message on Windows
 
-In the Windows desktop app, select the **microphone** in Director, Direct chat or a Game Pieces conversation. Wait for **Listening**, speak a phrase and pause to insert it at the cursor. A selection is replaced. Review or edit the text before pressing **Send**. Press **Esc** or **Cancel** to discard the recording. Switching chats or leaving the app also stops the microphone.
+Select **Dictate** in Director, Direct chat or a Game Pieces conversation, or press `Ctrl+Shift+M` in the message box. Wait for **Listening** and speak normally. The preview updates as you pause. Choose **Stop** or press the shortcut again to insert the transcript at your cursor. A selection is replaced. Edit the draft before pressing **Send**. Press **Esc** or **Cancel** to discard dictation. Switching chats or leaving the app also turns off the microphone.
 
-Studio uses the default microphone and an installed Windows speech recognizer. Each request lasts up to 30 seconds. Studio keeps the transcript like any other draft and sends only the text when you submit it. It does not save or upload the recording. If the mic is unavailable, check Windows microphone access for desktop apps and the installed speech language.
+The Windows desktop app listens for up to one minute using your default microphone and an installed speech recognizer. Studio keeps the transcript like any other draft and sends the text when you submit it. It does not save or upload the recording. If the microphone fails, check **Settings → System → Sound → Input**, allow desktop apps in **Microphone privacy settings** and check the installed language in **Time & language → Speech**. Then choose **Retry** in Studio.
 
 ### Work with the Director
 
@@ -72,6 +72,8 @@ Open **Game pieces → New piece**. Choose a shader, post-processing look, visua
 **Shader lab** offers eight GLSL presets and five preview meshes. Import a vertex or fragment file, adjust the colors and playback, and select a compiler diagnostic to jump to its line. Each preset keeps a separate local draft. If a change breaks compilation, the last working shader stays visible and saving is disabled.
 
 **Post-processing** has six looks with live grading, bloom, lens controls and a global mix. Use the comparison slider to check the change on the sample scene or your own PNG, JPEG or WebP. Your reference image stays in the preview. The saved look contains the settings only.
+
+For a [Unity project](#unity-projects), select **Play with effects** in either lab and click the game to use its controls. Edit the screen shader in **Shader lab** or adjust the look in **Post-processing** as you play. Compare the result with the original frame. If you only have a capture, use **My game**. Studio previews these effects locally. It does not install them in Unity.
 
 1. Choose **Save as piece** to keep the current source and settings. Ask about variations in the piece chat or edit the brief directly. Press `Ctrl+S` in the brief to save a version. Chat uses the selected AI provider in a separate scratch folder. Studio denies tool permission requests during discussion.
 2. **Preview changes** opens a suggested adjustment when the provider returns compatible settings. Save it to create another version. **Restore** brings an older version forward and keeps the newer work in history.
@@ -170,6 +172,12 @@ Open **GitHub** in the sidebar or choose **Import game → GitHub**. Studio uses
 
 Choose a repository or enter `owner/name`. **Clone & scan** creates a new folder and lets you review the game before opening it. **Link this game** can initialize Git and add an origin after confirmation. Studio preserves existing remotes and leaves committing and pushing to you.
 
+### Coordinate work in Cloud & Teams
+
+Open a game and choose **Cloud & Teams → Plan with Director → Try checkpoint example** to explore the local board without an AI request. Local planning and private GitHub boards work without a paid workspace.
+
+Hosted sync starts off. Paid workspace owners use **Cloud sync → Start a team** with the operator’s setup link, then **Copy invite link**. On another computer, open the same game, copy the trusted invite and click **Join team** at the top of **Cloud & Teams**. Joining starts no AI work. Each teammate starts workers locally and shares game files separately. [Walk through pairing, assignments and review](cloud-teams.md).
+
 ### Revise a build
 
 Open **What to playtest** on a build card to see the interaction the team is aiming for. When the plan includes timing and feedback cues, compare the intended response with what happens on a miss. These are goals. Check the final report and fresh captures for results.
@@ -219,7 +227,7 @@ In **Game details**, choose an engine and expand its setup checklist to see what
 | Setting | What Studio does |
 | --- | --- |
 | **Automatic** (default) | Keeps ordinary work in files. Compatible Unreal specialists share a verified editor. Playtester runs available native checks for Unreal, Unity and Roblox. |
-| **Headless only** | Uses nonvisual checks such as Unreal Project automation, Unity EditMode and Rojo build. Skips live editor connections, graphics and Roblox Studio launches. |
+| **Headless only** | Uses nonvisual checks such as Unreal Project automation, Unity EditMode and PlayMode, and Rojo build. Skips live editor connections, graphics and Roblox Studio launches. |
 | **Manual** | Leaves startup and checks to you. Use **Playtests** for individual checks and **Connect an open editor** to choose an Unreal MCP server. |
 
 For Unreal, import the folder containing one `.uproject`. Try *Run visual QA on the default map* or use **Draft visual QA** in Automatic mode. The Playtester requests a fresh offscreen frame. See [background editor behavior and limits](world-workshop.md#unreal-editor-connection) and [native check evidence](world-workshop.md#native-playtests).
@@ -252,11 +260,23 @@ The Director picks specialists for your game. Independent tasks can run together
 
 ### Unity projects
 
+On Windows, choose **Play in Studio** in the sidebar to run an existing Windows Unity player in the Studio window. Click the game or select **Focus game** for input. **Stop game** closes that player. Only run builds you trust.
+
+For live effects, export a Unity Web build to `Builds/Web` with **Compression Format** set to **Disabled**. Keep the exported `index.html` and its `Build` directory together. Open **Shader lab** or **Post-processing** and select **Play with effects**. The same export works across effect edits. Export again to pick up gameplay or scene changes. A project containing only Unity source files needs a first build. The local preview runs in a sandbox, so games that rely on external services or browser storage may not work.
+
+Ask the Director to **playtest** a trusted project to keep working on your computer. Studio runs EditMode and PlayMode with the matching editor in [batch mode without graphics](https://docs.unity3d.com/6000.0/Documentation/Manual/EditorCommandLineArguments.html). If a PlayMode test needs a GPU, select **Manual** under **Playtests → Unity** and run that check yourself. Use **Play Unity** when you want the game on screen.
+
+In **Automatic**, Studio can also run a compatible local development player in [background mode](https://docs.unity3d.com/6000.0/Documentation/Manual/PlayerCommandLineArguments.html). The game drives its own inputs and renders the camera offscreen. It has 90 seconds to show an action, miss, retry and second action. Check the frames and native results in **Playtests**. A missing replay leaves gameplay unverified. Studio asks agents to avoid controlling your desktop and to use a headless browser for Unity Web. A provider with independent system access can still run its own commands.
+
+For a new game the integration brief asks for a Development player in `Builds/StudioReplay` and a replay script in `Assets/UltraStudio/UltraReplay.cs`. For an existing game, ask the Director to integrate background replay and include both `Assets/UltraStudio` and `Builds` in the approved integration scope. Studio verifies the export against a saved build and checks the run’s receipt and game frames. Keep release exports separate. The [Windows test fixture](../src-tauri/src/verify/UltraReplay.cs) demonstrates the protocol.
+
+If a new integration task reports success and Studio finds a missing or stale player, Studio can send one repair to integration with the original file scope and the failed check. The repair uses the normal worker budget and permissions. It requires a valid scene and permission to write the export. Studio checks the new player before sending it to QA. A repeated failure pauses the build and keeps the other assignments.
+
 Select **Unity** in the interview or in **Game details**. Studio looks for the standard project files at the root and a scene in `Assets`. **Play Unity** launches a native desktop player. **Open in Unity** opens the project with its matching installed editor when no player is available. A web-only Unity release needs an uncompressed Unity Web export with its loader, data and WebAssembly files. An unrelated HTML game cannot satisfy the Unity launch or QA checks.
 
 If a build paused because `ProjectSettings` or `Packages` was missing, open **Game details → Unity setup** and verify the folder. Install and activate the matching editor in Unity Hub. For a new project Studio uses the newest installed release editor. For custom locations, set `ULTRA_UNITY_EDITORS` to the folder containing the version directories and restart Studio.
 
-Choose **Automatic** or **Headless only**, close any Unity session holding the project lock and select **Continue build**. Studio uses the editor to generate defaults in a temporary project, copies missing setup files into the game root and preserves existing files and completed work. Restore any custom project settings from source control. Batch setup and tests work without Unity MCP. For live tools, verify the connection in the provider you selected. A working Claude connection does not establish Codex access.
+Choose **Automatic** or **Headless only**, close any Unity session holding the project lock and select **Continue build**. Studio uses the editor to generate defaults in a temporary project and copies missing setup files into the game root, including projects pinned to a specific editor. Existing files and completed work stay in place. Repairing an existing dependency file still requires review. Restore any custom project settings from source control. Batch setup and tests work without Unity MCP. For live tools, verify the connection in the provider you selected. A working Claude connection does not establish Codex access.
 
 ### Follow a running task
 
@@ -275,6 +295,8 @@ Studio stores project records, Director messages, unsent drafts and unfinished p
 **Team models → Claude permissions** controls how Claude handles Director assignments in this project. **Auto review** asks Claude to evaluate edits and commands when the session supports it. Choose **Manual** to review requests yourself. Studio still displays escalated requests. Planning, QA, and direct chat keep their own permissions.
 
 ### Auto-approve worker permissions
+
+For fewer prompts, choose **Allow routine edits** on a running Director build or in **Team models → Worker permissions**. This lets workers read recognized game files and edit files within their assignments for this project until you quit Studio or select **Turn off**. It covers eligible pending requests, retries and later builds. Studio uses one-time approvals only. Commands, permanent grants, unrecognized requests, Test lab sessions and edits beyond an assignment still need review. Use this with trusted providers, since Studio relies on the file operations a provider reports.
 
 In **Director → Team models → Worker permissions**, choose **Auto-approve all** and confirm the project. You can also enable it from a pending worker request. Studio immediately answers pending requests and approves future worker tool requests for this game, including Test lab and background workers. It starts off. Use **Turn off** in the status bar or quit Studio to stop new automatic approvals. Switching games leaves the original game’s workers running under its own setting.
 

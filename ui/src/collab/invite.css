@@ -1,0 +1,9 @@
+.ct-head>.ct-actions:has(.ct-invite-compact){position:relative}
+.ct-invite-popover{
+  position:absolute;inset-block-start:calc(100% + 8px);inset-inline-start:0;z-index:3;
+  display:grid;gap:10px;box-sizing:border-box;width:min(100%,350px);max-height:65vh;overflow:auto;
+  padding:14px;background:var(--ct-panel);border:1px solid #53486d;border-radius:12px;box-shadow:0 8px 28px #08071380;
+}
+.ct-invite-popover .ct-spec{background:none;border:none;padding:0}
+.ct-shell .ct-invite-copy[data-copied=true]{opacity:1;background:var(--ct-good);border-color:var(--ct-good)}
+.ct-shell .ct-invite-link{font:12px/1.5 Consolas,monospace;overflow-wrap:anywhere;user-select:text}

@@ -125,6 +125,9 @@ if (-not $SkipTests) {
     Invoke-Step 'ui: Director checks' 'node' @(
         '--experimental-strip-types', '--test', (Join-Path $repo 'harness\director.test.mjs')
     )
+    Invoke-Step 'AWS: team service' 'node' @(
+        '--test', (Join-Path $repo 'cloud\aws\service.test.cjs'), (Join-Path $repo 'cloud\aws\template.test.cjs')
+    )
     Invoke-CargoStep 'rust: tests' @('test')
 }
 

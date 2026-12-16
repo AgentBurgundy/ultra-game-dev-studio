@@ -6,7 +6,7 @@ use tokio::io::AsyncReadExt;
 
 // Read the index and raw objects only. Git status/diff may invoke user-defined
 // clean, textconv or LFS filters. Partial clones must stay offline as well.
-async fn git(root:&Path,args:&[&str],limit:usize)->Result<Vec<u8>>{
+pub(in crate::github) async fn git(root:&Path,args:&[&str],limit:usize)->Result<Vec<u8>>{
     let mut cmd=tool("git")?;
     let null=if cfg!(windows){"NUL"}else{"/dev/null"};
     cmd.current_dir(root).env("GIT_OPTIONAL_LOCKS","0").env("GIT_NO_LAZY_FETCH","1")

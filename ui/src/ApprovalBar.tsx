@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {call} from './game';
 import {Icon,ICONS} from './kit';
 import {PermCard,permissionSummary} from './panels';
-import {WorkerApprovalButton,useApprovalManager} from './WorkerApprovals';
+import {RoutineApproval,WorkerApprovalButton,useApprovalManager} from './WorkerApprovals';
 import {roleOf,type Job} from './specialists';
 import type {Project} from './types';
 import './approval-bar.css';
@@ -76,9 +76,9 @@ export function ApprovalBar({pid,projects,jobs,names,channels,answerChat,refresh
   </div>;
   if(!first)return policy&&(automatic>0||policy.error)?<div className="approval-strip worker-auto-status" role="status">
     <Icon d={ICONS.shield} size={16}/>
-    <strong>{policy.enabled?'Auto-approval is on':automatic?'Background auto-approval is on':'Check worker permissions'}</strong>
+    <strong>{policy.routine?'Routine edits allowed':policy.enabled?'Auto-approval is on':automatic?'Background auto-approval is on':'Check worker permissions'}</strong>
     <span title={policy.error||policy.name}>{policy.error||(policy.enabled
-      ?policy.name+(policy.buildId?' · Until build #'+policy.buildId+' stops':' · All workers until quit')
+      ?policy.name+(policy.routine?' · Project reads and assigned edits until quit':policy.buildId?' · Until build #'+policy.buildId+' stops':' · All workers until quit')
       :'Other projects can still approve worker tools.')}</span>
     {manage}
     {policy.enabled&&<WorkerApprovalButton compact/>}
@@ -91,6 +91,7 @@ export function ApprovalBar({pid,projects,jobs,names,channels,answerChat,refresh
     <span className="permission-summary">{permissionSummary(first.perm.params)}</span>
     <button onClick={()=>{setError('');setOpen(true);dialog.current?.showModal()}}>{count===1?'Review request':'Review all ('+count+')'} <Icon d="M9 5l7 7-7 7" size={15}/></button>
     {manage}
+    {!!active.length&&['read','edit'].includes(first.perm.params?.toolCall?.kind)&&<RoutineApproval compact/>}
     {(!!active.length||policy?.enabled)&&<WorkerApprovalButton compact={!!policy?.enabled}/>}
     <dialog className="approval-center" ref={dialog} onClose={()=>setOpen(false)} aria-label="Pending approvals">
       <header><strong>Pending approvals · {count}</strong>
@@ -98,6 +99,7 @@ export function ApprovalBar({pid,projects,jobs,names,channels,answerChat,refresh
         <button className="iconbtn" onClick={()=>dialog.current?.close()} aria-label="Close approvals"><Icon d={ICONS.x}/></button>
       </header>
       {(error||policy?.error)&&<p role="alert">{error||policy?.error}</p>}
+      {!!active.length&&(policy?.routine?<p>Routine edits are on. These requests still need review.</p>:<RoutineApproval/>)}
       {open&&requests.map(item=><section key={item.key}>
         <h3>{item.title}</h3><small>{item.context}</small>
         <PermCard perm={item.perm} onRespond={async(_,option)=>{

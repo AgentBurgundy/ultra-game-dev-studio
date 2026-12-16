@@ -27,6 +27,7 @@ import {ROLES, ENGINES, advisory, suggest, compileBrief, roleOf, isActive, type 
 import {choiceValues} from './types';
 import type {AgentStatus, ConnectInfo, Project} from './types';
 import './deck.css';
+import {teamPlanning,teamWorker} from './collab/jobs.ts';
 
 const invoke=(cmd:string,args:object)=>window.__TAURI__.core.invoke(cmd,args);
 const tone=(c:string)=>({'--tone':c} as CSSProperties);
@@ -68,7 +69,7 @@ export function useBoard(pid:number|null, onDone:()=>void) {
    return ()=>{open=false;seq.current++};
  },[pid]);
  const rows=jobs.filter(j=>j.spec.project_id===pid);
- const profileJob=rows.find(j=>j.status==='review'&&(j.spec.role==='orchestrator'||j.spec.role==='import'));
+ const profileJob=rows.find(j=>j.status==='review'&&!teamPlanning(j)&&(j.spec.role==='orchestrator'||j.spec.role==='import'));
  useEffect(()=>{
    if(!pid||!profileJob)return;
    try{applyJobDetails(pid,profileJob)}catch{setError('Could not save the game details. Check local storage.')}
@@ -212,7 +213,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
  }
  const visible=rows.filter(j=>filter==='All'||(filter==='Active'?isActive(j):['Complete','Report ready','Plan ready','QA passed','Needs fixes','Untested'].includes(label(j))));
  const selected=sheet?.kind==='result'?rows.find(j=>j.id===sheet.id):null;
- const planning=selected?.spec.role==='orchestrator';
+ const planning=selected?.spec.role==='orchestrator'&&!teamPlanning(selected);
  const [starting,setStarting]=useState(false);
  function close(){
    if(starting)return;
@@ -330,7 +331,8 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
          {selected.outcome.input_tokens.toLocaleString()} in / {selected.outcome.output_tokens.toLocaleString()} out · {selected.outcome.cost_usd===null?'Unpriced':usd(selected.outcome.cost_usd)+' est.'}
        </>}</p>}
        <details><summary>Sent prompt</summary><pre>{selected.spec.prompt}</pre></details>
-       {!planning&&!isActive(selected)&&<div className="deck-actions">
+       {teamWorker(selected)&&<p>Return to Cloud &amp; Teams to coordinate this work.</p>}
+       {!planning&&!teamWorker(selected)&&!isActive(selected)&&<div className="deck-actions">
          <button className="deck-btn" onClick={()=>compose({...selected.spec,role:customIdentity(selected.spec.prompt)?.id??selected.spec.role})}>Run again…</button>
          {selected.spec.role==='import'&&selected.reply&&<button className="deck-btn" onClick={()=>compose({role:'orchestrator',goal:'Create an implementation plan using this onboarding report as evidence. Verify assumptions first.\n'+selected.reply.slice(0,3100),scope:''})}>Plan from report</button>}
          {selected.reply&&!builds.active&&<button className="launch" onClick={()=>compose({role:selected.spec.role==='review'?'code':'review',goal:'Check this assignment and the previous handoff.\n'+selected.spec.goal.slice(0,500)+'\n\nHandoff\n'+selected.reply.slice(-1250),scope:'',engine:selected.spec.engine})}>{selected.spec.role==='review'?'Assign fixes':'Request QA'}<Icon d={arrow}/></button>}

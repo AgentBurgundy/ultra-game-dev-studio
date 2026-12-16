@@ -85,3 +85,20 @@ test('every desktop package has a stable download, updater target and release as
   for(const platform of ['windows','linux','macos'])assert.ok(workflow.includes('platform: '+platform));
   assert.match(workflow,/macos-\d+-intel[\s\S]*?hdiutil attach[\s\S]*?node scripts\/smoke-unix\.mjs/);
 });
+
+test('the standalone app and each distribution carry the project MIT license',()=>{
+  const read=file=>readFileSync(join(root,file),'utf8');
+  const license=read('LICENSE');
+  assert.match(license,/^MIT License\r?\n\r?\nCopyright \(c\) 2026 Ultra Game Dev Studio contributors/);
+  assert.ok(license.includes('copies or substantial portions of the Software.'));
+  assert.match(read('src-tauri/Cargo.toml'),/^license = "MIT"$/m);
+  assert.equal(JSON.parse(read('ui/package.json')).license,'MIT');
+  assert.equal(JSON.parse(read('ui/package-lock.json')).packages[''].license,'MIT');
+  assert.ok(read('ui/src/StudioUpdates.tsx').includes('../../LICENSE?raw'));
+  assert.match(read('scripts/package-windows.ps1'),/Compress-Archive .*'LICENSE'/);
+  assert.match(read('scripts/release.ps1'),/Copy-Item .*'LICENSE'.*\$stage/);
+  const unix=read('scripts/package-unix.sh');
+  for(const destination of ['/usr/share/doc/$bin/copyright','/Ultra-Studio/LICENSE','/Resources/LICENSE']){
+    assert.ok(unix.split('\n').some(line=>line.includes('LICENSE ')&&line.includes(destination)),destination);
+  }
+});

@@ -5,6 +5,7 @@ import {agentInput,noProseEnabled,previewRequest} from './noProse';
 import {Mark,Wordmark,Glyph} from './PixelBrand';
 import {Motion,Portrait,useStudioMotion} from './pixel';
 import {ApprovalBar} from './ApprovalBar';
+import {IncomingInvite,useTeamInvites} from './collab/IncomingInvite';
 import {WorkerApprovals} from './WorkerApprovals';
 import {StudioUpdates} from './StudioUpdates';
 import {DirectorChat} from './DirectorChat';
@@ -33,6 +34,7 @@ import type {WorldRequest} from './world/request';
 import {worldOrder} from './world/request';
 import {isStarterRequest} from './starterLibrary';
 const Workshop=lazy(()=>import('./world/Workshop'));
+const Teams=lazy(()=>import('./collab/Teams'));
 const MotionLibrary=lazy(()=>import('./MotionLibrary').then(m=>({default:m.MotionLibrary})));
 const TestLab=lazy(()=>import('./TestLab'));
 const Pieces=lazy(()=>import('./Pieces.tsx'));
@@ -76,6 +78,7 @@ export default function App(){
   const [target,setTarget]=useState('');
   const [draft,setDraft]=useState<Draft>();
   const setup=useProviderSetup();
+  const invitation=useTeamInvites();
   const {agents:installed,scanning,scan}=setup;
   const [projects,setProjects]=useState<Project[]>([]);
   const [pid,setPid]=useState<number|null>(null);
@@ -96,7 +99,7 @@ export default function App(){
   },[pid]);
   const [loaded,setLoaded]=useState(false);
   const [error,setError]=useState('');
-  const tour=useStudioTour(loaded,!!projects.length||!!error);
+  const tour=useStudioTour(loaded,!!projects.length||!!error||!!window.__STUDIO_TEAM_LAUNCH__);
   const [totals,setTotals]=useState<ProjectTotal[]>([]);
   const [ledger,setLedger]=useState<Ledger|null>(null);
   const [channels,setChannels]=useState<Record<string,Channel>>({});
@@ -272,7 +275,7 @@ export default function App(){
     setProjects(remaining);
     for(const id of ids)for(const key of Object.keys(localStorage)){
       if(['trials','provided','direction','director','director-draft','chat-only','no-prose','interview','design','engine','routing','art','budget','budget-queue','report-pin','game-map-groups','team-id','unreal-archive','reconnect','shot-notes'].some(prefix=>key===prefix+'-'+id)||
-          ['worker','plan','run-plan','player-notes'].some(prefix=>key.startsWith(prefix+'-'+id+'-')))localStorage.removeItem(key);
+          ['worker','plan','run-plan','player-notes','ultra-team'].some(prefix=>key.startsWith(prefix+'-'+id+'-')))localStorage.removeItem(key);
     }
     rescan(n=>n+1);void usage();
   };
@@ -475,6 +478,8 @@ export default function App(){
     </header>
     <ApprovalBar pid={pid} projects={projects} jobs={board.allRunning} names={names} channels={channels} answerChat={answerChat} refresh={board.refresh}
       reviewArt={builds.pending&&tab!=='director'?()=>setTab('director'):undefined}/>
+    <IncomingInvite invitation={invitation} pid={pid} game={active?.name} disabled={switching||!loaded}
+      openTeams={()=>navigate('teams')} openGame={importGame}/>
     <div className="workspace" style={switching?{pointerEvents:'none'}:undefined}>
       <aside className="panel side" id="studio-navigation" aria-label="Studio sidebar">
         {sidebar.collapsed&&<div className="rail-start">
@@ -520,6 +525,12 @@ export default function App(){
           focusMode={focusMode} setFocusMode={setFocused} openTour={tour.show}
           detected={active?index?.profile.engine??board.profile.engine:'Auto'} models={catalogs} connectModels={()=>setup.setOpen(true)} working={board.running.some(j=>j.spec.role==='branding')}
           assign={assign} navigate={navigate} create={chooseFolder} rescan={scan} scanning={scanning} openMotion={setMotionSearch}/>:<div className="previewloading">Opening Director…</div>):
+          tab==='teams'?active?<Suspense fallback={<div className="previewloading">Opening Cloud &amp; Teams…</div>}>
+            <Teams key={active.id} project={active} index={index} jobs={board} agents={installed} preferred={director.provider} catalogs={catalogs}
+              invitation={invitation} onJoin={window.__STUDIO_TEAM_LAUNCH__&&!installed.length?scan:undefined}
+              initialGoal={target.startsWith('plan:')?target.slice(5):''}
+              refresh={refresh} inspect={job=>navigate('deck','task:'+job+':'+Date.now())}/>
+          </Suspense>:<div className="previewloading">Open a game to collaborate.</div>:
           tab==='lab'?<Suspense fallback={<div className="previewloading">Opening Test lab…</div>}>
             <TestLab key={pid??'local'} project={active} board={board} game={index} agents={installed} catalogs={catalogs}
               director={director.provider} setup={()=>setup.setOpen(true)} refresh={refresh} openProject={importGame} create={chooseFolder}/>

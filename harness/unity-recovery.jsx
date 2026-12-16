@@ -16,8 +16,8 @@ const options={ui:false,post:false,assets:[],staff:{automatic:false,roles:[]}};
 const result=(id,spec,reply='Verified.')=>({id,spec,reply,status:'review',started:10,ended:11,approvals:[],models:[],warnings:[]});
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 
-function scenario({engine='Unity',paused=false,prepared=false,setup='success',player=true,testOnly=false,fullCache=false}={}){
-  const steps=testOnly?[{...tasks.at(-1),dependsOn:[]}]:tasks;
+function scenario({engine='Unity',paused=false,prepared=false,setup='success',player=true,testOnly=false,fullCache=false,exportScope=false}={}){
+  const steps=testOnly?[{...tasks.at(-1),dependsOn:[]}]:tasks.map((t,i)=>exportScope&&i===3?{...t,scope:t.scope+',Builds'}:t);
   const plan=result(1,{project_id:project.id,role:'orchestrator',agent:'p',engine,goal:'Build Hills',prompt:''},JSON.stringify({tasks:steps}));
   const rows=[plan],sent=[],calls=[],storage=new Map();
   const index={profile:{engine:prepared||paused?'Unity':'Auto',markers:prepared?markers:paused?['Assets']:[],checks:[]},entries:[]};
@@ -34,7 +34,8 @@ function scenario({engine='Unity',paused=false,prepared=false,setup='success',pl
     if(fullCache)throw Error('Browser quota exceeded');
     storage.set(k,v);
   },removeItem:k=>storage.delete(k)};
-  const target=engine==='Unity Web'?{kind:'Browser',path:'Builds/Web/index.html'}:{kind:'Windows',path:'Builds/Hills.exe'};
+  const target=engine==='Unity Web'?{kind:'Browser',path:'Builds/Web/index.html',build_id:'a'.repeat(64)}:
+    {kind:'Windows',path:'Builds/StudioReplay/Hills.exe',build_id:'b'.repeat(64)};
   let release,failSave=false;
   globalThis.window={__TAURI__:{core:{invoke:async(cmd,args)=>{
     calls.push({cmd,args});
@@ -68,7 +69,10 @@ function scenario({engine='Unity',paused=false,prepared=false,setup='success',pl
       if(cmd==='checkpoint_finish')assert.equal(args.stamp,'unity-backup');
       return {stamp:'unity-backup',skipped:0,files:index.entries.length,sealed:cmd==='checkpoint_finish'};
     }
-    if(cmd==='latest_build')return player&&index.entries.some(e=>e.kind==='Scene')?target:null;
+    if(cmd==='latest_build'){
+      const available=player==='second'?sent.filter(t=>t.scope.includes('Builds')).length===2:player;
+      return available&&index.entries.some(e=>e.kind==='Scene')?target:null;
+    }
     if(cmd!=='prepare_unity_project')throw Error('Unexpected command '+cmd);
     if(args.cancel){release();return}
     if(setup==='fail')throw Error('No matching Unity editor is installed.');
@@ -79,8 +83,9 @@ function scenario({engine='Unity',paused=false,prepared=false,setup='success',pl
   const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
     calls.push({cmd:'launch'});
     sent.push(spec);
-    if(sent.length>tasks.length)throw Error('Unexpected repeat dispatch');
-    if(spec.scope&&!index.entries.some(f=>f.path===spec.scope))file(spec.scope);
+    if(sent.length>tasks.length+Number(exportScope))throw Error('Unexpected repeat dispatch');
+    const path=spec.scope.split(',')[0];
+    if(path&&!index.entries.some(f=>f.path===path))file(path);
     const child=result(4+sent.length,spec);
     rows.unshift(child);
     return child;
@@ -148,6 +153,11 @@ async function checkBuilds(){
     assert.deepEqual(s.sent.slice(0,3).map(t=>t.scope).sort(),tasks.slice(0,3).map(t=>t.scope).sort());
     assert.deepEqual(s.sent.slice(3).map(t=>t.scope),['Assets/Hills.unity','']);
     assert.ok(s.sent.every(t=>t.engine===engine));
+    const review=s.sent.at(-1);
+    assert.equal(review.qa.buildId,s.target.build_id);
+    assert.equal(review.qa.backgroundReplay,engine==='Unity'?true:undefined);
+    assert.match(review.prompt,engine==='Unity'?/Never open a game window/:/headless browser only/);
+    assert.doesNotMatch(review.prompt,/Launch this exact export/);
   }
   {
     const s=scenario({testOnly:true});
@@ -188,7 +198,30 @@ async function checkBuilds(){
     const run=await s.settled();
     assert.deepEqual(s.preparations(),[],'leave a valid Unity root alone');
     assert.match(run.issue,/no native player/i);
+    assert.equal(s.sent.length,4,'never broaden a scene-only assignment to export');
     assert.ok(!s.sent.some(t=>t.role==='review'),'project creation alone cannot satisfy QA');
+  }
+  for(const engine of ['Unity','Unity Web']){
+    const s=scenario({engine,prepared:true,player:'second',exportScope:true});
+    s.team.begin(s.plan,options);
+    const run=await s.settled();
+    assert.equal(run.issue,'');
+    assert.equal(run.complete,true);
+    assert.equal(run.entry,s.target.path);
+    assert.equal(s.sent.length,6);
+    assert.equal(s.sent[3].scope,s.sent[4].scope);
+    assert.match(s.sent[4].prompt,/Repair the Unity export/);
+    assert.equal(s.sent[5].role,'review');
+  }
+  {
+    const s=scenario({prepared:true,player:false,exportScope:true});
+    s.team.begin(s.plan,options);
+    const run=await s.settled();
+    assert.equal(s.sent.length,5,'one repair only');
+    assert.match(run.issue,/same problem/);
+    assert.ok(!s.sent.some(t=>t.role==='review'));
+    s.reopen();
+    assert.equal(s.run().active,false);
   }
   {
     const s=scenario({setup:'pending'});

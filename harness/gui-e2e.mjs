@@ -403,6 +403,7 @@ async function newGame() {
 async function directorDictation() {
   const mic = '.director-box [aria-label="Dictate message"]';
   const cancel = '.director-box [aria-label="Cancel dictation"]';
+  const finish = '.director-box [aria-label="Stop dictation"]';
   const input = `document.querySelector(${q(directorInput)})`;
   const send = 'document.querySelector(".send-director")';
   const promptCount = () => readAgentLog().filter(e => e.method === 'session/prompt').length;
@@ -413,7 +414,7 @@ async function directorDictation() {
   const installed = 'window.__dictationTest && window.__TAURI__.core.invoke === window.__dictationTest.invoke';
   await evalJs(`(() => {
     const core = window.__TAURI__.core;
-    const requests = [], cancellations = [];
+    const requests = [], cancellations = [], finishes = [];
     function invoke(cmd, args, options) {
       if (cmd === 'start_dictation') return new Promise((resolve, reject) => {
         requests.push({ id: args?.requestId, resolve, reject });
@@ -422,9 +423,13 @@ async function directorDictation() {
         cancellations.push(args?.requestId);
         return Promise.resolve();
       }
+      if (cmd === 'finish_dictation') {
+        finishes.push(args?.requestId);
+        return Promise.resolve();
+      }
       return core.invoke(cmd, args, options);
     }
-    window.__dictationTest = { core, invoke, requests, cancellations };
+    window.__dictationTest = { core, invoke, requests, cancellations, finishes };
     window.__TAURI__.core = { ...core, invoke };
   })()`);
   const micClick = async selector => {
@@ -478,12 +483,20 @@ async function directorDictation() {
       await evalJs("!!document.querySelector('.voice-status[data-ready=false]')"));
     await evalJs("window.__TAURI__.event.emit('dictation-ready', window.__dictationTest.requests[3].id)");
     await waitFor("!!document.querySelector('.voice-status[data-ready=true]')", { label: 'ready microphone indicator' });
+    await evalJs("window.__TAURI__.event.emit('dictation-preview', [window.__dictationTest.requests[3].id, 'Misty'])");
+    await waitFor("document.querySelector('.voice-preview')?.textContent === 'Misty'", { label: 'live microphone preview' });
+    await evalJs("window.__TAURI__.event.emit('dictation-preview', [window.__dictationTest.requests[0].id, 'obsolete words'])");
+    check('preview is separate from the draft and rejects stale text',await evalJs(
+      `document.querySelector('.voice-preview')?.textContent === 'Misty' && ${input}.value === 'Explore'`));
     const focusEnd = `((el) => { el.focus(); el.setSelectionRange(el.value.length, el.value.length); })(${input})`;
     await evalJs(focusEnd);
     await cdp.send('Input.insertText', { text: '[old]islands' });
     await waitFor(`${input}.value === "Explore[old]islands"`, { label: 'typing during dictation' });
     await evalJs(`${input}.setSelectionRange("Explore".length, "Explore[old]".length)`);
     await shot('01b-director-dictation');
+    await micClick(finish);
+    check('Stop requests final text once and keeps Send disabled',await evalJs(
+      `window.__dictationTest.finishes.length === 1 && window.__dictationTest.finishes[0] === window.__dictationTest.requests[3].id && ${send}?.disabled`));
     await transcript(3, 'Misty');
     await waitFor(`!!document.querySelector(${q(mic)}) && ${send}?.disabled === false`, { label: 'manual Send available after dictation' });
     check('dictation replaces the live selection with spaced words and preserves new typing',
@@ -1382,6 +1395,20 @@ async function nativeDirectorTools() {
         document.querySelector(${q(directorInput)}).value === ""`) &&
       readFileSync(join(root, 'LighthouseMist.ts'), 'utf8') === script);
     await shot('17d-director-tools');
+    const teamGoal='Coordinate the checkpoint HUD with teammates.';
+    const teamStart=readAgentLog().length;
+    await typeInto(directorInput,teamGoal);
+    await pressEnter();
+    await waitFor(`document.querySelector(".ct-plan label > textarea")?.value===${q(teamGoal)}`,
+      {label:'native Director team inspection and editable goal',timeout:30000});
+    const teamTraffic=readAgentLog().slice(teamStart);
+    check('the Director inspects the board and drafts a goal without starting a team',
+      teamTraffic.filter(e=>e.kind==='studio-mcp').map(e=>e.tool).join(',')==='studio_inspect,studio_open'&&
+      teamTraffic.filter(e=>e.method==='session/prompt').length===1&&
+      await evalJs('!!document.querySelector(".ct-empty") && !document.querySelector(".ct-ticket")'));
+    await click('.ct-close');
+    await click('[data-page="director"]');
+    await waitFor(`document.querySelector(${q(directorInput)})?.disabled === false`);
   } finally {
     writeFileSync(agentConfig, original);
   }
@@ -2434,6 +2461,49 @@ const run = async () => {
   await shot('18c-world-export');
   await click('.uw-close');
   await waitFor('!document.querySelector(".uw-panel")');
+  // Plan a milestone entirely offline. Reserving work and inspecting a batch
+  // must never send a prompt or publish a team.
+  await click('[data-page="teams"]');
+  await waitFor('!!document.querySelector(".ct-empty")',{label:'new local team board'});
+  await clickText('.ct-tabs button','Cloud sync');
+  await waitFor('!!document.querySelector(".ct-pc")',{label:'hosted workspace options'});
+  check('joining is explicit and hosted sync starts off',
+    await textOf('.ct-head .ct-quick-join')==='Join team'&&
+    await evalJs('!document.querySelector(".ct-pc-pair,.ct-pc-roster,.ct-owner-key code")'));
+  await clickText('.ct-pc button','Start a team');
+  await waitFor('document.querySelector(".ct-pc-pair button[type=submit]")?.disabled===true',
+    {label:'no team can be created without a workspace link'});
+  await clickText('.ct-pc button','Cancel');
+  await waitFor('!document.querySelector(".ct-pc-pair")');
+  await clickText('.ct-pc summary','Advanced setup');
+  await clickText('.ct-pc summary','Owner fingerprint');
+  await waitFor('/^[0-9a-f]{64}$/.test(document.querySelector(".ct-owner-key code")?.textContent)',
+    {label:'desktop public fingerprint'});
+  const firstPublicId=await textOf('.ct-owner-key code');
+  await clickText('.ct-pc summary','Owner fingerprint');
+  await waitFor('!document.querySelector(".ct-owner-key code")');
+  await clickText('.ct-pc summary','Owner fingerprint');
+  await waitFor('document.querySelector(".ct-owner-key code")?.textContent==='+q(firstPublicId),
+    {label:'the same identity survives reopening without publishing'});
+  await clickText('.ct-tabs button','Assignments');
+  await waitFor('!!document.querySelector(".ct-empty")');
+  await clickText('.ct-shell button','Plan with Director');
+  await waitFor('!!document.querySelector(".ct-plan")');
+  await clickText('.ct-plan button','Try checkpoint example');
+  await waitFor('document.querySelectorAll(".ct-plan-item").length===4');
+  await clickText('.ct-plan button','Add 4 assignments');
+  await waitFor('document.querySelectorAll(".ct-ticket").length===4');
+  await clickText('.ct-actionbar button','Claim ready');
+  await waitFor('document.querySelectorAll(".ct-lane[data-stage=claimed] .ct-ticket").length===2');
+  await shot('18d-teams');
+  await clickText('.ct-actionbar button','Run ready');
+  await waitFor('document.querySelectorAll(".ct-batch-card").length===2');
+  check('team review reserves only independent assignments and starts no workers',
+    await evalJs('document.querySelectorAll(".ct-lane[data-stage=open] .ct-ticket").length===2')&&
+    readAgentLog().filter(e=>e.method==='session/prompt').length===worldTurns);
+  await click('.ct-close');
+  await click('[data-page="director"]');
+  await waitFor('!!document.querySelector(".worlds-button")');
   const beforeReplay=readAgentLog().filter(e=>e.method==='session/prompt').length;
   await studioKey('F1','F1',112);
   await waitFor('!!document.querySelector(".studio-tour[open]")');

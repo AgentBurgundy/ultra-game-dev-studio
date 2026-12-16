@@ -48,6 +48,7 @@ export function useProviderSetup(){
   const seq=useRef(0);
   const checking=useRef(new Set<string>());
   const checkingScan=useRef(false);
+  const scanned=useRef(false);
   const update=(id:string,status:Link)=>setLinks(old=>({...old,[id]:status}));
   async function check(id:string,automatic=false){
     if(checking.current.has(id))return;
@@ -62,6 +63,7 @@ export function useProviderSetup(){
   }
   async function scan(auto=automatic){
     if(checkingScan.current||checking.current.size)return;
+    scanned.current=true;
     checkingScan.current=true;
     const ticket=++seq.current;
     setScanning(true);setError('');
@@ -99,7 +101,11 @@ export function useProviderSetup(){
     localStorage.setItem(autoKey,value?'on':'off');setAutomatic(value);
     if(value)void scan(true);
   }
-  useEffect(()=>{void scan()},[]);
+  // Opening an invitation alone must not start provider discovery. A manual
+  // rescan or explicitly opening Connections still works in this window.
+  useEffect(()=>{
+    if(!scanned.current&&(!window.__STUDIO_TEAM_LAUNCH__||open))void scan();
+  },[open]);
   function show(id:string){setDetails(id);setOpen(true)}
   return {agents,links,server,error,open,setOpen,details,setDetails,show,automatic,auto,scanning,configure,check,scan:()=>void scan(),preview};
 }

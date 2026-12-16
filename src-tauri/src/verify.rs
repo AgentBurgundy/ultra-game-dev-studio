@@ -8,6 +8,7 @@ use tokio::{io::AsyncReadExt,process::Command};
 use crate::unreal::background::{self,Mode};
 pub(crate) mod roblox;
 mod unity_setup;
+pub(crate) mod unity_replay;
 pub(crate) use unity_setup::{default_unity_editor,unity_setup_editor,unity_setup_missing,unity_files_valid};
 #[cfg(test)]
 mod unity_live;
@@ -102,15 +103,17 @@ pub(crate) fn unity_version(root:&Path)->Result<String,String>{
     }
     Ok(version.to_owned())
 }
-fn unity_command(exe:&Path,root:&Path,platform:&str,output:&Path)->Command{
+fn unity_command(exe:&Path,root:&Path,platform:&str,output:&Path,render:bool)->Command{
     let mut c=Command::new(exe);
-    if platform=="EditMode"{c.arg("-nographics");}
+    // A PlayMode simulation needs the player loop, not necessarily a GPU.
+    // Only a manually requested PlayMode run in Manual mode enables graphics.
+    if platform!="PlayMode"||!render{c.arg("-nographics");}
     // Test Framework exits when the suite finishes. -quit can exit earlier.
     c.args(["-batchmode","-projectPath"]).arg(root).args(["-runTests","-testPlatform",platform,"-testResults"])
         .arg(output.join("results.xml")).arg("-logFile").arg("-");
     c
 }
-fn command(root:&Path,check:&str,output:&Path)->Result<Command,String>{
+fn command(root:&Path,check:&str,output:&Path,render_unity:bool)->Result<Command,String>{
     let mut cmd=match check {
         "Unreal Automation"=>crate::unreal::automation(root,output)?,
         "Rojo build"|"Roblox Studio smoke"=>{
@@ -119,7 +122,7 @@ fn command(root:&Path,check:&str,output:&Path)->Result<Command,String>{
             c.args(["build","default.project.json","-o"]).arg(output.join("game.rbxl"));
             c
         }
-        "Unity EditMode"|"Unity PlayMode"=>unity_command(&unity(root)?,root,&check[6..],output),
+        "Unity EditMode"|"Unity PlayMode"=>unity_command(&unity(root)?,root,&check[6..],output,render_unity),
         "Seeded smoke"=>{
             sources::resolve(root,"ugds.smoke.mjs")?;
             let mut c=Command::new(bin("node")?);
@@ -273,8 +276,7 @@ impl Drop for Scratch{
 fn plan(engine:&str,mode:Mode,rojo:bool,studio:bool)->Vec<&'static str>{
     if mode==Mode::Manual{return vec![]}
     match engine{
-        "Unity"|"Unity Web" if mode==Mode::Auto=>vec!["Unity EditMode","Unity PlayMode"],
-        "Unity"|"Unity Web"=>vec!["Unity EditMode"],
+        "Unity"|"Unity Web"=>vec!["Unity EditMode","Unity PlayMode"],
         "Unreal"=>vec!["Unreal Automation"],
         "Roblox" if mode==Mode::Auto&&studio=>vec!["Roblox Studio smoke"],
         "Roblox" if rojo=>vec!["Rojo build"],
@@ -318,7 +320,7 @@ pub async fn automatic(store:&Store,running:&Running,id:i64,engine:&str,mode:Mod
             report.push(NativeCheck::new(check,"Skipped","Engine settings changed."));
             break
         }
-        activity(&format!("Running {check}"));
+        activity(&format!("Running {check}{}",if check.starts_with("Unity "){" in the background"}else{""}));
         let result=match run_inner(store,running,id,check.into(),42,Some(mode),None).await{
             Ok(run)=>NativeCheck::new(check,&run.status,run.detail),
             Err(e)=>NativeCheck::new(check,"Skipped",e)
@@ -347,7 +349,7 @@ fn permit(mode:Mode,automatic:Option<Mode>,check:&str)->Result<(),String>{
     if automatic.is_some_and(|selected|selected!=mode||mode==Mode::Manual){
         return Err("Engine settings changed. Skipped this automatic check.".into())
     }
-    if mode==Mode::Headless&&matches!(check,"Unity PlayMode"|"Roblox Studio smoke"){
+    if mode==Mode::Headless&&check=="Roblox Studio smoke"{
         return Err(format!("{check} requires graphics. Choose Automatic or Manual to run it."))
     }
     Ok(())
@@ -385,11 +387,15 @@ async fn run_inner(store:&Store,running:&Running,id:i64,check:String,seed:u32,au
         std::fs::copy(source,&place).map_err(|_|"Could not copy the place for verification.")?;
         (true,String::new(),BTreeMap::new())
     }else{
-        let mut cmd=command(&root,&check,&output)?;
+        let render_unity=automatic.is_none()&&Mode::load(store,id)==Mode::Manual;
+        let mut cmd=command(&root,&check,&output,render_unity)?;
         if let Some(name)=&target{cmd.arg("-testFilter").arg(name);}
         allowed()?;
+        if check=="Unity PlayMode"&&render_unity&&Mode::load(store,id)!=Mode::Manual{
+            return Err("Engine settings changed. Rerun the check.".into())
+        }
         let limit=if check.starts_with("Unity ")||check=="Unreal Automation"{600}else{120};
-        execute(cmd,seed,Duration::from_secs(limit)).await?
+        execute(cmd,seed,Duration::from_secs(limit),check.starts_with("Unity ")).await?
     };
     if passed && check=="Seeded smoke" && values.is_empty(){passed=false;detail="No UGDS_METRICS observation received.".into();}
     if passed && (check=="Rojo build"||smoke) && !place.metadata().is_ok_and(|m|m.len()>0){passed=false;detail="No place was produced.".into();}
@@ -430,7 +436,7 @@ async fn run_inner(store:&Store,running:&Running,id:i64,check:String,seed:u32,au
     store.conn.lock().map_err(|e|e.to_string())?.execute("INSERT INTO studio_runs(project_id,payload) VALUES(?1,?2)",rusqlite::params![id,payload]).map_err(|e|e.to_string())?;
     Ok(run)
 }
-async fn execute(mut cmd:Command,seed:u32,limit:Duration)->Result<(bool,String,BTreeMap<String,f64>),String>{
+async fn execute(mut cmd:Command,seed:u32,limit:Duration,unity:bool)->Result<(bool,String,BTreeMap<String,f64>),String>{
     cmd.env("UGDS_SEED",seed.to_string()).env("CI","true");
     let (mut child,tree)=process_tree::spawn(&mut cmd)?;
     let mut pipe=child.stdout.take().ok_or("No process pipe.")?;
@@ -451,7 +457,11 @@ async fn execute(mut cmd:Command,seed:u32,limit:Duration)->Result<(bool,String,B
     let result=tokio::time::timeout(limit,wait).await;
     drop(tree);
     Ok(match result {
-        Ok(Ok((exit,bytes)))=>(exit.success(),format!("Process exited with code {}",exit.code().unwrap_or(-1)),metrics(&bytes)),
+        Ok(Ok((exit,bytes)))=>{
+            let reason=if unity&&!exit.success(){unity_setup::diagnostic(&bytes)}else{None};
+            let detail=reason.map(str::to_owned).unwrap_or_else(||format!("Process exited with code {}",exit.code().unwrap_or(-1)));
+            (exit.success(),detail,metrics(&bytes))
+        },
         Ok(Err(e))=>(false,e,BTreeMap::new()),
         Err(_)=>{let _=child.kill().await;(false,format!("Timed out after {} seconds.",limit.as_secs()),BTreeMap::new())}
     })
@@ -460,7 +470,7 @@ async fn execute(mut cmd:Command,seed:u32,limit:Duration)->Result<(bool,String,B
 #[test]
 fn engine_policy_limits_automatic_work(){
     for engine in ["Unity","Unity Web","Roblox","Unreal","Auto"]{assert!(plan(engine,Mode::Manual,true,true).is_empty());}
-    assert_eq!(plan("Unity",Mode::Headless,false,false),["Unity EditMode"]);
+    assert_eq!(plan("Unity",Mode::Headless,false,false),["Unity EditMode","Unity PlayMode"]);
     assert_eq!(plan("Unity",Mode::Auto,false,false),["Unity EditMode","Unity PlayMode"]);
     assert_eq!(plan("Unity Web",Mode::Auto,false,false),["Unity EditMode","Unity PlayMode"]);
     assert_eq!(plan("Unreal",Mode::Headless,false,false),["Unreal Automation"]);
@@ -470,7 +480,7 @@ fn engine_policy_limits_automatic_work(){
     assert!(plan("Roblox",Mode::Headless,false,true).is_empty());
     assert!(plan("three.js",Mode::Auto,true,true).is_empty());
     for check in ["Unity PlayMode","Roblox Studio smoke"]{
-        assert!(permit(Mode::Headless,None,check).is_err());
+        assert_eq!(permit(Mode::Headless,None,check).is_ok(),check=="Unity PlayMode");
         assert!(permit(Mode::Manual,None,check).is_ok());
         assert!(permit(Mode::Manual,Some(Mode::Auto),check).is_err());
         assert!(permit(Mode::Headless,Some(Mode::Auto),check).is_err());
@@ -528,11 +538,11 @@ fn unity_evidence_needs_a_complete_nonempty_nunit_summary(){
 
 #[test]
 fn unity_batch_modes_separate_graphics_and_wait_for_results(){
-    for platform in ["EditMode","PlayMode"]{
-        let cmd=unity_command(Path::new("Unity"),Path::new("Test Project"),platform,Path::new("Test Output"));
+    for (platform,render) in [("EditMode",false),("PlayMode",false),("EditMode",true),("PlayMode",true)]{
+        let cmd=unity_command(Path::new("Unity"),Path::new("Test Project"),platform,Path::new("Test Output"),render);
         let args=cmd.as_std().get_args().map(|arg|arg.to_str().unwrap()).collect::<Vec<_>>();
         assert!(args.contains(&"-batchmode")&&args.contains(&"-runTests")&&!args.contains(&"-quit"));
-        assert_eq!(args.contains(&"-nographics"),platform=="EditMode");
+        assert_eq!(args.contains(&"-nographics"),platform=="EditMode"||!render);
         assert!(args.windows(2).any(|a|a==["-testPlatform",platform]));
         assert!(args.windows(2).any(|a|a==["-projectPath","Test Project"]));
         assert!(args.windows(2).any(|a|a[0]=="-testResults"&&Path::new(a[1])==Path::new("Test Output/results.xml")));
@@ -557,8 +567,8 @@ async fn locked_unity_project_is_left_intact_and_reservations_are_released(){
     assert!(!running.busy());
     assert!(history(&db,id).unwrap().is_empty());
     db.conn.lock().unwrap().execute("INSERT INTO engine_mode(project_id,mode) VALUES(?1,'headless')",[id]).unwrap();
-    for check in ["Unity PlayMode","Roblox Studio smoke"]{
-        assert!(run(&db,&running,id,check.into(),42).await.unwrap_err().contains("requires graphics"));
+    for (check,reason) in [("Unity PlayMode","locked"),("Roblox Studio smoke","requires graphics")]{
+        assert!(run(&db,&running,id,check.into(),42).await.unwrap_err().contains(reason));
         assert!(!running.busy());
     }
     std::fs::remove_file(lock).unwrap();
@@ -571,7 +581,7 @@ async fn a_stalled_native_check_yields_a_failed_result(){
     let mut cmd=Command::new(bin("node").unwrap());
     spawn::hide_window_async(&mut cmd);
     cmd.args(["-e","setInterval(()=>{},1000)"]).stdout(Stdio::piped());
-    let (ok,detail,values)=execute(cmd,42,Duration::from_secs(1)).await.unwrap();
+    let (ok,detail,values)=execute(cmd,42,Duration::from_secs(1),false).await.unwrap();
     assert!(!ok&&detail.contains("Timed out")&&values.is_empty());
 }
 
@@ -611,7 +621,7 @@ async fn imported_three_game_replays_and_rejects_regression(){
     let c=run(&db,&running,id,"npm run test".into(),42).await.unwrap();
     assert_eq!(c.metrics,a.metrics);
     assert_eq!(c.status,"Passed");
-    let mut bad=command(&root,"Seeded smoke",Path::new(".")).unwrap();
+    let mut bad=command(&root,"Seeded smoke",Path::new("."),false).unwrap();
     let regression=bad.env("UGDS_SEED","42").arg("--miss-first").output().await.unwrap();
     assert!(!regression.status.success());
 }

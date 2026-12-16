@@ -9,7 +9,8 @@ export function managedEngine(engine:string){
 
 export function allowsCheck(check:string,mode:Policy|undefined){
   // Hold interactive checks until the project's saved policy is known.
-  if(check==='Unity PlayMode'||check==='Roblox Studio smoke')return mode==='auto'||mode==='manual';
+  if(check==='Unity PlayMode')return mode!==undefined;
+  if(check==='Roblox Studio smoke')return mode==='auto'||mode==='manual';
   return true;
 }
 

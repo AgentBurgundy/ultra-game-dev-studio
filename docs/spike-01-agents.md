@@ -320,10 +320,48 @@ Both install and complete `initialize` via `npx -y`:
 | `@agentclientprotocol/codex-acp` | 2.14.1 | `auth` (login/logout/status), `quota`, `providers`, `loadSession`, `sessionCapabilities` incl. `resume/list/close/delete/fork/options/title/additionalDirectories/systemPrompt`, `mcpCapabilities` {acp, http} — **no sse** |
 | `@agentclientprotocol/claude-agent-acp` | 0.117.1 | `auth`, `quota`, `providers`, `loadSession`, `sessionCapabilities` incl. `status` and `systemPrompt` with `mode.override`, `_meta.steering`, `_meta.sessionRead`, `promptQueueing` — **`authMethods: []`** |
 
-- The Claude adapter's **`authMethods` is empty**, consistent with the expired
-  OAuth session found in §3. This is a usable auth signal: an empty
-  `authMethods` on a Claude adapter means "installed, not authenticated".
+- The Claude adapter's **`authMethods` is empty**. This was initially read as an
+  auth signal, but §10 disproves it: the array stays empty after a successful
+  re-authentication. **Do not treat it as an auth signal.**
 - First `npx` run needs ~20 s to download before it answers `initialize`; the
   connector must allow a long startup window or pre-warm the adapter.
 - `systemPrompt` as a session capability means the orchestrator can inject a
   role prompt **without** burning a user turn.
+
+---
+
+## 10. Re-verification after re-authentication (13 Dec 2026, later)
+
+Claude Code was re-authenticated. Headless now works.
+
+**First turn:** exit 0, `is_error: false`, `result: "OK"`,
+`terminal_reason: "completed"`, `total_cost_usd` **0.4245**.
+`cache_creation_input_tokens` 52,622 — all `ephemeral_1h`, zero
+`ephemeral_5m`. `cache_read_input_tokens` 17,421, `input_tokens` 2,
+`output_tokens` 4. Model `claude-opus-5-5`, `contextWindow` 1,000,000,
+`maxOutputTokens` 128,000. `credential_expires_at` 2027-01-12T00:34:16Z.
+
+**Second identical turn, run immediately after:** `total_cost_usd` **0.39593**
+— barely cheaper. `cache_creation_input_tokens` 48,942 (still a 1-hour write),
+`cache_read_input_tokens` 21,530.
+
+### Findings
+- **A fresh `claude -p` costs ~$0.40 regardless of how trivial the task is.** The
+  cost is almost entirely a ~49k-token **1-hour cache write**: 48,942 tokens at
+  Opus 5.5's $8/MTok 1-hour write rate (2× base input) ≈ $0.39. This matches the
+  published pricing table exactly.
+- **The cache is not reused across separate `-p` invocations.** The second run
+  still wrote ~49k tokens and read back only ~21k. Spawning a new process per task
+  pays the write every single time.
+- **Consequence: never spawn a fresh Claude Code process per task.** Reuse one
+  session (an ACP session, or `--resume` / `--continue`) and let the prefix
+  cache pay off. Same lesson as mcode, but roughly 20× more expensive per mistake.
+- **Claude Code defaults to `claude-opus-5-5` with a 1M context window** — the
+  most expensive configuration available. The harness must pin a cheaper model for
+  cheap roles rather than inherit the default.
+- **Correction to §9:** `authMethods` on the Claude ACP adapter is *still* `[]`
+  even though headless now works. **An empty `authMethods` does NOT mean
+  unauthenticated** — the inference recorded in §9 was wrong. Do not use it as an
+  auth signal.
+- New stderr noise on some runs: `[mcp-sdk] SEP-2352: stored OAuth credential has
+  no 'issuer' stamp`. Keep stderr separate from the JSON stream.

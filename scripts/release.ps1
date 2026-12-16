@@ -175,6 +175,7 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 
 Copy-Item -LiteralPath $releaseExe -Destination (Join-Path $stage 'ultra-game-dev-studio.exe')
 if (Test-Path -LiteralPath $readme) { Copy-Item -LiteralPath $readme -Destination (Join-Path $stage 'README.md') }
+Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination (Join-Path $stage 'LICENSE')
 [System.IO.File]::WriteAllText((Join-Path $stage 'RELEASE-NOTES.md'), $notes, (New-Object System.Text.UTF8Encoding($false)))
 
 $zipName = 'ultra-game-dev-studio-' + $target + '-windows-x64.zip'

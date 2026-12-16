@@ -21,7 +21,7 @@ impl Hub {
         if state["complete"]==true || state["stopped"]==true ||
             (state["active"]!=true && state["changing"]!=true && state["issue"].as_str().is_some_and(|s|!s.is_empty())) {
             let mut policy=self.worker_approvals.lock().map_err(|e|e.to_string())?;
-            if policy.get(&project)==Some(&Some(plan)){policy.remove(&project);}
+            if policy.get(&project).is_some_and(|g|g.build_id==Some(plan)){policy.remove(&project);}
         }
         Ok(revision)
     }

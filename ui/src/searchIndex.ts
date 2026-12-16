@@ -3,15 +3,16 @@ import type {Job} from './specialists';
 import type {Project} from './types';
 import type {PreviewTab} from './previews';
 
-export type Screen=PreviewTab|'director'|'deck'|'map'|'verify'|'pieces'|'lab'|'post'|'shader';
+export type Screen=PreviewTab|'director'|'deck'|'map'|'verify'|'pieces'|'lab'|'post'|'shader'|'teams';
 export const screens:[Screen,string][]=[
-  ['director','Director'],['pieces','Game pieces'],['lab','Test lab'],['deck','Command deck'],['map','Game map'],['verify','Playtests'],
+  ['director','Director'],['pieces','Game pieces'],['lab','Test lab'],['deck','Command deck'],['teams','Cloud & Teams'],['map','Game map'],['verify','Playtests'],
   ['chat','Direct chat'],['prompts','Prompt library'],['files','Project files'],
   ['3d','3D models'],['rig','Rig & animation'],['sprite','Sprite sheets'],['shader','Shader lab'],['post','Post-processing'],['code','Code']
 ];
-export const pages=(project:boolean)=>screens.filter(([id])=>project?!['3d','sprite'].includes(id):id!=='files');
+export const pages=(project:boolean)=>screens.filter(([id])=>project?!['3d','sprite'].includes(id):!['files','teams'].includes(id));
 export type Destination={page:Screen;title:string;hint:string;category:string;file?:string;project?:number;record?:string;owner?:number;terms?:string};
 const aliases:Partial<Record<Screen,string>>={
+  teams:'cloud team collaboration shared workspace assignments claim sync github handoff specialists',
   director:'game details team models planning',deck:'agents tasks approvals queue',
   lab:'compare benchmark test suite side by side generation models rigging animations concept art',
   pieces:'effects components workshop features library vfx individual parts',post:'postprocessing post processing studio grade color grading bloom vignette effects',

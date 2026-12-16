@@ -73,7 +73,7 @@ const recoverStep=['Diagnose blockers','deck','Inspect the paused build, the pro
 type Props={
   index:GameIndex|null;refresh:()=>void;builds:Builds; director:DirectorState; project:Project|null; detected:string; art:Branding;
   models:Record<string,ConnectInfo>; working:boolean; assign:(draft:Draft)=>void;
-  navigate?:(page:Screen)=>void;create:()=>void; rescan:()=>void; scanning:boolean;connectModels?:()=>void;openMotion?:(query:string)=>void;
+  navigate?:(page:Screen,target?:string)=>void;create:()=>void; rescan:()=>void; scanning:boolean;connectModels?:()=>void;openMotion?:(query:string)=>void;
   focusMode:boolean;setFocusMode:(active:boolean)=>void;openTour:()=>void;
 };
 const panelIcon='M3 4h18v16H3zM15 4v16';
@@ -290,7 +290,8 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
     setPane('Details');
     save({...details,...updates});setUndo(details);toggle(true);
   }
-  function openStudio(page:Destination){
+  function openStudio(page:Destination,teamGoal?:string){
+    if(page==='teams'&&teamGoal){navigate?.('teams','plan:'+teamGoal);return}
     if(page==='Worlds'){window.dispatchEvent(new CustomEvent('ultra-world'));return}
     if(page==='Motion'){openMotion?.('');return}
     if(screens.some(([key])=>key===page)){navigate?.(page as Screen);return}
@@ -485,10 +486,6 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
         </div>
         <div className="director-foot">
           {cleanup.setting}
-          {d.designing&&!asset&&actual!=='Roblox'&&<label title="For new games, run two extra tasks to build and test one room with temporary art. Full production waits for your approval.">
-            <input type="checkbox" checked={d.roomFirst} disabled={d.busy||!!interview} onChange={e=>d.setRoomFirst(e.target.checked)}/>
-            Play one room first · +2 tasks
-          </label>}
           {!!d.provided.length&&<button className="pinned-link" onClick={()=>{setPane('Details');toggle(true)}} title="View concept art for new builds">{d.provided.length} pinned reference{d.provided.length===1?'':'s'}</button>}
           {paused&&status===pauseLabel&&!cleanup.explicit&&!action.motion?
             <button className="review-pause" onClick={reviewPause} title={currentRun?.issue||pauseLabel}>

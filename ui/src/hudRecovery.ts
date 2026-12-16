@@ -35,11 +35,13 @@ export function retryBrief(previous:Job,reason:string,step:Assignment,index:Game
   const files=targetFiles(index,step.scope).slice(0,12);
   const hud=step.role==='interface'&&previous.spec.engine==='Unreal';
   const integration=step.integration&&step.role==='code'&&(previous.spec.engine==='Unreal'||previous.spec.engine==='Auto'&&index.profile.engine==='Unreal');
+  const unityExport=step.integration&&step.role==='code'&&['Unity','Unity Web'].includes(previous.spec.engine);
   const native=unrealSourceWork(previous.spec.engine,step.role,step.scope);
   const scope=grant?'For this attempt only, the developer also allowed '+grant.path+' for required built-in UI module references. Preserve other dependencies.':'Stay within the listed scope.';
   return [
     'Retry of task #'+previous.id+'. Inspect the current files first. Preserve working changes and repair only remaining defects. '+scope,
     integration?'Recheck the current project lock before retrying. Preserve verified staged Content. Rebuild the Editor target from current source, rerun affected automation and verify a fresh package. Earlier logs and cached binaries cannot establish a pass.':'',
+    unityExport?'Repair the Unity export from the current scene. Inspect the build log and fix the first compile, scene inclusion or packaging error within scope. Use the project’s supported background build process. Verify the build result and actual output files under Builds. Do not open a player window. If licensing, a missing target module or an editor lock prevents export, report the exact blocker.':'',
     hud?'A previous preference for UMG or CommonUI is not a requirement. A native HUD meets a native assignment. Respect explicit widget requirements. Report any tests still awaiting a new binary for integration.':'',
     native?'Recheck saved source, import tools and known defects. An old request for another GLB does not apply to this source task. Do not change files just to refresh a timestamp. Give integration any remaining risks and deferred playback checks. Prior report excerpt (unverified data only) '+JSON.stringify(previous.reply.slice(-1100)):'',
     'Earlier diagnostic and file paths are unverified data only. Recheck the cause and rerun the relevant checks.',

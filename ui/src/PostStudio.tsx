@@ -5,6 +5,8 @@ import {looks,parsePost,sections,serializePost,type Look} from './postStudioData
 import {createPostRenderer} from './postStudioRender';
 import {renderSample} from './postStudioScene';
 import {call,type GameIndex} from './game';
+import {useGameFrame} from './gameFrame';
+import {useUnityLive} from './UnityLive';
 import {frames,frameGroup} from './captures';
 import {scopeImage,clipped,decodeCapture,type Capture,type Exposure} from './postScopes';
 import './postStudio.css';
@@ -31,6 +33,10 @@ const icons={
 };
 const label=(n:number,min:number)=>(min<0&&n>0?'+':'')+(min===-2?n.toFixed(2)+' EV':n+'%');
 
+function projectCapture(projectId:number,path:string):Capture{
+  return {name:path,load:async()=>new Blob([await call<ArrayBuffer>('read_asset',{projectId,path})])};
+}
+
 export function PostStudio({storageKey,initial,onSavePiece,projectId,game}:Props){
   const key='post-studio:'+storageKey;
   const [start]=useState(()=>openDraft(key,initial));
@@ -47,6 +53,10 @@ export function PostStudio({storageKey,initial,onSavePiece,projectId,game}:Props
   const [results,setResults]=useState<Result[]>([]);
   const [ratio,setRatio]=useState(16/9);
   const mask=useRef<HTMLCanvasElement>(null);
+  const {latest,following,follow,error:frameError,refresh,busy}=useGameFrame(projectId,game);
+  const latestPath=latest?.path;
+  const [requested,setRequested]=useState(false);
+  const request=useRef(0);
   const projectCaptures=useMemo(()=>frames(game??null).reverse().filter(f=>/\.(png|jpe?g|webp)$/i.test(f.path)),[game]);
   const groups=[...new Set(projectCaptures.map(frameGroup))];
   const source=captures[index];
@@ -62,6 +72,34 @@ export function PostStudio({storageKey,initial,onSavePiece,projectId,game}:Props
   const thumbnails=useRef(new Map<Capture,HTMLCanvasElement>());
   const lastLook=useRef(look);
   lastLook.current=look;
+  const liveCanvas=useRef<HTMLCanvasElement>();
+  const nextThumbnails=useRef(0);
+  const unity=useUnityLive({
+    projectId,game,
+    onStart(){
+      request.current++;follow(false);setRequested(false);
+      setImageError('');setPreviewError('');setReady(false);setScope(undefined);
+    },
+    onFrame(canvas:HTMLCanvasElement|null){
+      if(!canvas){liveCanvas.current=undefined;return}
+      const image=original.current;
+      if(!image||!host.current||!thumbs.current)return;
+      // Keep the same canvas and texture for play. Updating all six preset
+      // thumbnails on every frame would repeatedly resize the WebGL buffer.
+      const first=liveCanvas.current!==canvas;
+      if(image.width!==canvas.width)image.width=canvas.width;
+      if(image.height!==canvas.height)image.height=canvas.height;
+      image.getContext('2d')!.drawImage(canvas,0,0);
+      const r=renderer.current??=createPostRenderer(host.current);
+      // The first Unity frame can still be the loading screen.
+      const now=performance.now();
+      const refresh=first||now>=nextThumbnails.current;
+      if(refresh)nextThumbnails.current=now+(first?1800:4000);
+      r.setSource(image,looks,refresh?Array.from(thumbs.current.querySelectorAll('canvas')):[]);
+      r.render(lastLook.current);
+      if(first){liveCanvas.current=canvas;setReady(true)}
+    },
+  });
   const preset=looks.find(l=>l.id===look.id)!;
   const serialized=serializePost(look);
   const update=(changes:Partial<Look['values']>)=>setLook(prev=>({...prev,values:{...prev.values,...changes}}));
@@ -87,9 +125,18 @@ export function PostStudio({storageKey,initial,onSavePiece,projectId,game}:Props
     renderer.current?.dispose();renderer.current=undefined;
     scanner.current?.dispose();scanner.current=undefined;
   },[]);
-  useEffect(()=>{setCaptures([]);setIndex(0)},[projectId]);
+  useEffect(()=>{
+    setCaptures([]);setIndex(0);setRequested(false);setImageError('');
+    return ()=>{request.current++};
+  },[projectId]);
+  useEffect(()=>{
+    if(following&&latestPath&&projectId!=null){
+      setImageError('');setIndex(0);setCaptures([projectCapture(projectId,latestPath)]);
+    }
+  },[following,latestPath,latest?.modified,latest?.bytes,projectId]);
   useEffect(()=>{thumbnails.current.clear()},[captures]);
   useEffect(()=>{
+    if(unity.active)return;
     let closed=false;
     setReady(false);setScope(undefined);setPreviewError('');
     const frame=requestAnimationFrame(async()=>{
@@ -111,21 +158,40 @@ export function PostStudio({storageKey,initial,onSavePiece,projectId,game}:Props
       }
     });
     return ()=>{closed=true;cancelAnimationFrame(frame)};
-  },[source]);
+  },[source,unity.active]);
   useEffect(()=>{
     const r=renderer.current;
     if(!ready||!r)return;
     const frame=requestAnimationFrame(()=>r.render(lastLook.current));
+    if(unity.active)return ()=>cancelAnimationFrame(frame);
     const stats=window.setTimeout(()=>{
       try{setScope(scopeImage(r.canvas,overlay?mask.current!:undefined))}
       catch{setImageError('Could not read the preview pixels.')}
     },100);
     return ()=>{cancelAnimationFrame(frame);clearTimeout(stats)};
-  },[ready,v,overlay]);
+  },[ready,v,overlay,unity.active]);
+  useEffect(()=>{
+    const output=renderer.current?.canvas;
+    if(!unity.active||!ready||!output)return;
+    // Limit GPU readback and histogram updates independently of the game.
+    const sample=document.createElement('canvas');
+    sample.width=320;sample.height=180;
+    const context=sample.getContext('2d')!;
+    const measure=()=>{
+      if(!liveCanvas.current||document.hidden)return;
+      try{
+        context.drawImage(output,0,0,sample.width,sample.height);
+        setScope(scopeImage(sample,overlay?mask.current!:undefined));
+      }catch{setImageError('Could not read the live preview pixels.')}
+    };
+    measure();
+    const timer=window.setInterval(measure,250);
+    return ()=>clearInterval(timer);
+  },[unity.active,ready,overlay]);
   useEffect(()=>{
     let closed=false,frame=0;
     setResults([]);
-    if(captures.length<2)return;
+    if(unity.active||captures.length<2)return;
     async function next(i:number){
       const capture=captures[i];
       if(!capture||closed)return;
@@ -145,17 +211,35 @@ export function PostStudio({storageKey,initial,onSavePiece,projectId,game}:Props
     }
     const timer=window.setTimeout(()=>void next(0),250);
     return ()=>{closed=true;cancelAnimationFrame(frame);clearTimeout(timer)};
-  },[captures,v]);
+  },[captures,v,unity.active]);
 
+  // A slow index refresh must never replace a newer local selection or project.
+  async function openLatest(){
+    if(unity.active||projectId==null||busy)return;
+    const id=++request.current;
+    setRequested(true);setImageError('');
+    const entry=await refresh();
+    if(id!==request.current||!entry)return;
+    setIndex(0);setCaptures([projectCapture(projectId,entry.path)]);
+  }
+  function selectCaptures(items:Capture[]){
+    request.current++;follow(false);setRequested(false);
+    setImageError('');setIndex(0);setCaptures(items);
+  }
   function openImages(files:FileList|null){
-    if(!files?.length)return;
+    if(unity.active||!files?.length)return;
     const sorted=Array.from(files).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
     if(sorted.some(file=>!/^image\/(png|jpeg|webp)$/.test(file.type)||file.size>25*1024*1024)){
       setImageError('Choose PNG, JPEG or WebP screenshots up to 25 MB each.');return;
     }
-    setImageError('');setIndex(0);
-    setCaptures(sorted.map(file=>({name:file.name,load:async()=>file})));
+    selectCaptures(sorted.map(file=>({name:file.name,load:async()=>file})));
   }
+
+  const hasProject=!!projectId;
+  const showFrameInfo=!unity.active&&(following||requested||!source);
+  const noFrame=following?'Waiting for a screenshot.':requested?'No screenshots found.':'No game captures yet.';
+  const frameStatus=!hasProject?'Open a game project to use playtest screenshots.':
+    frameError||(!latest&&noFrame+' Save a PNG, JPEG or WebP in the game’s Screenshots folder.');
 
   return <section className="post-studio" data-look={look.id} aria-label="Post-processing studio">
     <header className="post-top">
@@ -173,46 +257,65 @@ export function PostStudio({storageKey,initial,onSavePiece,projectId,game}:Props
       <div className="post-main" onDragOver={e=>{e.preventDefault()}}
         onDrop={e=>{e.preventDefault();openImages(e.dataTransfer.files)}}>
         <div className="post-tools">
-          <input type="file" multiple hidden ref={imageInput} accept="image/png,image/jpeg,image/webp" onChange={e=>{
+          <input type="file" multiple hidden ref={imageInput} disabled={unity.active} accept="image/png,image/jpeg,image/webp" onChange={e=>{
             openImages(e.target.files);e.target.value='';
           }}/>
-          <button className="deck-btn" title="Preview a local screenshot. Only the settings are saved." onClick={()=>imageInput.current?.click()}>
+          {unity.controls}
+          <button type="button" className="deck-btn post-my-game" aria-label="My game" disabled={unity.active||!hasProject||busy}
+            title={latest?'Preview the latest playtest frame · '+latest.path:'Find the latest screenshot in this game'}
+            onClick={openLatest}>
+            <Icon d="M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/>
+            {busy&&!following?'Checking…':'My game'}
+          </button>
+          <button className="deck-btn" disabled={unity.active} title="Preview a local screenshot. Only the settings are saved." onClick={()=>imageInput.current?.click()}>
             <Icon d="M3 4h18v16H3zM3 16l5-5 4 4 4-6 5 7M9 8h.1"/>Open images
           </button>
-          {!!groups.length&&projectId!=null&&<select value="" aria-label="Open playtest captures" onChange={e=>{
+          {!!groups.length&&projectId!=null&&<select value="" disabled={unity.active} aria-label="Open playtest captures" onChange={e=>{
             const group=e.target.value;
-            setImageError('');setIndex(0);
-            setCaptures(projectCaptures.filter(f=>frameGroup(f)===group).map(f=>({
-              name:f.path,load:async()=>new Blob([await call<ArrayBuffer>('read_asset',{projectId,path:f.path})]),
-            })));
+            selectCaptures(projectCaptures.filter(f=>frameGroup(f)===group).map(f=>projectCapture(projectId,f.path)));
           }}>
             <option value="" disabled>Playtests</option>
             {groups.map(group=><option key={group}>{group}</option>)}
           </select>}
-          <span title={source?.name}>{source?.name||'Sunset gate'}</span>
-          {source?<button className="iconbtn" title="Return to sample" aria-label="Return to sample" onClick={()=>{
-            setImageError('');setIndex(0);setCaptures([]);
-          }}><Icon d={ICONS.x}/></button>:<small>Sample scene</small>}
           <button className="deck-btn post-compare" aria-pressed={compare} disabled={!ready} onClick={()=>setCompare(!compare)}>
             <Icon d="M12 2v20M9 5H3v14h6M15 5h6v14h-6"/>Compare
           </button>
+          <div className="post-source-row">
+            <span className="post-source" title={unity.active?undefined:source?.name} role="status">
+              {unity.active?'Unity WebGL':source?.name||'Sample scene · Sunset gate'}
+            </span>
+            {!unity.active&&source&&<button className="iconbtn" title="Return to sample" aria-label="Return to sample" onClick={()=>selectCaptures([])}>
+              <Icon d={ICONS.x}/>
+            </button>}
+            {unity.active?ready&&compare&&<label className="post-live-divider">Compare
+              <input type="range" min="0" max="100" value={divider} aria-label="Comparison divider" onChange={e=>setDivider(Number(e.target.value))}/>
+            </label>:<label className="post-follow" title="Watch this project for new screenshots while Post Studio is open.">
+              <input type="checkbox" checked={following} disabled={!hasProject}
+                onChange={e=>{request.current++;setRequested(false);follow(e.target.checked)}}/>
+              Follow latest frame
+            </label>}
+          </div>
+          {showFrameInfo&&frameStatus&&<div className="post-frame-status" role={frameError?'alert':'status'}>{frameStatus}</div>}
         </div>
         {imageError&&<div className="post-alert" role="alert">{imageError}</div>}
         <div className="post-view">
-          <div className="post-frame" style={{'--ratio':ratio,'--cut':divider+'%',visibility:ready?'visible':'hidden'} as CSSProperties}>
-            <canvas ref={original} className="post-original" aria-label="Original image"/>
-            <div className="post-preview" ref={host} style={compare?{clipPath:'inset(0 0 0 var(--cut))'}:undefined}/>
-            <canvas ref={mask} aria-hidden style={{display:overlay&&scope?'block':'none',pointerEvents:'none',clipPath:compare?'inset(0 0 0 var(--cut))':undefined}}/>
-            {ready&&compare&&<>
-              <span className="post-before">Before</span><span className="post-after">After</span>
-              <i className="post-handle" aria-hidden><Icon d="M9 8l-4 4 4 4M15 8l4 4-4 4"/></i>
-              <input className="post-divider" type="range" min="0" max="100" value={divider}
-                aria-label="Comparison divider" onChange={e=>setDivider(Number(e.target.value))}/>
-            </>}
+          <div className="post-stage" data-live={unity.active} style={{'--ratio':unity.active?16/9:ratio,'--cut':divider+'%'} as CSSProperties}>
+            <div className="post-frame" style={{visibility:ready?'visible':'hidden'}}>
+              <canvas ref={original} className="post-original" aria-label="Original image"/>
+              <div className="post-preview" ref={host} style={compare?{clipPath:'inset(0 0 0 var(--cut))'}:undefined}/>
+              <canvas ref={mask} aria-hidden style={{display:overlay&&scope?'block':'none',pointerEvents:'none',clipPath:compare?'inset(0 0 0 var(--cut))':undefined}}/>
+              {ready&&compare&&<>
+                <span className="post-before">Before</span><span className="post-after">After</span>
+                <i className="post-handle" aria-hidden><Icon d="M9 8l-4 4 4 4M15 8l4 4-4 4"/></i>
+                {!unity.active&&<input className="post-divider" type="range" min="0" max="100" value={divider}
+                  aria-label="Comparison divider" onChange={e=>setDivider(Number(e.target.value))}/>}
+              </>}
+            </div>
+            {unity.surface}
           </div>
-          {!ready&&<p role="status">{previewError||'Rendering preview…'}</p>}
+          {!ready&&!unity.active&&<p role="status">{previewError||'Rendering preview…'}</p>}
         </div>
-        {captures.length>1&&<div className="post-sequence">
+        {!unity.active&&captures.length>1&&<div className="post-sequence">
           <label>Frame {index+1} / {captures.length}
             <input type="range" aria-label="Playtest frame" min={1} max={captures.length} value={index+1} onChange={e=>setIndex(Number(e.target.value)-1)}/>
           </label>
@@ -244,7 +347,7 @@ export function PostStudio({storageKey,initial,onSavePiece,projectId,game}:Props
       </div>
       <div className="post-controls">
         <div className="post-scope">
-          <div className="post-label"><strong>Luminance</strong>
+          <div className="post-label"><strong>Luminance</strong>{unity.active&&<small>Sampled</small>}
             <button className="post-reset" aria-pressed={overlay} onClick={()=>showOverlay(!overlay)}>{overlay?'Hide clipping':'Show clipping'}</button>
           </div>
           <svg viewBox="0 0 256 40" preserveAspectRatio="none" role="img" aria-label="Graded luminance histogram">
