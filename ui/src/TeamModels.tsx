@@ -4,6 +4,7 @@ import {chooseModel,denyReason,optionId,projectAccess,readRouting,savedSelection
 import {ProjectProviderPolicy} from './ProjectProviderPolicy';
 import {Portrait} from './pixel';
 import {WorkerApprovalButton,useWorkerApprovals} from './WorkerApprovals';
+import {CustomAgents} from './CustomAgents.tsx';
 
 const roles=[...ROLES.filter(r=>r.id!=='import'),{id:'integration',name:'Integration engineer'}];
 export function TeamModels({id,providers,director,connect}:{id:number;providers:Provider[];director:Selection;connect?:()=>void}){
@@ -35,6 +36,7 @@ export function TeamModels({id,providers,director,connect}:{id:number;providers:
     </select>;
   }
   return <div className="details-scroll model-settings">
+    {id>0&&<CustomAgents key={'agents-'+id} projectId={id}/>}
     {id>0&&<ProjectProviderPolicy key={id} id={id} providers={providers}/>}
     <label>Team default{picker('team','Team default')}</label>
     {director.agent==='ollama'&&!access?.allowed&&<p>Best available and overrides can send project context to other providers. Use Project access to restrict this game.</p>}

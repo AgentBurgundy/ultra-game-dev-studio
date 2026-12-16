@@ -70,20 +70,20 @@ export function installSteps(order:Install,plan:Job,parsed:Step[]):Step[]{
   const steps:Step[]=[];
   const add=(step:Omit<Step,'dependsOn'>)=>steps.push({...step,dependsOn:steps.map((_,i)=>i+1)});
   if(create){
-    if(role.endsWith('-3d')||role==='textures')add({role:'concept',scope:'',
+    if(role.endsWith('-3d')||role==='textures')add({role:'concept',customAgentId:parsed.find(t=>t.role==='concept')?.customAgentId,scope:'',
       goal:'Make one reference for the requested asset only. Follow the asset description and exclusions. Match the existing game.'});
     const artist=parsed.find(t=>t.role===role);
     const root=role==='shaders'||role==='animation'||role==='materials'?
       (plan.spec.engine.startsWith('Unity')?'Assets':plan.spec.engine==='Roblox'?'src/shared':plan.spec.engine==='Unreal'?'Content':'src/game'):'Art';
     const task=role==='animation'?'Produce a local runtime animation for the existing rig. Include the binding and playable trigger. ':
       role==='textures'?'Deliver the requested PNG in its intended layout. Use animation cells only for an animated sheet. ':'';
-    add({role,scope:artist?.scope||root+'/LibraryAssets/plan-'+plan.id,
+    add({role,customAgentId:artist?.customAgentId,scope:artist?.scope||root+'/LibraryAssets/plan-'+plan.id,
       summary:'Create the requested asset for the current game.',
       goal:'Create just the requested asset from the description and exclusions. '+task+protect+' Keep the source editable and hand the exact export path and import settings to integration.'});
   }
   const wire=parsed.filter(t=>t.role==='code').pop();
   const use=order.recipe==='motion-clip'?'Use the retargeted clip from the Animator. Never spawn the source model.':create?'Use the actual exported file from the specialist.':'Use this exact source '+JSON.stringify(source)+'. Copy into the engine asset tree where needed. Keep the original intact. Never regenerate it.';
-  add({role:'code',scope:wire?.scope||'',summary:'Connect the asset to the playable scene and rebuild.',
+  add({role:'code',customAgentId:wire?.customAgentId,scope:wire?.scope||'',summary:'Connect the asset to the playable scene and rebuild.',
     goal:'Integrate the requested asset. '+use+' Placement: '+order.placement+' '+protect+' Verify the runtime binding, scale, orientation and appearance, then rebuild.'});
   add({role:'review',scope:'',summary:'Verify the new asset appears in play and after restart.',
     goal:'Verify the exact asset in the running game at this placement: '+order.placement+' Trace it to the delivered file. Capture the result, retry, and report missing or placeholder assets.'});

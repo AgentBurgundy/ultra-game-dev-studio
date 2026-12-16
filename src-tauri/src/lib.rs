@@ -1,5 +1,6 @@
 pub mod acp;
 mod blender;
+mod starter;
 mod github;
 mod prerequisites;
 mod director_mcp;
@@ -741,6 +742,7 @@ pub fn run() {
                         .unwrap_or_else(|_| std::path::PathBuf::from("."))
                 });
             let store = Store::open(&dir.join("ugds.sqlite3"))?;
+            blender::init(&dir);
             app.manage(trials::Storage(dir));
             app.manage(store);
             let pricing = Pricing::from_json(include_str!("../pricing.json"))?;
@@ -850,6 +852,9 @@ pub fn run() {
             unreal::package::cancel_package,
             unreal::smoke::smoke_unreal,
             blender::blender_status,
+            blender::choose_blender,
+            blender::setup::blender_setup,
+            starter::install_starters,
             github::github_status,
             github::github_repos,
             github::github_clone,

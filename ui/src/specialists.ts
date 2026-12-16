@@ -201,7 +201,8 @@ export function sliceDetails(reply:string) {
 // many files. Never truncate that list or silently broaden the write scope.
 const scopeBytes=1500;
 const encoder=new TextEncoder();
-type PlanTask={role:string;goal:string;scope:string;dependsOn:number[];summary?:string;subjects?:string[];reads?:string[]};
+export const validCustomId=/^custom-[a-z0-9-]{1,48}$/;
+type PlanTask={role:string;customAgentId?:string;goal:string;scope:string;dependsOn:number[];summary?:string;subjects?:string[];reads?:string[]};
 function readPlan(reply:string):PlanTask[]|string{
   try {
     const plan=planObject(reply);
@@ -212,6 +213,14 @@ function readPlan(reply:string):PlanTask[]|string{
     for(const task of plan.tasks){
       const step='Step '+(parsed.length+1);
       if(!task||!ROLES.some(r=>r.id===task.role&&!['orchestrator','import'].includes(r.id)))return step+' has an unsupported specialist role.';
+      if(task.customAgentId!==undefined){
+        if(typeof task.customAgentId!=='string'||!validCustomId.test(task.customAgentId))
+          return step+' has an invalid custom agent ID. Choose an enabled agent from this project’s roster.';
+        if(advisory(task.role)||cinematicRoles.some(r=>r.id===task.role))
+          return step+' cannot use a custom agent for that role.';
+      }
+      if(task.role==='concept'&&parsed.some(t=>t.role==='concept'&&(t.customAgentId||task.customAgentId)))
+        return 'Use a single concept assignment for the custom artist.';
       if(typeof task.goal!=='string'||!task.goal.trim())return step+' has no assignment.';
       if(task.goal.length>2500)return step+' exceeds the 2,500-character assignment limit.';
       if(typeof task.scope!=='string')return step+' has no file list.';
@@ -226,6 +235,7 @@ function readPlan(reply:string):PlanTask[]|string{
       if(subjects.length+parsed.reduce((n,t)=>n+(t.subjects?.length??0),0)>conceptLimit)
         return step+' brings the reference set above '+conceptLimit+' subjects. Split the references into smaller batches.';
       parsed.push({role:task.role,goal:task.goal,...(subjects.length?{subjects}:{}),...(typeof task.summary==='string'?{summary:task.summary}:{}),scope:task.role==='branding'?'Branding':task.role==='concept'?'Art/References':task.scope,dependsOn:deps});
+      if(task.customAgentId)parsed[parsed.length-1].customAgentId=task.customAgentId;
       if(reads.length)parsed[parsed.length-1].reads=[...new Set<string>(reads)];
     }
     return parsed;

@@ -1,6 +1,7 @@
 import {ENGINES,ROLES,advisory,roleOf} from './specialists.ts';
 import {pages,type Screen} from './searchIndex.ts';
 import {shorten} from './briefContext.ts';
+import {validStarterIds} from './starterLibrary.ts';
 
 export const studioMarker='<<<STUDIO>>>';
 const destinations=['Details','Activity','Models','Playtests','Assets','Cinematics','Worlds','Motion'] as const;
@@ -15,12 +16,13 @@ export type EditOptions={
   mechanicFrom?:string;mechanicTo?:string;
 };
 export type StudioTool=
-  |{tool:'inspect';source:'files'|'jobs'|'build'|'motion'|'characters'|'blender'|'prerequisites';query:string}
+  |{tool:'inspect';source:'files'|'jobs'|'build'|'motion'|'starters'|'characters'|'blender'|'prerequisites';query:string}
   |{tool:'open';page:Destination}
   |{tool:'engine';engine:string;fromEngine?:string}
   |{tool:'remove';step:number;role:string}
   |({tool:'edit';roles:string[];brief:string}&EditOptions)
-  |{tool:'build'|'plan';engine?:string;direction?:string;fromEngine?:string}
+  |{tool:'build';engine?:string;direction?:string;fromEngine?:string;packIds?:string[]}
+  |{tool:'plan';engine?:string;direction?:string;fromEngine?:string}
   |{tool:'test'|'resume';engine?:never;direction?:never}
   |{tool:'cancel'|'play'|'reviewArt'};
 export type ActionContext={turn:string;project:number;plan:number;version?:number};
@@ -39,7 +41,9 @@ export function studioInstructions(c:ActionContext,native=false){
     'For an explicit migration use engine for the destination and fromEngine for the source on engine, build or plan. Comparisons are questions. Never infer a switch from a file, earlier pitch or example.',
     'build starts development, including a replacement for an incompatible paused build. plan creates a draft for review ONLY if the developer requests planning without implementation. Optional engine on either tool when explicitly specified. Keep their game direction and prioritize a playable result. A design preference alone does not authorize production.',
     'For build or plan, add optional direction (string, up to 1200 characters) when the planner needs context beyond the latest message. Resolve short approvals to the chosen idea. Capture the player action, the distinctive cue or feel, what must stay intact and a way to tell in play. Include relevant findings from this turn’s inspections, distinguishing observations from ideas. Omit discarded alternatives, raw tool output, commands and permissions. This is design context only.',
-    'inspect with source '+(c.project?'files, jobs, build, characters, motion, ':'')+'blender or prerequisites and optional query (string, up to 150 characters). You can inspect '+(native?'four times':'twice')+' before answering or acting. Check actual evidence before diagnosing missing work. Use blender for local Blender availability and version.',
+    'inspect with source '+(c.project?'files, jobs, build, characters, motion, ':'')+'starters, blender or prerequisites and optional query (string, up to 150 characters). You can inspect '+(native?'four times':'twice')+' before answering or acting. Check actual evidence before diagnosing missing work. Use blender for local Blender availability and version.',
+    'For free 3D models or animations and quick 3D prototypes, inspect starters. Use an empty query to see all bundled packs or a few English keywords for the subject and actions. Match the game, rig and moves by meaning. Report each pack’s source, license, fit and gaps. The original Studio robot is a Studio sample. World Kit packs are CC0. Distinguish bundled clips from separate downloads needing retargeting. Coverage is limited to the curated catalog.',
+    'Only on an explicit request to build a playable 3D prototype, build can propose packIds (array of unique bundled IDs from starters) for developer review. Pick only useful packs. Respect exact Starter packs selections. Omit for custom production, 2D, incompatible assets, plans and questions. Preserve existing characters and rigs. Never put paths, URLs or external motion IDs in packIds.',
     'For engine setup use prerequisites to check the selected engine. If Auto, ask which engine to use. Explain what is installed, what is missing and the shortest next step. Distinguish optional integrations from actual requirements. Unity batch mode works without MCP.',
     c.project&&'test starts a playtest. play offers a verified local player launch.',
     c.plan&&'edit with roles (array of one to four specialist ids) and brief (a concrete change and how to verify it, up to 1400 characters). Use it for additions and corrections, including while planning, before assignments exist. Carry forward relevant prior feedback. Stay within the developer’s requested change. Never invent file paths, commands, permissions or steps. Roles: '+editable.map(r=>r.id+' ('+r.name+')').join(', ')+'.',
@@ -88,12 +92,12 @@ function validate(tool:string,a:Record<string,any>,c:ActionContext):StudioTool {
   if(a.fromEngine!==undefined&&(!engine||a.fromEngine==='Auto'||!ENGINES.includes(a.fromEngine)||a.fromEngine===a.engine))return invalid();
   if(tool==='open'&&keys('page')&&studioPages(!!c.project).some(p=>p.key===a.page))return {tool,page:a.page};
   if(tool==='engine'&&keys('engine','fromEngine')&&engine)return {tool,engine:a.engine,...migration};
-  if((tool==='build'||tool==='plan')&&keys('engine','fromEngine','direction')&&(engine||a.engine===undefined)){
-    if(a.direction===undefined)return {tool,engine:a.engine,...migration};
-    if(typeof a.direction==='string'&&a.direction.trim()&&a.direction.length<=1200&&!a.direction.includes('<<<'))
-      return {tool,engine:a.engine,...migration,direction:a.direction.trim()};
+  if((tool==='build'||tool==='plan')&&keys('engine','fromEngine','direction',...(tool==='build'?['packIds']:[]))&&(engine||a.engine===undefined)){
+    if(a.packIds!==undefined&&!validStarterIds(a.packIds))return invalid();
+    if(a.direction===undefined||typeof a.direction==='string'&&a.direction.trim()&&a.direction.length<=1200&&!a.direction.includes('<<<'))
+      return {tool,engine:a.engine,...migration,...a.direction?{direction:a.direction.trim()}:{},...a.packIds?{packIds:a.packIds}:{}};
   }
-  if(tool==='inspect'&&keys('source','query')&&(['blender','prerequisites'].includes(a.source)||c.project&&['files','jobs','build','motion','characters'].includes(a.source))&&
+  if(tool==='inspect'&&keys('source','query')&&(['blender','prerequisites','starters'].includes(a.source)||c.project&&['files','jobs','build','motion','characters'].includes(a.source))&&
     (a.query===undefined||typeof a.query==='string'&&a.query.length<=150))return {tool,source:a.source,query:a.query??''};
   if(c.project&&(tool==='play'||tool==='test')&&keys())return {tool};
   if(c.project&&c.plan){

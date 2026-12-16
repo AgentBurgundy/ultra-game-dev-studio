@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFi
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rigExample } from './rig-fixture.mjs';
+import { blenderUi } from './blender-ui.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const repo = resolve(here, '..');
@@ -1054,6 +1055,64 @@ async function reviseLiveBuild() {
   await waitFor('!!document.querySelector(".make-brand")');
 }
 
+async function customAgentLaunch(choose) {
+  const dialog = '.custom-agents:modal';
+  const field = name => dialog + ' [aria-label="' + name + '"]';
+  const open = async () => {
+    await clickText('.deck button', 'Custom agents');
+    await waitFor(`!!document.querySelector(${q(dialog)})`, {label:'custom agent manager'});
+  };
+  const name = 'Slope scout';
+  const prompt = 'Measure each slope in degrees. Mark the steepest bend with a red flag.';
+  const goal = 'Check both paths up the snowy hill.';
+  const scope = 'src/paths.ts';
+  await open();
+  await clickText(dialog + ' button', 'New agent');
+  await typeInto(field('Name'), name);
+  await choose(field('Base specialist'), 'world');
+  await typeInto(field('When to use'), 'For snowy paths and shortcuts.');
+  await typeInto(field('Custom prompt'), prompt);
+  check('new custom agents require an explicit opt-in for Director assignments',
+    await evalJs(`document.querySelector(${q(field('Let Director assign'))}).checked === false`));
+  await clickText(dialog + ' button', 'Save agent');
+  await waitFor(`!!document.querySelector(${q(field('Edit ' + name))})`);
+  await shot('05f-custom-roster');
+  await click(field('Close custom agents'));
+  const card = '.class-card[data-role^="custom-"]';
+  await waitFor(`document.querySelector(${q(card)})?.textContent.includes(${q(name)})`, {label:'custom agent in the roster'});
+  await click(card);
+  await waitFor('!!document.querySelector(".inspector[open] .brief-form textarea")');
+  await typeInto('.brief-form textarea', goal);
+  await typeInto('.brief-form input', scope);
+  const preview = await evalJs('document.querySelector(".brief-form .raw-prompt").value');
+  check('manual preview retains the base role, custom instructions, assignment and file scope',
+    [name, prompt, 'Role - World builder', goal, scope].every(s => preview.includes(s)));
+  const from = readAgentLog().length;
+  await click('.brief-form .launch');
+  await waitFor('!!document.querySelector(".result .permcard")', {label:'custom agent waiting for approval'});
+  const sent = readAgentLog().slice(from).filter(e => e.method === 'session/prompt');
+  check('the fake provider gets exactly one custom brief and still needs permission',
+    sent.length === 1 && sent[0].params.prompt[0].text.includes(preview));
+  await click('.result .stop');
+  await waitFor('document.querySelector(".job-meta")?.textContent.includes("Stopped")');
+  await click('.deck-x');
+  await open();
+  const permission = field('Let Director assign ' + name);
+  await click(permission);
+  await waitFor(`document.querySelector(${q(permission)})?.checked`, {label:'Director opt-in'});
+  await click(field('Edit ' + name));
+  check('editing the saved agent preserves its instructions and Director opt-in',
+    await evalJs(`document.querySelector(${q(field('Let Director assign'))}).checked &&
+      document.querySelector(${q(field('Custom prompt'))}).value === ${q(prompt)}`));
+  await clickText(dialog + ' button', 'Cancel');
+  await click(field('Delete ' + name));
+  await clickText(dialog + ' button', 'Confirm delete');
+  await click(field('Close custom agents'));
+  check('removing the custom agent leaves its task history intact',
+    await evalJs(`!document.querySelector(${q(card)}) && Array.from(document.querySelectorAll(".run-row")).some(row =>
+      row.textContent.includes(${q(goal)}) && row.textContent.includes(${q(name)}))`));
+}
+
 async function workerApprovals(){
   const from=readAgentLog().length;
   const approvals=entries=>entries.slice(from).filter(e=>e.kind==='host-response'&&e.body?.result?.outcome?.optionId);
@@ -1562,12 +1621,23 @@ const run = async () => {
   await click('.view3d [data-view="front"]');
   check('front camera stops the turntable',await evalJs('!document.querySelector(".view3d .turntable input").checked && !!document.querySelector(".view3d [data-view=front][aria-pressed=true]")'));
   await click('.view3d [data-view="reset"]');
+  await blenderUi({click,clickText,evalJs,waitFor,check,pressEscape,popoverBox,shot});
 
   await click('[data-page="rig"]');
   await waitFor('!!document.querySelector(".view3dstage[data-mode=\'rig\'][data-ready=\'1\']")', {
     label: 'rig viewport',
     timeout: 30000,
   });
+  const prototypePrompts=readAgentLog().filter(e=>e.method==='session/prompt').length;
+  await click('.previewhead .open-starters');
+  await waitFor('document.querySelector(".starter-dialog[open] .starter-stage .model-view")?.dataset.ready==="1"',
+    {label:'bundled prototype preview',timeout:30000});
+  check('a new prototype can start with the sample robot, its rig and two clips',
+    await evalJs('document.querySelector(".starter-preview strong").textContent.toLowerCase().includes("robot") && document.querySelector(".starter-preview select").options.length===3'));
+  await shot('07b-starter-robot');
+  await click('.starter-dialog [aria-label="Close prototype picker"]');
+  await waitFor('!document.querySelector(".starter-dialog")');
+  check('previewing the prototype does not launch a provider',prototypePrompts===readAgentLog().filter(e=>e.method==='session/prompt').length);
   const phaseA = await evalJs('document.querySelector(".view3dstage").dataset.phase');
   await sleep(700);
   const phaseB = await evalJs('document.querySelector(".view3dstage").dataset.phase');
@@ -2047,6 +2117,7 @@ const run = async () => {
   await waitFor('document.querySelector(".job-meta")?.textContent.includes("Stopped")',{label:'cancelled specialist'});
   await workerApprovals();
   await click('.deck-x');
+  await customAgentLaunch(choose);
   await click('[data-page="chat"]');
 
   // 13. Switch projects via an unnamed idea. Its conversation follows the new project.
@@ -2337,6 +2408,32 @@ const run = async () => {
   // 18. Recover a blocked native HUD in a disposable, files-only project.
   await recoverUnrealHud(choose,engine,mode,openEngineControls);
 
+  // Work in this run's isolated Unreal fixture. Export is a separate step from spawning the team.
+  const worldTurns=readAgentLog().filter(e=>e.method==='session/prompt').length;
+  await click('.worlds-button');
+  await waitFor('document.querySelector(".uw-viewport canvas") && !document.querySelector(".uw-note")',
+    {label:'interactive world preview',timeout:30000});
+  await shot('18b-world-workshop');
+  await click('.uw-help');
+  await waitFor('!!document.querySelector(".uw-guide[open]")',{label:'Workshop quick guide'});
+  await click('.uw-guide [aria-label="Close guide"]');
+  await click('.uw-themes button:nth-child(2)');
+  await waitFor('document.querySelector(".uw-map-info b")?.textContent==="Fantasy"');
+  await click('.uw-panel [data-tool="Export"]');
+  await waitFor('!!document.querySelector(".uw-actions button:enabled")');
+  check('the Workshop uses the project engine for handoff',await textOf('.uw-actions button')==='Export for Unreal');
+  await click('.uw-actions button');
+  await waitFor('!!document.querySelector(".uw-export-note code")',{label:'World export saved',timeout:30000});
+  const destination=await textOf('.uw-export-note code');
+  if(!/^UltraWorlds[/]W[0-9]+_[0-9]+$/.test(destination))throw Error('Unexpected workshop export location');
+  const exportRoot=join(artifacts,'HUD recovery',destination);
+  check('export saves the selected layout, diagnostics and Unreal adapter before AI work',
+    JSON.parse(readFileSync(join(exportRoot,'world.json'),'utf8')).settings.theme==='Fantasy'&&
+    existsSync(join(exportRoot,'qa.json'))&&existsSync(join(exportRoot,'import_world.py'))&&
+    readAgentLog().filter(e=>e.method==='session/prompt').length===worldTurns);
+  await shot('18c-world-export');
+  await click('.uw-close');
+  await waitFor('!document.querySelector(".uw-panel")');
   const beforeReplay=readAgentLog().filter(e=>e.method==='session/prompt').length;
   await studioKey('F1','F1',112);
   await waitFor('!!document.querySelector(".studio-tour[open]")');

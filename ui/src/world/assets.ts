@@ -3,16 +3,17 @@ import {GLTFLoader,type GLTF} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {glbInfo,piece,type Asset} from './kit.ts';
 import type {Box} from './layout.ts';
 
+export async function bundledAsset(id:string,meta:{file:string},source:string,base:string,signal?:AbortSignal):Promise<Asset>{
+  const res=await fetch('/'+base+meta.file,{signal});
+  if(!res.ok)throw Error('Missing starter model '+id);
+  return {piece:piece(id,meta),source,file:await res.blob()};
+}
+
 export async function starter(){
   const response=await fetch('/world-kit/kit.json');
   if(!response.ok)throw Error('The built-in kit could not be opened.');
   const data=await response.json();
-  return Promise.all(Object.entries<any>(data.pieces).map(async ([id,m]):Promise<Asset>=>{
-    const res=await fetch('/world-kit/'+m.file);
-    if(!res.ok)throw Error('Missing starter model '+id);
-    const file=await res.blob();
-    return {piece:piece(id,m),source:'World Kit · CC0',file};
-  }));
+  return Promise.all(Object.entries<any>(data.pieces).map(([id,m])=>bundledAsset(id,m,'World Kit · CC0','world-kit/')));
 }
 
 export async function library(project:number,changes?:Asset[],remove?:string){

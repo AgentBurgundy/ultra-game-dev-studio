@@ -1,4 +1,5 @@
 import {QualityReview} from './QualityReview';
+import {customIdentity} from './customAgents.ts';
 import {BuildCheckpoint} from './BuildCheckpoint';
 import {buildRoute} from './buildRoute';
 import {WorkerApprovalButton} from './WorkerApprovals';
@@ -119,6 +120,7 @@ function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps
  const reviewing=run.review==='pending';
  const tasks=items.map(item=>{
    const t=board.rows.find(j=>j.id===sent[item.slot]);
+   if(t&&item.customAgentId)item.customAgentName=customIdentity(t.spec.prompt)?.name??item.customAgentName;
    if(t&&run.missing?.[t.id])return {...t,status:'failed'};
    return t&&item.role==='concept'&&run.review?{...t,status:'review',approvals:[],reply:'Reference art saved.'}:t;
  });
@@ -454,7 +456,7 @@ function PlanCard({job,builds,inChat=false,prepare,showFrames,inspect}:PlanProps
    {reviewing&&!inChat&&<ConceptReview job={job} builds={builds}/>}
    {pending&&<WorkerApprovalButton/>}
    {running.filter(j=>j.approvals.length).map(j=><fieldset className="build-permissions" key={j.id} disabled={busy}>
-     <p className="build-note">{roleOf(j.spec.role).name} needs permission</p>
+     <p className="build-note">{customIdentity(j.spec.prompt)?.name??roleOf(j.spec.role).name} needs permission</p>
      {j.approvals.map(perm=><PermCard key={perm.requestId} perm={perm} onRespond={(requestId,optionId)=>board.command('answer_job',j.id,{requestId,optionId})}/>)}
    </fieldset>)}
    {job.spec.inputs?.some(p=>p.startsWith(providedPrefix))&&<p className="build-note">Using your concept art</p>}

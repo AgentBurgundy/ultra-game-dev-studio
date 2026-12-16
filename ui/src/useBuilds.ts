@@ -1,5 +1,8 @@
 import {assetOrder,assetRequest,assetRole,checkInstall,installBrief} from './assetInstall';
+import {customAgentsChanged,customBrief,customIdentity,resolveCustomAgent} from './customAgents.ts';
+import {checkCustomPlan,withCustomRoster} from './customPlanning';
 import {motionBrief,motionForBuild,motionPath,type MotionCopy} from './motionLibraryData';
+import {starterBrief,starterFiles,type StarterCopy} from './starterLibrary';
 import {deliveryIssue} from './delivery';
 import {assignmentFiles,checkoutIssue,type Findings,type MotionOrigin} from './teamDispatch';
 import {snapshot as captureAssignment,verifyOutput,recordFailure,repairProposal,type Deliveries} from './assignmentEvidence';
@@ -225,13 +228,18 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
   useEffect(()=>{
     const update=()=>render();
     window.addEventListener(routingEvent,update);
-    return ()=>window.removeEventListener(routingEvent,update);
+    window.addEventListener(customAgentsChanged,update);
+    return ()=>{
+      window.removeEventListener(routingEvent,update);
+      window.removeEventListener(customAgentsChanged,update);
+    };
   },[]);
   const catalog=(director:string,rows=board.rows)=>providers(source.current.agents,source.current.pid===pid?live.current:{},rows,director);
   function route(role:string,director:Selection,rows=board.rows){
     return chooseModel(role,readRouting(pid??0),catalog(director.agent,rows),director,projectAccess(pid??0));
   }
   const currentRun=()=>Array.from(runs.values()).find(r=>r.project===pid&&(r.active||r.changing));
+  const sourceProjectChanged=()=>source.current.pid!==pid||!!currentRun();
   const active=currentRun();
   const get=(job:Job)=>{
     if(!runs.has(job.id)){
@@ -700,7 +708,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
         const rows=await board.refresh();
         if(run.stopped||run.changing)return;
         if(!rows)throw Error('I lost the task list. Check the project before continuing.');
-        const parent=rows.find(j=>j.id===plan.id);
+        const parent=rows.find(j=>j.id===plan.id&&j.spec.project_id===p.id);
         if(!parent)throw Error('The original plan is unavailable.');
         if(isActive(parent)){await delay();continue;}
         if(considering.has(run.id)||editing.has(run.id)){await delay();continue}
@@ -714,6 +722,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
         }
         const items=steps(parent,run);
         if(!items.length)throw Error(planProblem(parent.reply));
+        if(!detailsChecked)checkCustomPlan(parent,items,run.links,run.skipped);
         if(run.preparation&&!items.some(t=>t.prepareAssets))
           throw Error('The prerequisites or approved import scope changed. Check the build before preparing assets.');
         const mismatch=layoutIssue(planEngine(parent,items,detected),items);
@@ -780,6 +789,8 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
           const child=rows.find(j=>j.id===run.links[item.slot]);
           if(run.links[item.slot]&&(!child||child.spec.role!==item.role||child.spec.project_id!==p.id))
             throw Error('A linked task is missing from this project. Review the task history.');
+          if(child&&customIdentity(child.spec.prompt)?.id!==item.customAgentId)
+            throw Error('Task #'+child.id+' has a different agent from the saved plan. Review the task history.');
           if(child&&corrections.get(item.slot)?.job.id===child.id)return undefined;
           return child&&run.missing?.[child.id]?{...child,status:'failed',activity:run.missing[child.id]}:child;
         });
@@ -986,6 +997,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
           run.complete=true;return;
         }
         const step=reserved[i];
+        resolveCustomAgent(p.id,step);
         checkRoutes(items.filter((t,index)=>!withheld?.has(t.slot)&&!finished(children[index])),role=>route(role,{agent,model:model??null},rows));
         // Snapshot eligible local files before the first writer, including any approved setup.
         // One checkpoint spans parallel assignments and in-flight revisions.
@@ -1080,7 +1092,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
           checks,(engine==='Unreal'||unityEngine(engine))&&items.some(t=>t.integration)?run.entry:undefined,
           {access:step.role==='review'?accessSelection(p.id,getDetails(p.id).planning?.access):undefined,
             marked:step.role==='review'?await checkedMark(mark,path=>call<ArrayBuffer>('read_asset',{projectId:p.id,path})):undefined,
-            display,starter:run.settingsSource,direction:run.directorDirection&&reviseText(run.directorDirection,run.mechanics),team:room?items.slice(0,2):items,baseline:run.baselineId&&!mark?
+            display,starter:run.settingsSource,starterIds:roomTask(step.slot)?undefined:run.starterIds,direction:run.directorDirection&&reviseText(run.directorDirection,run.mechanics),team:room?items.slice(0,2):items,baseline:run.baselineId&&!mark?
             await checkedBaseline(selectBaseline(rows,p.id,engine,run.baselineId),path=>call<ArrayBuffer>('read_asset',{projectId:p.id,path}),step.integration?'integration':step.role):undefined});
         if(step.integration&&engine==='Unreal')spec.prompt+='\n'+shorten(engineBrief(engine,await installedUnreal()),1100);
         if(feedback&&(step.role==='animation'||step.role==='rigging')){
@@ -1153,6 +1165,10 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
         // Start one job per acknowledgement, then fill other free slots
         // immediately. The native hub arbitrates reservations across projects.
         if(run.skipped?.includes(step.slot))continue;
+        // Roster edits can happen during checkout and file inspection. Never
+        // launch an old prompt or bypass a newly disabled assignment.
+        const custom=resolveCustomAgent(p.id,step);
+        if(custom&&!spec.prompt.startsWith(customBrief(custom)+'\n\n'))continue;
         let child:Job;
         const autoReview=spec.agent==='claude'&&readRouting(p.id).claudeReview!=='manual';
         try{child=await board.launch(spec,false,autoReview,undefined,plan.id,step.slot)}
@@ -1286,15 +1302,16 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     begin(plan,{assets},agent,model);
     return plan.id;
   }
-  async function request(mode:Intent,input:string,lines:Line[],notes:string,title:string,engine:string,agent:string,model:string|null,files:File[]=[],provided:string[]=[],recoveryPlanId?:number,directorDirection?:string,baselineId?:number,roomFirst=false){
+  async function request(mode:Intent,input:string,lines:Line[],notes:string,title:string,engine:string,agent:string,model:string|null,files:File[]=[],provided:string[]=[],recoveryPlanId?:number,directorDirection?:string,baselineId?:number,roomFirst=false,packIds?:string[]){
     if(!project)throw Error('Choose a game folder first.');
     if(files.length&&mode==='resume')throw Error('Start a new build to use new files.');
     const install=mode==='build'?assetOrder(input):undefined;
     const world=mode==='build'?worldOrder(input):undefined;
+    if(packIds&&(mode!=='build'||install||world))throw Error('Starter packs require a new prototype build.');
     if(world)engine=world.engine;
     if(engine==='Auto'&&!install&&!world)engine=conversationEngine(input,lines)||engine;
     if(mode==='build'&&!install&&assetRequest(input))throw Error('The asset draft is incomplete. Use Add to game again or restore the recipe, source, placement and description.');
-    const reuse=mode==='resume'||(mode==='build'&&!world&&!install&&!files.length&&sceneDirective(input)!=='include'&&reuseCurrentBuild(input));
+    const reuse=mode==='resume'||(mode==='build'&&!packIds&&!world&&!install&&!files.length&&sceneDirective(input)!=='include'&&reuseCurrentBuild(input));
     const order=mode==='resume'&&staffingOrder(input);
     if(order){
       const rows=await board.refresh();
@@ -1355,15 +1372,16 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     }
     const work=existing&&mode!=='test'&&!install&&!world?existingWork(input,lines):undefined;
     const compact=noProseEnabled(project.id);
-    const reuseActors=!!work?.reuseActors;
+    const reuseActors=!!packIds||!!work?.reuseActors;
     const briefRequest=replacement?'Build the first playable game in '+engine+' in the current project root. Preserve existing files and approved artwork. Reuse compatible assets. Prioritize a working desktop executable and test it before visual polish.\nDeveloper direction: '+input:
       work&&work.request!==input?work.request+'\nGo-ahead: '+input:
       !existing&&(mode==='resume'||reuse)?'Build the playable game. '+input:input;
     const cinematics=mode==='test'||install||world?undefined:sceneRequest(input,existing,getDetails(project.id).planning?.cinematics);
-    const source=mode==='build'&&!world&&!cinematics?motionForBuild(input,install):undefined;
+    if(packIds&&cinematics?.boardsOnly)throw Error('Starter packs require a playable game request.');
+    const source=mode==='build'&&!packIds&&!world&&!cinematics?motionForBuild(input,install):undefined;
     const sourceBrief=source&&motionBrief(source.pack,source.clips);
     const clips=install?.recipe==='motion-clip'?{brief:install.placement,assetsOnly:false}:
-      reuseActors&&work&&!cinematics&&mode!=='resume'?clipOrder(work.request):undefined;
+      !packIds&&reuseActors&&work&&!cinematics&&mode!=='resume'?clipOrder(work.request):undefined;
     if(clips&&work&&compact)clips.brief=shortenRequest(agentInput(work.request,true),1500);
     if(cinematics?.sourcePlan){
       for(const role of ['narrative','storyboard']){
@@ -1379,7 +1397,7 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const tools=engine==='Auto'||engine==='Unreal'?await installedUnreal():[];
     const style=artDirection(input,description,profile.engine);
     const producing=!world&&mode!=='test'&&!cinematics?.boardsOnly;
-    const assets=producing&&!iteration?productionAssets(briefRequest,description,{...index,profile}).filter(role=>!reuseActors||role!=='model-3d'):[];
+    const assets=producing&&!iteration&&!packIds?productionAssets(briefRequest,description,{...index,profile}).filter(role=>!reuseActors||role!=='model-3d'):[];
     const ui=producing&&!iteration&&playableBuild(briefRequest);
     const preferences=getDetails(project.id);
     const displayProfile=producing&&!install&&!clips&&(ui||preferences.settingsOnUpdate)?preferences.displayProfile??'desktop':undefined;
@@ -1394,14 +1412,14 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
           references=prior.references.slice();
       }
     }
-    const artwork=producing&&!clips&&!references.length&&(install?install.source==='Create'&&[...modelRoles,'textures'].includes(assetRole(install.recipe)!):needsArt(work?.request??input,{...index,profile})||!!assets.length);
+    const artwork=producing&&!packIds&&!clips&&!references.length&&(install?install.source==='Create'&&[...modelRoles,'textures'].includes(assetRole(install.recipe)!):needsArt(work?.request??input,{...index,profile})||!!assets.length);
     const post=ui&&style.format==='3d'&&!/\b(?:skip|without|no) post[- ]?processing\b/i.test(input);
     const constraints=mode==='test'?['Return only a single read-only review task. No implementation or production work.']:install?[
       installBrief(install),artwork?'Start with a separate concept reference for the requested asset.':'Use the supplied assets. Skip concept generation.',
     ]:[
       firstPlayable&&roomPlanning,
       world?'The workshop has already scheduled routes, model bindings, generation, decoration, rendering, integration and a playtest. Use the supplied seed and models. Plan only this level.':iterationGuide(iteration),
-      !source&&(clips?clipBoundary:reuseActors&&actorBoundary),
+      packIds?starterBrief(packIds):!source&&(clips?clipBoundary:reuseActors&&actorBoundary),
       clips&&!clips.assetsOnly&&motionPlan,
       clips&&(clips.assetsOnly?'Return only the animator task. Leave gameplay and builds untouched.':'Reserve runtime controller edits, native build and verification for the integration engineer. Follow the Animator with integration and a playtest. Reproduce known initialization failures and verify the current build.'),
       sceneBoundary(cinematics),
@@ -1430,11 +1448,20 @@ export function useBuilds(project:Project|null,board:Board,index:GameIndex|null,
     const inputs=[...new Set([...supplied,...await saveInputs(project.id,files,false)])];
     if(replacement&&(currentRun()||milestone(await board.refresh()||[])?.id!==replacement.id))throw Error('The active plan changed. Check the current team.');
     if(install?.source==='Attachment'&&inputs.length!==1)throw Error('Studio could not save the asset. Reattach the original and try again.');
-    const job=await board.launch({role:'orchestrator',inputs,scope:'',project_id:project.id,agent:pick.agent,model:pick.model,engine,effort:roleOf('orchestrator').effort,goal,
-      prompt:withPlanningContext(compileBrief('orchestrator',engine,index.profile,notes,brief,''),index,project.id,engine,{direction:directorDirection,baseline})});
+    const planner=compileBrief('orchestrator',engine,index.profile,notes,brief,'');
+    const prompt=withPlanningContext(producing?withCustomRoster(planner,project.id):planner,index,project.id,engine,{direction:directorDirection,baseline});
+    if(packIds){
+      const expected=starterFiles(packIds);
+      if(sourceProjectChanged())throw Error('The selected project changed. Review the prototype build again.');
+      const copy=await call<StarterCopy>('install_starters',{projectId:project.id,packIds});
+      if(copy.manifest!==expected.manifest||JSON.stringify(copy.paths)!==JSON.stringify(expected.paths))
+        throw Error('The starter catalog changed. Choose the packs again.');
+      if(sourceProjectChanged())throw Error('The selected project changed. Review the prototype build again.');
+    }
+    const job=await board.launch({role:'orchestrator',inputs,scope:'',project_id:project.id,agent:pick.agent,model:pick.model,engine,effort:roleOf('orchestrator').effort,goal,prompt});
     const nativeReview=mode==='test'&&managedEngine(engine)?shortenRequest(input,9500):undefined;
     const motionOrigin=source?{pack:source.pack.id,clips:source.clips}:undefined;
-    begin(job,{motionOrigin,marked,deliveryAware:producing,plannedProfile:preferences.displayProfile??'desktop',settingsOnUpdate:preferences.settingsOnUpdate,displayProfile,firstPlayable,baselineId:baseline?.id,directorDirection,world,install,iteration,reuseActors,clips,cinematics,references,approvedReferences:references!==supplied,artFirst:artwork,assets,ui,post,staff:install||world?undefined:staffFor(undefined,input),pixelHud:!install&&style.pixelHud,allowSprites:!!install||style.sprites,testOnly:mode==='test',planOnly:mode==='plan',nativeReview},agent,model);
+    begin(job,{starterIds:packIds,motionOrigin,marked,deliveryAware:producing,plannedProfile:preferences.displayProfile??'desktop',settingsOnUpdate:preferences.settingsOnUpdate,displayProfile,firstPlayable,baselineId:baseline?.id,directorDirection,world,install,iteration,reuseActors,clips,cinematics,references,approvedReferences:references!==supplied,artFirst:artwork,assets,ui,post,staff:install||world?undefined:staffFor(undefined,input),pixelHud:!install&&style.pixelHud,allowSprites:!!install||style.sprites,testOnly:mode==='test',planOnly:mode==='plan',nativeReview},agent,model);
     return job.id;
   }
   const working=(ids:number[])=>Array.from(runs.values()).some(r=>ids.includes(r.project)&&(r.active||r.changing));

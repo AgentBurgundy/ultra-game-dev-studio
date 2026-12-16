@@ -36,7 +36,7 @@ function dispose(root:THREE.Object3D){
    mat.dispose();
  }
 }
-export function LocalModel({data,rig,clipName,projection}:{data:ArrayBuffer;rig:boolean;clipName?:string;projection?:Projection}){
+export function LocalModel({data,rig,clipName,projection,matchingClips}:{data:ArrayBuffer;rig:boolean;clipName?:string;projection?:Projection;matchingClips?:ArrayBuffer}){
  const host=useRef<HTMLDivElement>(null);
  const [rigView,setRigView]=useState<RigView>();
  const [info,setInfo]=useState('Parsing GLB…');
@@ -70,7 +70,14 @@ export function LocalModel({data,rig,clipName,projection}:{data:ArrayBuffer;rig:
      if(closed){dispose(gltf.scene);return;}
      cleanup=()=>dispose(gltf.scene);
      let result;
-     if(projection){
+     // World Kit stores the matching humanoid tracks separately. Their
+     // target names already match the bundled character's skeleton.
+     if(matchingClips){
+       const source=await new GLTFLoader(manager).parseAsync(matchingClips,'');
+       dispose(source.scene);
+       if(closed)return;
+       gltf.animations=source.animations;
+     }else if(projection){
        const source=await new GLTFLoader(manager).parseAsync(projection.source,'');
        try{
          if(closed)return;
@@ -186,7 +193,7 @@ export function LocalModel({data,rig,clipName,projection}:{data:ArrayBuffer;rig:
      cleanup();cleanup=()=>{};setRigView(undefined);setInfo(String(e));
    });
    return ()=>{closed=true;cleanup()};
- },[data,library,rig,projection?.source,projection?.root,projection?.path,previewClip]);
+ },[data,library,rig,projection?.source,projection?.root,projection?.path,previewClip,matchingClips]);
  function step(direction:number){
    setPlay(false);
    jump.current=Math.min(1,Math.max(0,(jump.current??Number(scrub.current?.value||0))+direction/(30*(clips[clip]?.duration||1))));

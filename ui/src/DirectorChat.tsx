@@ -25,6 +25,7 @@ import type {DirectorState} from './useDirector';
 import {DirectorAssets,frames,artFile} from './DirectorAssets';
 import type {Draft,GameIndex} from './game';
 import {ENGINES,roleOf} from './specialists';
+import {customIdentity} from './customAgents.ts';
 import {CopyText} from './CopyText';
 import {Glyph} from './PixelBrand';
 import {Portrait} from './pixel';
@@ -139,7 +140,7 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
   const incompleteImport=lastImport&&!specialists.some(j=>j.id===lastImport.id)&&
     (!finished(lastImport)||!Object.keys(parseReply(lastImport.reply).suggestions??{}).length);
   const teamStatus=specialists.some(j=>j.approvals.length)?'Waiting for permission':
-    specialists.length===1?roleOf(specialists[0].spec.role).name+' working':
+    specialists.length===1?(customIdentity(specialists[0].spec.prompt)?.name??roleOf(specialists[0].spec.role).name)+' working':
     specialists.length?specialists.length+' specialists working':current?.status==='review'?'Checking the build':'Planning';
   const unlisted=current&&!lines.some(l=>l.planId===current.id);
   const showTeam=()=>scroll.current?.querySelector('[data-plan="'+current?.id+'"]')?.scrollIntoView({block:'start'});
@@ -331,9 +332,9 @@ export function DirectorChat({index,refresh,builds,director:d,project,detected,a
         {d.session&&<button className="iconbtn" disabled={d.busy} onClick={()=>void d.disconnect()} title="Disconnect Director" aria-label="Disconnect Director"><Icon d={ICONS.power}/></button>}
         <div className="director-actions">
           {specialists.length>1&&<div className="on-shift">
-            {specialists.slice(0,4).map(j=><button key={j.id} className="activity-avatar" aria-label={'View '+roleOf(j.spec.role).name+' activity for task '+j.id} title={roleOf(j.spec.role).name} onClick={()=>showActivity(j.id)}><span data-busy={!j.approvals.length}><Portrait role={j.spec.role} size={23}/></span></button>)}
+            {specialists.slice(0,4).map(j=><button key={j.id} className="activity-avatar" aria-label={'View '+(customIdentity(j.spec.prompt)?.name??roleOf(j.spec.role).name)+' activity for task '+j.id} title={customIdentity(j.spec.prompt)?.name??roleOf(j.spec.role).name} onClick={()=>showActivity(j.id)}><span data-busy={!j.approvals.length}><Portrait role={j.spec.role} size={23}/></span></button>)}
           </div>}
-          {project&&<button className="deck-btn worlds-button" title="World Workshop · modular kits, layouts and motion" onClick={()=>window.dispatchEvent(new CustomEvent('ultra-world'))}><Glyph name="map" size={15}/>Worlds</button>}
+          {project&&<button className="deck-btn worlds-button" title="World Workshop · Design a 3D level, walk its paths and export it to your game" onClick={()=>window.dispatchEvent(new CustomEvent('ultra-world'))}><Glyph name="map" size={15}/>Worlds</button>}
           <button className="deck-btn team-models" aria-pressed={open&&pane==='Models'} onClick={()=>{toggle(true);setPane(pane==='Models'&&open?'Details':'Models')}}><Icon d="M15 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0M16 4a3.5 3.5 0 0 1 0 7m1 3a5 5 0 0 1 5 5v1" size={15}/>Team models</button>
           {review&&<button className="deck-btn" onClick={()=>{if(interview)endInterview();showReview()}}>Review art</button>}
           {current&&!review&&!interview&&<button className="deck-btn" onClick={showTeam}>View team</button>}

@@ -1,6 +1,7 @@
 import type {GameIndex} from './game';
 import {ProjectFiles} from './DirectorAssets';
 import {BlenderCheck} from './BlenderCheck';
+import {StarterButton} from './StarterButton';
 import {Glyph} from './PixelBrand';
 import { Suspense, lazy } from 'react';
 
@@ -120,6 +121,7 @@ export function PreviewPane({
       <div className="previewhead">
         {(tab==='3d'||tab==='rig')&&<Glyph name={tab} size={20}/>}
         <span className="previewtitle">{meta.title}</span>
+        {(tab==='3d'||tab==='rig')&&onAsk&&<StarterButton ask={onAsk} sample/>}
         {(tab==='3d'||tab==='rig')&&<BlenderCheck/>}
         {tab==='rig'&&openMotion&&<button className="deck-btn open-motion-library" onClick={openMotion}>Free animations</button>}
         <span className={'chip ' + (meta.live ? 'ok' : 'warn')}>{meta.badge}</span>

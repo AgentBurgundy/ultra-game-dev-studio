@@ -20,15 +20,27 @@
 .studio .side .import-game{background:#242037;border-color:#39334d}
 .studio .side .import-game:hover{background:#33294c}
 .project-imports{display:grid;grid-template-columns:1.22fr 1fr;gap:6px}
-.blender-check{position:relative;flex:none}
-.blender-check>.deck-btn{display:flex;align-items:center;gap:7px;font-size:12px;white-space:nowrap}
-.blender-check i{width:7px;height:7px;border-radius:50%;background:#d6b4fd}
+.previewpane:is([data-tab="3d"],[data-tab="rig"]) .previewhead{flex-wrap:wrap}
+.blender-check{flex:none;min-width:0;max-width:100%}
+.blender-check>.deck-btn{display:flex;align-items:center;gap:7px;font-size:12px;max-width:100%;white-space:nowrap}
+.blender-check>.deck-btn span{overflow:hidden;text-overflow:ellipsis}
+.blender-check i{flex:none;width:7px;height:7px;border-radius:50%;background:#f0c083}
 .blender-check[data-found=true] i{background:#72e3cc}
-.blender-detail{background:#211d33;color:#d4cde9;border:1px solid #473d64;border-radius:9px;padding:10px;font-size:12px;line-height:1.5;white-space:normal;overflow-wrap:anywhere}
-.blender-detail p{margin:5px 0}
-.previewhead .blender-detail{position:absolute;top:100%;left:0;z-index:12;width:272px}
-.file-browser .blender-check{margin:8px 10px 0}
-.file-browser .blender-check>.deck-btn{width:100%}
+.blender-detail{width:min(478px,92vw);max-height:88vh;overflow:auto;margin:auto;background:#1b192b;color:#d4cde9;border:1px solid #504769;border-radius:15px;padding:22px;font:13px/1.5 var(--sans);text-align:left;white-space:normal;overflow-wrap:anywhere;box-shadow:0 18px 70px #0009}
+.blender-detail::backdrop{background:#07060dc9;backdrop-filter:blur(4px)}
+.blender-detail header,.blender-detail strong,.blender-actions{display:flex;align-items:center;gap:8px;color:#f5efff}
+.blender-detail header{justify-content:space-between;margin-bottom:16px}
+.blender-detail h2{font-size:19px;margin:0}
+.blender-detail p{margin:7px 0;user-select:text}
+.blender-detail code{display:block;max-height:15vh;overflow:auto;user-select:all;padding:8px 10px;background:#110f20;border-radius:7px;color:#ceb7fa;font-size:12px;white-space:pre-wrap}
+.blender-detail [role=alert]{color:#ffb9b9}
+.blender-detail .blender-progress{color:#d9baff}
+.blender-actions{flex-wrap:wrap;margin-top:13px}
+.studio .blender-actions button{height:auto;min-height:34px;width:auto;margin:0;padding:7px 11px;font-size:12px;white-space:normal}
+.blender-updates,.blender-confirm{border-top:1px solid #3e3854;padding-top:16px;margin-top:18px}
+.blender-confirm .blender-actions{justify-content:flex-end}
+.file-browser .blender-check>.deck-btn{width:100%;justify-content:flex-start}
+.file-browser .blender-check>.deck-btn svg{margin-left:auto}
 .studio .side .project-imports .import-game{white-space:nowrap;padding-inline:4px;font-size:12px;gap:5px}
 .studio .skyline{display:block;object-fit:cover;object-position:50% 50%;image-rendering:pixelated}
 .studio .panorama .skyline{object-position:59% 65%}

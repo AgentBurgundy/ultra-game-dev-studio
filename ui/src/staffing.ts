@@ -44,7 +44,7 @@ export const modelRoles=['model-3d','character-3d','environment-3d'];
 export const motionRoles=['rigging','animation','technical-art'];
 export {validModel} from './modelQuality.ts';
 export const productionRoles=[...modelRoles,...motionRoles,'materials','world','interface','audio','shaders','post-process',...cinematicIds];
-export type Assignment=Step&{slot:number;integration?:boolean;prepareAssets?:boolean};
+export type Assignment=Step&{slot:number;integration?:boolean;prepareAssets?:boolean;customAgentName?:string};
 const tasks:Record<string,[number,string,string,string]>={
   'character-3d':[110,'Characters','Build the playable character in a neutral pose for rigging.',
     'Deliver the playable hero as a separate full-body character GLB. Inspect existing player geometry and reuse it where possible. Preserve existing enemy and prop models. Match the approved reference and game scale. Name each movable part and include a neutral pose.'],

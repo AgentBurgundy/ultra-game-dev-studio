@@ -27,7 +27,7 @@ export function clipSteps(plan:Job,steps:Step[],order:ClipOrder):Step[]{
     'Deliver new engine-compatible animation tracks in your assigned folder using the existing rig and animation system. Verify actual playback and named tracks.';
   const authored=steps.filter(t=>t.role==='animation'&&t.scope.split(',').some(path=>
     /\.(?:glb|fbx|anim|gltf|rbxm|rbxmx)$/i.test(path.trim())||/(?:^|[\\/])(?:clips|animations?)(?:[\\/]|$)/i.test(path.trim())&&!/\.\w+$/.test(path.trim())));
-  const animator:Step={role:'animation',scope:folder,dependsOn:[],
+  const animator:Step={role:'animation',customAgentId:steps.find(t=>t.role==='animation')?.customAgentId,scope:folder,dependsOn:[],
     summary:'Author new motion clips on the current character rig and check transitions.',
     goal:[delivery,'Follow the developer’s requested moves and the agreed clip list. Check weight transfer, contact, anticipation, follow-through and recovery at normal and quarter speed. Give integration the actual paths, names, durations and event times.',
       'Request: '+order.brief].join('\n')};
@@ -44,10 +44,10 @@ export function clipSteps(plan:Job,steps:Step[],order:ClipOrder):Step[]{
     }
     const controller=step.role==='animation'&&!authored.includes(step);
     const dependsOn=!authored.length&&(controller||step.role==='technical-art')?[...new Set([1,...parents])]:parents;
-    positions.push([result.push({...step,role:controller?'code':step.role,dependsOn})]);
+    positions.push([result.push({...step,...(controller?{role:'code',customAgentId:undefined}:{}),dependsOn})]);
   }
   const all=()=>result.map((_,i)=>i+1);
-  result.push({role:'code',scope:wire?.scope||'',dependsOn:all(),
+  result.push({role:'code',customAgentId:wire?.customAgentId,scope:wire?.scope||'',dependsOn:all(),
     summary:'Bind the new clips to live gameplay and rebuild the player.',
     goal:'Integrate the new clips from the Animator’s handoff into the existing game. Trigger each clip from actual gameplay and verify transitions. Preserve unrelated behavior. Produce a fresh playable build containing the new animations and current source. Verify the build output before handing it to QA. '+(wire?.goal||'')});
   result.push({role:'review',scope:'',dependsOn:all(),

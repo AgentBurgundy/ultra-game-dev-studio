@@ -7,7 +7,7 @@ import type {GameIndex} from './game';
 
 export type Beat={trigger:string;response:string;check:string};
 type Peer={role:string;scope:string;goal:string;integration?:boolean;prepareAssets?:boolean};
-export type ProductionContext={display?:import('./gameSettings').DisplayChecks;starter?:string;direction?:string;baseline?:Job;team?:Peer[];consumerGoal?:string;previous?:Job[]};
+export type ProductionContext={display?:import('./gameSettings').DisplayChecks;starter?:string;starterIds?:string[];direction?:string;baseline?:Job;team?:Peer[];consumerGoal?:string;previous?:Job[]};
 
 // A plan's creative proposals are display data. Never use them to dispatch
 // tasks, change the engine, select tools or grant additional file access.

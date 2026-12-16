@@ -49,7 +49,8 @@ async function main(){
   assert.equal(scene.nodes.size,world.items.length);assert.deepEqual(scene.missing,[]);
   const camera=new T.OrthographicCamera();
   for(let k=0;k<8;k++){scene.frame(camera,800,480,new T.Vector3(),k);assert.ok(camera.matrixWorld.elements.every(Number.isFinite))}
-  const element={clientHeight:480,addEventListener(){},removeEventListener(){},focus(){},setPointerCapture(){},
+  const listeners=new Map();
+  const element={clientHeight:480,style:{},addEventListener(type,fn){listeners.set(type,fn)},removeEventListener(type){listeners.delete(type)},focus(){},setPointerCapture(){},
     getBoundingClientRect(){return {left:80,top:20,right:880,bottom:500,width:800,height:480}}};
   const drops=[],setup={mode:'Layout',kit:new Map([...assets].map(([id,a])=>[id,a.piece])),grid:'Free',
     placing:'',cursor:'',palette:{},survey:audit(world,{},true),selection:[],coverage:true,view:{walk:false},
@@ -57,7 +58,8 @@ async function main(){
   const stage=new T.Scene();
   stage.add(scene.root);
   let tools=setup;
-  const controls=mapTools(element,stage,camera,world,scene.nodes,()=>tools,{focus:new T.Vector3(),zoom:1},false,32);
+  const state={focus:new T.Vector3(),zoom:1};
+  const controls=mapTools(element,stage,camera,world,scene.nodes,()=>tools,state,false,32);
   controls.frame(.02,800/480);
   for(const point of [[-3,1],[4,0],[2,3]]){
     const v=new T.Vector3(point[0],0,point[1]).project(camera);
@@ -65,13 +67,58 @@ async function main(){
     const hit=drops.at(-1);
     assert.ok(Math.hypot(point[0]-hit.x,point[1]-hit.z)<1e-6);
   }
+  // Grid visibility is independent of snapping. Turning on snap alone keeps
+  // the overview clean. The cursor still follows the snapped placement.
+  const grids=()=>stage.getObjectsByProperty('type','GridHelper');
+  tools={...setup,grid:'0.5 m'};
+  controls.frame(.02,800/480);
+  assert.equal(grids().length,0);
+  tools={...tools,gridVisible:true};
+  controls.frame(.02,800/480);
+  assert.equal(grids().length,1);
+  const cursor=stage.children.find(n=>n instanceof T.Box3Helper);
+  const mouse={clientX:583,clientY:325};
+  setup.palette.current('crate_a',mouse.clientX,mouse.clientY,false);
+  assert.ok(cursor.visible);
+  const center=cursor.box.getCenter(new T.Vector3());
+  assert.ok(Number.isInteger(center.x*2)&&Number.isInteger(center.z*2));
+  element.onpointerleave();
+  assert.equal(cursor.visible,false);
+  // Use the same fitted span as the editor. Pixel views round to a whole
+  // device pixel, so allow at most one pixel of drift around the pointer.
+  const fit=()=>scene.frame(camera,800,480,state.focus,world.camera.turn,state.zoom*480/world.camera.ppu/32);
+  fit();
+  setup.palette.current('crate_a',mouse.clientX,mouse.clientY,true);
+  const anchor=drops.at(-1);
+  listeners.get('wheel')({...mouse,deltaY:-100,deltaMode:0,preventDefault(){}});
+  fit();
+  assert.ok(state.zoom>1&&Math.abs(state.focus.y)<1e-6);
+  const projected=new T.Vector3(anchor.x,0,anchor.z).project(camera);
+  assert.ok(Math.abs(80+(projected.x+1)*400-mouse.clientX)<1);
+  assert.ok(Math.abs(20+(1-projected.y)*240-mouse.clientY)<1);
+  // Export supports navigation without allowing a placement or selecting a model.
+  tools={...tools,mode:'Overview',placing:'crate_a'};
+  controls.frame(.02,800/480);
+  assert.equal(grids().length,0);
+  const count=drops.length,focus=state.focus.clone();
+  const ev={...mouse,button:0,pointerId:3};
+  element.onpointerdown(ev);element.onpointerup({...ev,type:'pointerup'});
+  setup.palette.current('crate_a',mouse.clientX,mouse.clientY,true);
+  assert.equal(drops.length,count);
+  element.onpointerdown(ev);
+  element.onpointermove({...ev,clientY:ev.clientY+40});
+  element.onpointerup({...ev,type:'pointerup',clientY:ev.clientY+40});
+  assert.ok(focus.distanceTo(state.focus)>0&&Math.abs(state.focus.y-focus.y)<1e-6);
+  controls.zoomBy(.0001);assert.equal(state.zoom,.28);
+  controls.zoomBy(100);assert.equal(state.zoom,10);
   tools={...setup,mode:'Checks',view:{walk:true}};
   const view=controls.frame(.03,800/480);
+  assert.equal(grids().length,0);
   assert.equal(view.position.y,1.6);
   const startZ=view.position.z;
   element.onkeydown({type:'keydown',code:'KeyW',preventDefault(){},stopPropagation(){}});
   controls.frame(.03,800/480);assert.ok(view.position.z<startZ);
-  controls.dispose();assert.equal(setup.palette.current,undefined);
+  controls.dispose();assert.equal(setup.palette.current,undefined);assert.equal(listeners.size,0);
   scene.dispose();
   global.window={__TAURI__:{core:{invoke(cmd,args){
     assert.equal(cmd,'export_world');

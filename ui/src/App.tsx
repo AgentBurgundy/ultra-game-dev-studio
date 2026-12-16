@@ -10,7 +10,7 @@ import {StudioUpdates} from './StudioUpdates';
 import {DirectorChat} from './DirectorChat';
 import {version as uiVersion} from '../package.json';
 import {useProjectProviderPolicy} from './ProjectProviderPolicy';
-import {selectedProfile} from './team';
+import {savedEngine,selectedProfile} from './team';
 import {useBuilds} from './useBuilds';
 import {ProjectActions} from './ProjectActions';
 import {useDirector,carryConcept} from './useDirector';
@@ -31,6 +31,7 @@ import {TeamReview} from './teamreview';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type {WorldRequest} from './world/request';
 import {worldOrder} from './world/request';
+import {isStarterRequest} from './starterLibrary';
 const Workshop=lazy(()=>import('./world/Workshop'));
 const MotionLibrary=lazy(()=>import('./MotionLibrary').then(m=>({default:m.MotionLibrary})));
 const TestLab=lazy(()=>import('./TestLab'));
@@ -427,22 +428,23 @@ export default function App(){
     if(localStorage.getItem('reconnect-'+pid)==='yes')connectBuiltins();
   },[pid,installed,switching,scanning]);
   function draftChange(text:string,file?:File,start=false){
-    if(!pid||switching)return;
+    if(switching||(!pid&&!isStarterRequest(text)))return false;
     const current=director.thread.draft;
-    if((assetOrder(text)||assetOrder(current)||worldOrder(text)||worldOrder(current))&&(current.trim()||director.files.length)){
-      setError('Finish your open Director draft first. Your files and draft are still there.');return;
+    if((assetOrder(text)||assetOrder(current)||worldOrder(text)||worldOrder(current)||isStarterRequest(text)||isStarterRequest(current))&&(current.trim()||director.files.length)){
+      setError('Finish your open Director draft first. Your files and draft are still there.');return false;
     }
-    if(director.busy||readInterview(pid,current)){
-      setError('Finish the Director conversation or planning questions first.');return;
+    if(director.busy||readInterview(pid??ideaId,current)){
+      setError('Finish the Director conversation or planning questions first.');return false;
     }
     const combined=appendDraft(current,text);
-    if(combined===undefined){setError('Shorten your Director draft before adding more text.');return}
+    if(combined===undefined){setError('Shorten your Director draft before adding more text.');return false}
     if(file){
       try{checkFiles([file]);director.setFiles([file])}
-      catch(e){setError(String(e));return}
+      catch(e){setError(String(e));return false}
     }
     director.draft(combined);setError('');setTab('director');
     if(start&&(assetOrder(combined)||worldOrder(combined)))void director.startAsset(combined,file,index?.profile.engine??board.profile.engine);
+    return true;
   }
   function navigate(page:Screen,file=''){
     if(page==='chat'&&!conn&&online.length)setFocus(online[0].id);
@@ -549,12 +551,12 @@ export default function App(){
           {tab==='chat'&&<Composer key={pid??0} projectId={pid??0} channel={focus} files={current.files} onFiles={files=>patch(focus,{files})} value={prompt} onChange={v=>patch(focus,{prompt:v})} onSend={send} disabled={!conn||busy} connected={!!conn} hasProject={!!active} busy={busy} taRef={taRef}/>}
         </>}
       </main>
-      {workshop&&active&&<Suspense fallback={<div className="previewloading">Opening World Workshop…</div>}>
-        <Workshop key={active.id} project={active.id} name={active.name} index={index} request={workshop}
-          close={()=>setWorkshop(undefined)} refresh={refresh}
-          ask={text=>{setWorkshop(undefined);draftChange(text,undefined,!!worldOrder(text))}}/>
-      </Suspense>}
     </div>
+    {workshop&&active&&<Suspense fallback={<div className="previewloading">Opening World Workshop…</div>}>
+      <Workshop key={active.id} project={active.id} name={active.name} index={index} request={workshop} selectedEngine={savedEngine(active.id)}
+        close={()=>setWorkshop(undefined)} refresh={refresh}
+        ask={text=>{const sent=draftChange(text,undefined,!!worldOrder(text));if(sent)setWorkshop(undefined);return sent}}/>
+    </Suspense>}
     {motionSearch!==undefined&&<Suspense fallback={<div className="previewloading">Opening free animations…</div>}>
       <MotionLibrary key={pid??ideaId} projectId={pid} entries={index?.entries} initial={motionSearch} close={()=>setMotionSearch(undefined)} refresh={refresh} ask={draftChange}/>
     </Suspense>}

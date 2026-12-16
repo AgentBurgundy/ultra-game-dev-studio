@@ -1,5 +1,7 @@
 // node --experimental-strip-types --test harness/director.test.mjs
 import './director-tools.mjs';
+import './custom-agents.test.mjs';
+import './custom-planning.test.mjs';
 import './art-tools.mjs';
 import './director-amendments.test.mjs';
 import './game-settings-web.mjs';
@@ -33,6 +35,9 @@ import './blocked-reports.mjs';
 import './idea-chat.mjs';
 import './idea-storage.mjs';
 import './motion-cases.mjs';
+import './starter-draft.test.mjs';
+import './starter-director.test.mjs';
+import './starter-build.test.mjs';
 import './piece-cases.mjs';
 import './trial-cases.mjs';
 import './world-cases.mjs';

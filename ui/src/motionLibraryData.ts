@@ -49,7 +49,9 @@ export function searchMotion(query:string,packs:MotionPack[]=motionPacks){
 export function motionCommand(input:string){
   const text=commandText(input).replace(/\bfor (?:my|our|this|the) (?:game|character|project)\b/g,' ');
   const command=/^(?:find and )?(download|fetch|get|find|show|browse|preview|search(?: for)?|look up|look for)\s+(.+?)[.!?]*$/.exec(text);
-  if(!command||!/\b(?:animations?|motion clips?|animation packs?|walk cycle|run cycle)\b/.test(text)||
+  // Mixed model and motion requests need the Director's starter catalog.
+  if(!command||/\b(?:models?|assets?|starters?|meshes?|rigged|props?|environments?|robots?|studio sample)\b/.test(text)||
+    !/\b(?:animations?|motion clips?|animation packs?|walk cycle|run cycle)\b/.test(text)||
     /\b(?:don't|avoid|without|no|not|if|unless|whether|issues?|errors?|bugs?|fix|missing|existing|current|status|progress|tasks?|animator|local|my|how|why|would|instead|integrate|retarget|install|build|implement|replace|apply|attach|add|and then|videos?|sprites?|2d)\b|[<>"“”:/]/.test(text))return;
   const query=command[2].replace(/\bmotion clips?\b/g,' ').replace(/\b(?:high[- ]quality|royalty[- ]free|online|free|cc0|open source|3d|game|character|humanoid|skeletal|me|please|great|good|best|some|a|an|the|from|on|internet|web|sources?|animations?|clips?|library|packs?|for|cycles?|of|to|download|available|too)\b/g,' ')
     .replace(/[.,!?]/g,' ').replace(/\s+/g,' ').trim();

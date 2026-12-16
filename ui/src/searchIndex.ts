@@ -17,7 +17,7 @@ const aliases:Partial<Record<Screen,string>>={
   pieces:'effects components workshop features library vfx individual parts',post:'postprocessing post processing studio grade color grading bloom vignette effects',
   shader:'glsl material vertex fragment effects',
   verify:'QA checks tests',files:'assets artwork references shaders sprites models',
-  code:'scripts source',rig:'free animations library motion clips download CC0'
+  code:'scripts source',rig:'free animations library motion clips download CC0 free 3D models starter packs prototype assets'
 };
 
 export const pageSize=32;

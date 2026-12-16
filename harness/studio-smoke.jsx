@@ -9,6 +9,7 @@ import {TeamModels} from '../ui/src/TeamModels';
 import {Connections} from '../ui/src/Connections';
 import {builtinNames,canDiscover,hostTool,loginCommand,ollamaTunnel,tunnelUrl} from '../ui/src/providerSetup';
 import {chooseModel} from '../ui/src/modelRouting';
+import {writeCustomAgents} from '../ui/src/customAgents.ts';
 import {ConceptReview,DirectorPlan} from '../ui/src/director';
 import {getDetails} from '../ui/src/design';
 import {strict as assert} from 'node:assert';
@@ -966,18 +967,80 @@ async function readinessScenario(recovery){
 // Exercise the public Director entry point, including the live turn token.
 // The provider decides on the action. The harness never routes by wording.
 function scriptedDirector(action,projectId=project.id){
-  let listener;
+  let listener,prompt;
   const api=window.__TAURI__;
   const invoke=api.core.invoke;
   api.event={listen:async(_,fn)=>{listener=fn;return()=>{}}};
   api.core.invoke=async(cmd,args)=>{
     if(cmd==='director_connect')return {session_id:'s'};
     if(cmd!=='acp_prompt')return invoke(cmd,args);
+    prompt=args.text;
     const context=JSON.parse(args.text.match(/Tool context (.+)\n/)[1]);
     const text=typeof action==='string'?action:'<<<STUDIO>>>'+JSON.stringify({...context,...action});
     listener({payload:{agentId:'director',projectId,kind:'agent_message_chunk',update:{content:{text}}}});
     return {stop_reason:'end_turn'};
   };
+  return ()=>prompt;
+}
+async function customAgentScenario(allowed){
+  storage.clear();
+  const scout={id:'custom-'+'a'.repeat(32),name:'Slope scout',role:'world',description:'For snowy paths and shortcuts.',
+    prompt:'Measure each slope in degrees.\nMark the steepest bend with a red flag.',enabled:true};
+  const manual={...scout,id:'custom-'+'b'.repeat(32),name:'Indoor scout',description:'For enclosed rooms.',prompt:'Check every doorway.',enabled:false};
+  storage.set('director-draft-14',nextSteps[1][2]);
+  const tasks=[
+    {role:'world',customAgentId:allowed?scout.id:manual.id,scope:'Assets/Town.unity',goal:'Create a second level.'},
+    {role:'code',scope:'Assets/Jump.cs',goal:'Integrate the new level.',dependsOn:[1]},
+    {role:'review',scope:'',goal:'Check the level.'},
+  ];
+  const game=structuredClone(index);
+  game.profile.markers=['Assets','ProjectSettings/ProjectVersion.txt','Packages/manifest.json'];
+  const rows=[];
+  const board={rows,running:[],refresh:async()=>rows,launch:async spec=>{
+    const file=game.entries.find(f=>f.path===spec.scope);
+    if(file)file.fixtureVersion=2;
+    const reply=spec.role==='orchestrator'?JSON.stringify({tasks}):spec.role==='review'?'PASS: tested both levels':'done';
+    const row={id:rows.length+1,started:1,status:'review',reply,approvals:[],warnings:[],models:[],spec};
+    rows.unshift(row);return row;
+  }};
+  globalThis.window=buildHost(board,async cmd=>{
+    if(cmd==='inspect_game')return game;
+    if(cmd==='latest_build')return {kind:'Windows',path:'Builds/Snow.exe',assets_at:5,code_at:4};
+    assert.fail(cmd);
+  });
+  writeCustomAgents(project.id,[scout,manual]);
+  const chatPrompt=scriptedDirector({tool:'build'});
+  const agents=[{id:'p',name:'Demo',installed:true,auth:'signed in'}];
+  let team,director;
+  function Team(){
+    team=useBuilds(project,board,game,agents,{current:{}});
+    director=useDirector(project,agents,()=>{},team,game);
+    return null;
+  }
+  render(<Team/>);
+  await director.send({title:'Snow Day',art:'3D'},'Unity');
+  const plan=rows.find(j=>j.spec.role==='orchestrator');
+  assert.ok(plan,'the Director requested a plan');
+  const run=team.get(plan);
+  for(let i=0;run.active&&i<100;i++)await new Promise(resolve=>setTimeout(resolve,10));
+  for(const [stage,prompt] of [['chat',chatPrompt()],['planning',plan.spec.prompt]]){
+    for(const field of [scout.name,scout.description,scout.id])assert.ok(prompt.includes(field),stage+' roster should include '+field);
+    for(const field of [...scout.prompt.split('\n'),manual.name,manual.description,manual.id,manual.prompt])
+      assert.ok(!prompt.includes(field),stage+' should only see enabled agent descriptions');
+  }
+  if(!allowed){
+    assert.match(run.issue,/manual only/i);
+    assert.equal(rows.length,1,'a disabled assignment must pause before launching any workers');
+    return;
+  }
+  assert.equal(run.issue,'');
+  assert.equal(run.complete,true);
+  const workers=rows.slice(0,-1).reverse().map(j=>j.spec);
+  assert.deepEqual(workers.map(w=>w.role),['world','code','review']);
+  assert.equal(workers[0].scope,tasks[0].scope);
+  assert.ok(workers[0].prompt.includes(scout.name)&&workers[0].prompt.includes(scout.prompt));
+  assert.ok(workers.slice(1).every(w=>scout.prompt.split('\n').every(line=>!w.prompt.includes(line))));
+  assert.ok(render(<DirectorPlan job={plan} builds={team}/>).includes(scout.name),'the plan names the custom specialist');
 }
 async function directionScenario(){
   const direction='Keep the arc and the landing bell.';
@@ -1239,6 +1302,7 @@ async function runScenario(mode,request,tasks,player='Builds/Snow.exe',provided=
   return [...rows].reverse().map(j=>j.spec);
 }
 (async()=>{
+  for(const allowed of [true,false])await customAgentScenario(allowed);
   await directionScenario();
   await designScenario();
   await draftAmendmentScenario();

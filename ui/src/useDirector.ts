@@ -6,6 +6,7 @@ import {gameSummary,hasGame} from './iteration';
 import {checkHandoff} from './quality';
 import type {Builds} from './useBuilds';
 import {shorten} from './briefContext';
+import {withCustomRoster} from './customPlanning';
 import {loadDraft,saveDraft} from './directorAction';
 import {moveIdea} from './gameIdeas';
 import {blockedReason,jobLabel,stepName,taskSummary} from './workflow';
@@ -23,6 +24,8 @@ import {buildEngine,explicitSwitch,saveEngine} from './planning';
 import {chatDetails,cleanAdvice,conversation,currentConcept,detailsEvent,direction,fillDetails,getDetails,parseReply,retainedDetails,saveInterviewDetails,type Details,type Line} from './design';
 import {changesConcept} from './designIntent';
 import {motionCommand,searchMotion,type MotionCopy} from './motionLibraryData';
+import {starterEvidence,starterNames,starterSelection} from './starterLibrary';
+import {prototypeOrder} from './starterDraft';
 import {roleOf} from './specialists';
 import type {AgentStatus,ConnectInfo,Project,PromptOutcome} from './types';
 
@@ -47,10 +50,10 @@ function load(id:number):Thread {
 // session. Opening old history or a failed handoff cannot restart paid work.
 type Order='build'|'plan'|'resume'|'test';
 type Desktop={open:(page:Destination)=>void;create:()=>void};
-type QueuedOrder={request:string;order:Order;directorDirection?:string;roomFirst?:boolean};
+type QueuedOrder={request:string;order:Order;directorDirection?:string;roomFirst?:boolean;packIds?:string[]};
 type DirectorInput={desktop?:Desktop;remoteText?:string;asset?:{text:string;files:File[]};queued?:QueuedOrder};
 type ConfirmAction={tool:'edit';roles:string[];edit:PlanEdit;expected:string;files:File[]}|
-  {tool:'migrate';apply:()=>Promise<void>}|{tool:'startDraft';apply:()=>Promise<void>}|
+  {tool:'migrate'|'startDraft'|'starters';apply:()=>Promise<void>}|
   {tool:'remove';slot:number;role:string;job?:number}|{tool:'cancel'}|{tool:'play';path:string;engine:string};
 type Proposal={plan:number;project:number;action:ConfirmAction;label?:string};
 
@@ -233,6 +236,8 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     const motion=!files.length?motionCommand(text):undefined;
     if(motion)return {motion,label:motion.download&&project?'Download pack':'Find clips'};
     if(previewRequest(text)!==undefined)return {label:'Preview only'};
+    const packIds=prototypeOrder(text);
+    if(packIds)return {label:project?'Build with packs':'Choose folder',order:'build' as const,packIds};
     if(project&&assetOrder(text))return {label:'Add to game',order:'build' as const};
     if(project&&worldOrder(text))return {label:'Integrate world',order:'build' as const};
     return {label:'Send'};
@@ -290,9 +295,9 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       return;
     }
     if(!selected||selected.auth==='signed out')return;
-    async function dispatch(mode:Order,target:string,recovery?:number,directorDirection?:string){
+    async function dispatch(mode:Order,target:string,recovery?:number,directorDirection?:string,packIds?:string[]){
       if(!project){
-        queuedConcept={idea:id,pending:{request:input,order:mode,directorDirection,roomFirst}};
+        queuedConcept={idea:id,pending:{request:input,order:mode,directorDirection,roomFirst,packIds}};
         update({provider,draft:'',lines:[...lines,{who:'director',text:report('Choose a project folder so I can work on the game there. I’ll pick up this request when it’s created.'),queued:true}]});
         desktop?.create();
         return;
@@ -303,17 +308,18 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
         // A queued turn can itself mark the design pivot. Apply that boundary
         // before removing the current request from the planner's history.
         const history=currentConcept(lines).slice(0,-1);
-        const planId=await builds.request(mode,input,history,direction(context),context.title||project.name,target,provider,thread.model||null,inputs,provided,recovery,directorDirection,baselineId,roomFirst);
+        const planId=await builds.request(mode,input,history,direction(context),context.title||project.name,target,provider,thread.model||null,inputs,provided,recovery,directorDirection,baselineId,roomFirst,packIds);
+        if(packIds)refresh?.();
         if(roomFirst)setFirstRoom(undefined);
-        showPlan(planId,mode==='plan'?'Preparing a plan for review.':builds.pending?.id===planId?'Waiting for concept approval.':
+        showPlan(planId,packIds?'Using '+starterNames(packIds)+' from `Art/Prototype` for this build.':mode==='plan'?'Preparing a plan for review.':builds.pending?.id===planId?'Waiting for concept approval.':
           builds.active?.id===planId?'The team is already working on this build.':
           builds.paused?.id===planId?'Continuing the existing build.':'Coordinating the team.');
       }catch(e){setError(String(e));if(!remoteText&&!asset)draft(input)}
       finally{setPhase('idle')}
       return;
     }
-    if(queued)return dispatch(queued.order,engine,undefined,queued.directorDirection);
-    if(local.order)return dispatch(local.order,engine);
+    if(queued)return dispatch(queued.order,engine,undefined,queued.directorDirection,queued.packIds);
+    if(local.order&&(!local.packIds||!remoteText))return dispatch(local.order,engine,undefined,undefined,local.packIds);
     const ticket=++turn.current;
     const job=builds.board.rows.find(j=>j.id===builds.active?.id)??builds.pending??builds.paused??builds.lastBuild;
     const run=job&&builds.get(job);
@@ -373,6 +379,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       const text=[conversation(input,context,engine,session?[]:thread.lines,project?.name,undefined,noProseEnabled(id),
         {sketch:designing,newConcept,tools:true}),project&&index?gameSummary(index,context.gameEntry):'',project&&index?gameLandmarks(index,engine,1050):'',status,
         provided.length?'The developer has pinned '+provided.length+' approved concept images. Use those in place of new concept generation.':'',
+        project?withCustomRoster('',projectId,true):'',
         studioInstructions(envelope,active.studio_tools)].filter(Boolean).join('\n\n');
       const attachments=await readFiles(files);
       if(ticket!==turn.current)return;
@@ -380,6 +387,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
       async function inspect({source,query}:Inspection){
         setOperation('Checking '+source+'…');
         const match=(s:string)=>s.toLowerCase().includes(query.toLowerCase());
+        if(source==='starters')return starterEvidence(query);
         if(source==='blender')return call('blender_status',{});
         if(source==='prerequisites')return engine==='Auto'?{next:'Select the project engine to check its prerequisites.'}:
           call('engine_prerequisites',{projectId:projectId||null,engine});
@@ -478,26 +486,30 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
           const release=context.planning?.release;
           const clearRelease=release==='Roblox'&&target!=='Roblox';
           const incompatible=!!(job&&run&&!run.complete&&(wrongLayout||target!=='Auto'&&priorEngine!=='Auto'&&priorEngine!==target));
-          if(from){
-            if(remoteText)throw Error('Review the engine switch on the desktop.');
+          const packIds=choice.tool==='build'?starterSelection(input)??choice.packIds:undefined;
+          if(from||packIds){
+            if(remoteText)throw Error('Review this build on the desktop.');
             if(choice.tool!=='engine'&&(builds.active||builds.pending))
-              throw Error('Stop or finish the current build before switching engines. Your new request is still in the draft.');
-            const label='Switch to '+target+(choice.tool==='engine'?'':choice.tool==='plan'?' and plan':' and build');
-            setProposal({plan:planId,project:projectId,label,action:{tool:'migrate',apply:async()=>{
+              throw Error('Stop or finish the current build first. Your new request is still in the draft.');
+            const label=from?'Switch to '+target+(choice.tool==='engine'?'':choice.tool==='plan'?' and plan':' and build'):'Use packs and build';
+            setProposal({plan:planId,project:projectId,label,action:{tool:from?'migrate':'starters',apply:async()=>{
               if(!current()||localStorage.getItem('engine-'+id)!==before||getDetails(id).planning?.release!==release)
                 throw Error('The project settings changed. Review the engine selection again.');
-              if(clearRelease){
+              if(from&&clearRelease){
                 const before=context;
                 context=saveInterviewDetails(id,{...context.planning,release:''});
                 window.dispatchEvent(new CustomEvent(detailsEvent,{detail:{id,before,after:context,changed:[]}}));
               }
-              saveEngine(id,requested);
+              if(from||choice.engine)saveEngine(id,requested);
               if(choice.tool==='engine')reply('Engine set to **'+target+'**. Existing project files and earlier plans are unchanged.');
-              else await dispatch(choice.tool==='plan'?'plan':'build',target,incompatible?job?.id:undefined,choice.direction);
+              else await dispatch(choice.tool==='plan'?'plan':'build',target,incompatible?job?.id:undefined,choice.direction,packIds);
             }}});
-            reply('Switch from **'+from+'** to **'+target+'**? Existing files and earlier plans stay in place.'+
+            const switchNotice=from?'Switch from **'+from+'** to **'+target+'**? Existing files and earlier plans stay in place.'+
               (clearRelease?' This clears the Roblox-only release target.':'')+
-              (choice.tool==='engine'?'':choice.tool==='plan'?' I’ll prepare a replacement draft.':' I’ll plan and build for '+target+'.'));
+              (choice.tool==='engine'?'':choice.tool==='plan'?' I’ll prepare a replacement draft.':' I’ll plan and build for '+target+'.'):'';
+            const packsNotice=packIds?'Start a new prototype build with **'+starterNames(packIds)+'**? Studio will copy the bundled files to `Art/Prototype`, reuse existing characters and skip new model and clip production.'+
+              (run?.planOnly?' The current draft stays in history.':''):'';
+            reply([switchNotice,packsNotice].filter(Boolean).join('\n\n'));
             return;
           }
           if(choice.tool==='engine'){
@@ -594,7 +606,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     try{
       const {plan,action}=proposal;
       if(project&&builds.currentPlanId()!==plan)throw Error('The active plan changed. Request a new action.');
-      if(action.tool==='migrate'||action.tool==='startDraft'){
+      if('apply' in action){
         if(thread.draft.trim()||files.length)throw Error('Finish the new draft before applying this action.');
         await action.apply();
         setProposal(undefined);

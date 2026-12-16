@@ -18,6 +18,9 @@ import {Icon, ICONS, usd} from './kit';
 import {Markdown} from './markdown';
 import {PermCard} from './panels';
 import {WorkerApprovalButton} from './WorkerApprovals';
+import {CustomAgents,useCustomAgents} from './CustomAgents.tsx';
+import {customBrief,customIdentity} from './customAgents.ts';
+import {withCustomRoster} from './customPlanning.ts';
 import {Portrait} from './pixel';
 import {cinematicIds} from './cinematicRoles';
 import {ROLES, ENGINES, advisory, suggest, compileBrief, roleOf, isActive, type Profile, type Job, type Spec} from './specialists';
@@ -119,22 +122,29 @@ const disciplines:Record<string,string[]>={
  'Cinematics':cinematicIds,
 };
 const searchWords=(s:string)=>s.toLowerCase().split(/[\s&_\-]+/).filter(Boolean);
+const jobName=(j:Job)=>customIdentity(j.spec.prompt)?.name??roleOf(j.spec.role).name;
 function Roster({project,running,compose}:{project:Project|null;running:Job[];compose:(draft:Draft)=>void}){
  const [group,setGroup]=useState('All roles');
+ const custom=useCustomAgents(project?.id??0);
  const [query,search]=useState('');
  const input=useRef<HTMLInputElement>(null);
  const first=useRef<HTMLButtonElement>(null);
  const terms=searchWords(query);
- const matches=ROLES.filter(r=>{
-   if(disciplines[group]&&!disciplines[group].includes(r.id))return false;
-   const text=searchWords([r.id,r.name,r.hint].join(' '));
+ const cards=[
+   ...custom.map(a=>({id:a.id,base:roleOf(a.role),name:a.name,hint:a.description,enabled:a.enabled})),
+   ...ROLES.map(base=>({id:base.id,base,name:base.name,hint:base.hint,enabled:undefined})),
+ ];
+ const matches=cards.filter(r=>{
+   if(group==='Custom'&&r.enabled===undefined)return false;
+   if(disciplines[group]&&!disciplines[group].includes(r.base.id))return false;
+   const text=searchWords([r.base.id,r.base.name,r.name,r.hint].join(' '));
    return terms.every(term=>text.some(word=>word.includes(term)));
  });
  function reset(){
    search('');input.current?.focus();
  }
- function draft(r:typeof ROLES[number]){
-   compose({role:r.id,goal:r.id==='branding'?r.example:'',scope:r.id==='branding'?'Branding':''});
+ function draft(r:typeof cards[number]){
+   compose({role:r.id,goal:r.id==='branding'?r.base.example:'',scope:r.base.id==='branding'?'Branding':''});
  }
  return <section className="roster" aria-label="Agent roster">
    <div className="section-head">
@@ -152,18 +162,20 @@ function Roster({project,running,compose}:{project:Project|null;running:Job[];co
          }}/>
        {query&&<button type="button" aria-label="Clear search" onClick={reset}><Icon d={ICONS.x}/></button>}
      </div>
+     {project&&<CustomAgents key={project.id} projectId={project.id} draft={a=>compose({role:a.id,goal:'',scope:''})}/>}
    </div>
    <div className="roster-groups" role="group" aria-label="Filter by discipline">
-     {['All roles',...Object.keys(disciplines)].map(name=><button key={name}
+     {['All roles',...Object.keys(disciplines),...(custom.length||group==='Custom'?['Custom']:[])].map(name=><button key={name}
        aria-pressed={group===name} onClick={()=>setGroup(name)}>{name}</button>)}
    </div>
    <div className="party">
      {matches.map((r,i)=>{
-       const active=running.filter(j=>j.spec.role===r.id).length;
-       return <button className={'class-card'+(active?' deployed':'')} key={r.id} style={tone(r.color)}
+       const active=running.filter(j=>(customIdentity(j.spec.prompt)?.id??j.spec.role)===r.id).length;
+       return <button className={'class-card'+(active?' deployed':'')} key={r.id} style={tone(r.base.color)}
          data-role={r.id} ref={i===0?first:null} onClick={()=>draft(r)}>
-         <span className="portrait-well"><Portrait role={r.id} size={32}/></span>
-         <span className="class-copy"><strong>{r.name}</strong><small>{r.hint}</small>
+         <span className="portrait-well"><Portrait role={r.base.id} size={32}/></span>
+         <span className="class-copy"><strong>{r.name}</strong><small title={r.hint}>{r.hint}</small>
+           {r.enabled!==undefined&&<span className="custom-role">{r.base.name} · {r.enabled?'Director enabled':'Manual only'}</span>}
            {active>0&&<span className="role-active">{active} active</span>}
          </span>
          <span className="card-plus"><Icon d={ICONS.plus} size={16}/></span>
@@ -248,7 +260,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
      </div>
    </div></div>
    {!sheet&&warning}
-   {waiting&&<button className="approval-banner" onClick={()=>inspect(waiting.id)}>{roleOf(waiting.spec.role).name} needs your approval <Icon d={arrow}/></button>}
+   {waiting&&<button className="approval-banner" onClick={()=>inspect(waiting.id)}>{jobName(waiting)} needs your approval <Icon d={arrow}/></button>}
    <Roster project={project} running={running} compose={compose}/>
    <div className="section-head task-heading"><h2 ref={tasks} tabIndex={-1}>Tasks</h2><span className="small-count">{rows.length}</span>
      <div className="deck-filters">{['All','Active','Finished'].map(f=><button key={f} onClick={()=>setFilter(f)} className={filter===f?'chosen':''}>{f}</button>)}</div>
@@ -262,7 +274,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
      </div>}
      {visible.map(j=><button key={j.id} className="run-row" onClick={()=>inspect(j.id)}>
        <Portrait role={j.spec.role} size={30}/><span className="run-copy"><strong>{taskTitle(j)}</strong>
-       <small>{roleOf(j.spec.role).name} · {nameOf(j.spec.agent)} · {when(j.started)}</small></span>
+       <small>{jobName(j)} · {nameOf(j.spec.agent)} · {when(j.started)}</small></span>
        {pill(j)}<Icon d={arrow}/></button>)}
    </div>
   </div>
@@ -300,7 +312,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
          const id=await board.start(s,isolate);setFilter('All');inspect(id);
        }catch(e){board.setError(String(e))}finally{setStarting(false)}}}/>}
      {selected&&<div className="result">
-       <div className="sheet-head"><Portrait role={selected.spec.role}/><div><small>{nameOf(selected.spec.agent)} · Task #{selected.id}</small><h2>{roleOf(selected.spec.role).name}</h2></div></div>
+       <div className="sheet-head"><Portrait role={selected.spec.role}/><div><small>{nameOf(selected.spec.agent)} · Task #{selected.id}</small><h2>{jobName(selected)}</h2></div></div>
        {!planning&&<><div className="job-meta">{pill(selected)} <span>{selected.approvals.length?'Waiting for your decision':isActive(selected)?'Working on the assignment':selected.status==='review'?'Agent report below':selected.activity}</span></div>
        <h3>{taskTitle(selected)}</h3></>}
        {selected.warnings.map(w=><p className="advisory" key={w}>{jobWarning(w)}</p>)}
@@ -319,7 +331,7 @@ export function Deck({builds,art,incoming,consumed,git,refresh,openImport,projec
        </>}</p>}
        <details><summary>Sent prompt</summary><pre>{selected.spec.prompt}</pre></details>
        {!planning&&!isActive(selected)&&<div className="deck-actions">
-         <button className="deck-btn" onClick={()=>compose(selected.spec)}>Run again…</button>
+         <button className="deck-btn" onClick={()=>compose({...selected.spec,role:customIdentity(selected.spec.prompt)?.id??selected.spec.role})}>Run again…</button>
          {selected.spec.role==='import'&&selected.reply&&<button className="deck-btn" onClick={()=>compose({role:'orchestrator',goal:'Create an implementation plan using this onboarding report as evidence. Verify assumptions first.\n'+selected.reply.slice(0,3100),scope:''})}>Plan from report</button>}
          {selected.reply&&!builds.active&&<button className="launch" onClick={()=>compose({role:selected.spec.role==='review'?'code':'review',goal:'Check this assignment and the previous handoff.\n'+selected.spec.goal.slice(0,500)+'\n\nHandoff\n'+selected.reply.slice(-1250),scope:'',engine:selected.spec.engine})}>{selected.spec.role==='review'?'Assign fixes':'Request QA'}<Icon d={arrow}/></button>}
        </div>}
@@ -338,7 +350,10 @@ function LaunchForm({git,initial,project,agents,profile,notes,models,rows,engine
  const [isolate,setIsolate]=useState(false);
  const [goal,setGoal]=useState(initial.goal);
  const [role,setRole]=useState(initial.role);
- const specialist=roleOf(role==='auto'?suggest(goal):role);
+ const profiles=useCustomAgents(project.id);
+ const custom=profiles.find(a=>a.id===role);
+ const missing=role.startsWith('custom-')&&!custom;
+ const specialist=roleOf(custom?.role??(role==='auto'?suggest(goal):role));
  const [target,setTarget]=useState(initial.engine??engine);
  const [scope,setScope]=useState(initial.scope);
  const installed=agents.filter(a=>a.installed&&a.auth!=='signed out'&&(a.id!=='ollama'||a.auth==='configured'));
@@ -359,20 +374,32 @@ function LaunchForm({git,initial,project,agents,profile,notes,models,rows,engine
  const writable=!advisory(specialist.id);
  const area=specialist.id==='branding'?'Branding':specialist.id==='concept'?'Art/References':writable?scope.trim():'';
  const actual=target==='Auto'?profile.engine:target;
- const auto=compileBrief(specialist.id,actual,profile,notes,agentInput(goal,noProseEnabled(project.id)),area);
+ let auto=compileBrief(specialist.id,actual,profile,notes,agentInput(goal,noProseEnabled(project.id)),area);
+ let problem='';
+ if(missing){auto='';problem='This custom agent is no longer on the roster. Choose another specialist.'}
+ if(custom)auto=customBrief(custom)+'\n\n'+auto;
+ if(specialist.id==='orchestrator'){
+   try{auto=withCustomRoster(auto,project.id)}
+   catch(e){problem=e instanceof Error?e.message:String(e)}
+ }
  const prompt=override??auto;
- const valid=!!goal.trim()&&!!prompt.trim()&&installed.some(a=>a.id===agent)&&!starting;
+ const valid=!problem&&!!goal.trim()&&!!prompt.trim()&&installed.some(a=>a.id===agent)&&!starting;
  const submit=()=>{
     if(!valid)return;
     localStorage.setItem('worker-'+project.id+'-'+specialist.id,agent);
     launch({project_id:project.id,role:specialist.id,agent,model:selectedModel||null,effort,scope:area,engine:actual,goal:goal.trim(),prompt},git&&writable&&isolate);
  };
  return <div className="brief-form" style={tone(specialist.color)}>
-    <div className="sheet-head"><Portrait role={specialist.id} size={48}/><div><small>{project.name} / New task</small><h2>{specialist.name}</h2></div></div>
+    <div className="sheet-head"><Portrait role={specialist.id} size={48}/><div><small>{project.name} / New task</small><h2>{missing?'Unavailable agent':custom?.name??specialist.name}</h2></div></div>
+    {custom&&<p>{specialist.name} · {custom.description}</p>}
+    {problem&&<p className="advisory" role="alert">{problem}</p>}
     <label>Assignment<textarea autoFocus rows={3} maxLength={4000} placeholder={specialist.example} value={goal} onKeyDown={e=>{if(e.ctrlKey&&e.key==='Enter')submit()}} onChange={e=>{setGoal(e.target.value);setOverride(null)}}/></label>
     {!goal&&<button className="example" onClick={()=>setGoal(specialist.example)}>Try an example <Icon d={arrow} size={13}/></button>}
     <div className="fields"><label>Specialist<select value={role} onChange={e=>{setRole(e.target.value);setLevel('');setModel('');setOverride(null)}}>
-      <option value="auto">Auto · {specialist.name}</option>{ROLES.map(r=><option value={r.id} key={r.id}>{r.name}</option>)}
+      <option value="auto">Auto · {roleOf(suggest(goal)).name}</option>
+      {missing&&<option value={role} disabled>Unavailable agent</option>}
+      {!!profiles.length&&<optgroup label="Custom agents">{profiles.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</optgroup>}
+      {ROLES.map(r=><option value={r.id} key={r.id}>{r.name}</option>)}
     </select></label>
     <label>Run with<select value={agent} onChange={e=>{setPick(e.target.value);setModel('');setLevel('')}}>{!installed.length&&<option value="">Choose a provider</option>}{agents.map(a=><option key={a.id} value={a.id} disabled={!installed.includes(a)}>{a.name}{installed.includes(a)?'':' · needs setup'}</option>)}</select></label></div>
     {writable&&<label>File scope <small>Optional · comma-separated paths</small><input placeholder="e.g. src/player, tests/jump.ts" value={specialist.id==='branding'?area:scope} readOnly={specialist.id==='branding'||specialist.id==='concept'} maxLength={500} onChange={e=>{setScope(e.target.value);setOverride(null)}}/></label>}
@@ -386,7 +413,7 @@ function LaunchForm({git,initial,project,agents,profile,notes,models,rows,engine
      {!options.length&&<p>Models appear after the first connection or task.</p>}
     </div>}
     <details><summary>Prompt preview <span>{prompt.length.toLocaleString()} chars</span></summary>
-      <textarea rows={10} className="raw-prompt" value={prompt} onChange={e=>setOverride(e.target.value)} maxLength={12000}/>
+      <textarea rows={10} className="raw-prompt" value={prompt} onChange={e=>setOverride(e.target.value)} maxLength={Math.max(12000,auto.length)}/>
       {override!==null&&<button className="example" onClick={()=>setOverride(null)}>Restore automatic prompt</button>}
       <p>Updating your assignment, engine, scope or role regenerates this prompt.</p>
     </details>

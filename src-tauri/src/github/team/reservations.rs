@@ -22,6 +22,20 @@ fn lease_key(path:&str)->String{
     Sha256::digest(path.to_lowercase().as_bytes()).iter().map(|b|format!("{b:02x}")).collect()
 }
 
+struct ReservationLock(fs::File);
+impl ReservationLock {
+    fn acquire(file:fs::File)->Result<Self>{
+        file.try_lock().map_err(|_|"Shared file locking is busy or unsupported. Refresh the reservation.")?;
+        Ok(Self(file))
+    }
+}
+impl Drop for ReservationLock {
+    fn drop(&mut self){
+        // A concurrent fork can keep the descriptor alive until exec on Unix.
+        let _=self.0.unlock();
+    }
+}
+
 // An advisory lookup never joins the board, creates a lock or publishes
 // a worker's task. A read failure is not evidence of another editor.
 fn foreign_claims(board:&Path,owner:&str,paths:Vec<String>,now:u64)->Vec<String>{
@@ -50,7 +64,7 @@ fn lease(board:&Path,owner_key:&str,r:Request,now:u64)->Result<State>{
     let failure="This board is unavailable. Check the shared folder and refresh.";
     if guard.symlink_metadata().is_ok_and(|m|!sources::regular(&m)||!m.is_file()||m.len()!=0){return Err(failure.into())}
     let lock=fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&guard).map_err(|_|failure)?;
-    lock.try_lock().map_err(|_|"Shared file locking is busy or unsupported. Refresh the reservation.")?;
+    let _lock=ReservationLock::acquire(lock)?;
     let mut current=None;
     if item.try_exists().map_err(|_|failure)? {
         let meta=item.symlink_metadata().map_err(|_|failure)?;
@@ -112,6 +126,21 @@ pub(crate) async fn team_reservation(app:tauri::AppHandle,store:tauri::State<'_,
         lease(&board,&key,request,now).map(Some)
     }).await.map_err(|_|unavailable)?
 }
+#[cfg(all(test,unix))]
+#[test]
+fn reservation_unlocks_while_a_duplicate_descriptor_remains_open(){
+    let path=std::env::temp_dir().join(format!("studio-guard-{}",token().unwrap()));
+    let file=fs::File::create_new(&path).unwrap();
+    let other=fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    let held=ReservationLock::acquire(file).unwrap();
+    let inherited=held.0.try_clone().unwrap();
+    assert!(matches!(other.try_lock(),Err(fs::TryLockError::WouldBlock)));
+    drop(held);
+    let _next=ReservationLock::acquire(other).unwrap();
+    drop(inherited);
+}
+
 #[cfg(test)]
 #[test]
 fn two_checkouts_respect_release_and_expiry(){

@@ -44,27 +44,35 @@ export function snap(host:Place,s:Socket,guest:Place){
 export const facade:Socket[]=[{name:'beside_door',at:[1.45,0,2.35],facing:[0,0,1]},{name:'wall_base',at:[-1.4,0,2.35],facing:[0,0,1]}];
 const box=(x:number,y:number,z:number,w:number,h:number,d:number,color:string,glow=false)=>({x,y,z,w,h,d,color,glow});
 function house(key:string,x:number,z:number,turn:number,floors:number,s:Settings):Place{
-  const [plaster,trim,roof,,,lamp]=palettes[s.theme],height=2.6*floors;
-  const parts=[box(0,height/2,0,4,height,3.6,plaster),box(0,1,.0+1.85,.88,2,.15,trim)];
+  const [plaster,trim,tile,,,lamp]=palettes[s.theme],height=2.6*floors;
+  // Keep colour choices independent from the seeded sequence of lots and props.
+  const roof=s.theme==='Medieval'?[tile,'#46747d','#c47445','#92414a'][Math.abs(x/8+3*z/8+floors)%4]:tile;
+  const parts=[box(0,height/2,0,4,height,3.6,plaster),box(0,1,1.85,.88,2,.15,trim)];
+  const old=['Medieval','Fantasy'].includes(s.theme);
   for(const i of [-1,1])for(const j of [-1,1])parts.push(box(i*1.96,height/2,j*1.76,.19,height,.19,trim));
   for(let n=0;n<floors;n++){
+    const y=n*2.6+1.44;
     parts.push(box(0,2.6*n+.12,0,4.15,.24,3.79,trim));
-    for(const i of [-1,1])parts.push(box(i*1.24,n*2.6+1.44,1.85,.86,1.12,.18,trim),
-      box(i*1.24,n*2.6+1.44,1.96,.66,.86,.06,lamp,true),box(i*1.24,n*2.6+1.44,2,.07,.88,.05,trim));
+    for(const i of [-1,1])parts.push(box(i*1.24,y,1.85,.86,1.12,.18,trim),
+      box(i*1.24,y,1.96,.66,.86,.06,lamp,true),box(i*1.24,y,2,.07,.88,.05,trim),
+      box(i*2,y,0,.12,1.15,old?1.3:2.7,trim),box(i*2.05,y,0,.04,.85,old?1.02:2.4,lamp,true),
+      box(i*2.07,y,0,.02,.89,.1,trim),box(i*1.24,y,-1.82,.86,1.12,.12,trim),
+      box(i*1.24,y,-1.89,.66,.86,.04,lamp,true));
   }
-  const old=['Medieval','Fantasy'].includes(s.theme);
   for(let i=0;i<(old?6:2);i++)parts.push(box(0,height+.14+i*.28,0,4.56-i*.7,.28,4.16,s.weather==='snow'?'#e7efff':i?roof:trim));
-  if(!old)parts.push(box(0,height+.31,2.1,3.8,.14,.08,lamp,true),box(1,height+.94,-.77,1,.82,1.4,trim));
+  if(old)parts.push(box(0,height/2,-1.83,.18,height,.13,trim),
+    box(1.28,height+.98,-.96,.57,1.1,.58,trim),box(1.28,height+1.58,-.96,.77,.2,.78,roof));
+  else parts.push(box(0,height+.31,2.1,3.8,.14,.08,lamp,true),box(1,height+.94,-.77,1,.82,1.4,trim));
   return {key,id:'',kind:'building',x,y:0,z,turn,solid:true,door:true,w:4.16,d:4,h:height+(old?1.68:1.35),parts};
 }
 export function generate(s:Settings,kit:Map<string,Piece>,edits:Edits={}){
   let n=s.seed|0;
   const random=()=>((n=Math.imul(n,1664525)+1013904223|0)>>>0)/4294967296;
   const places:Place[]=[],r=s.radius,half=r*8+4,span=half*2;
-  const [,trim,,grass,road,light]=palettes[s.theme];
+  const [paving,trim,,grass,road,light]=palettes[s.theme];
   const ground=s.weather==='snow'||s.season==='winter'?'#ccdbe8':s.season==='autumn'?'#c18b56':grass;
-  const floor=(key:string,x:number,z:number,w:number,d:number,y:number,color:string,turn=0)=>{
-    places.push({key,kind:'floor',x,y,z,turn,w,h:.2,d,solid:false,id:'',parts:[box(0,-.1,0,w,.2,d,color)]});
+  const floor=(key:string,x:number,z:number,w:number,d:number,y:number,color:string,turn=0,parts=[box(0,-.1,0,w,.2,d,color)])=>{
+    places.push({key,kind:'floor',x,y,z,turn,w,h:.2,d,solid:false,id:'',parts});
   };
   floor('base',0,0,span,span,-.025,ground);
   const route=s.route,paths=route?segments(route):[];
@@ -74,8 +82,14 @@ export function generate(s:Settings,kit:Map<string,Piece>,edits:Edits={}){
       floor('lane_'+a.id+'_'+b.id,(a.x+b.x)/2,(a.z+b.z)/2,route.width,distance(a,b)+route.width,0,road,turn);
     }
   }else{
-    floor('avenue',0,0,5,span,0,road);
-    for(const i of [-1,1])floor('cross'+i,i*(half+2.5)/2,0,half-2.5,5,0,road);
+    // Build the verge and road flush, retaining the original street footprint.
+    const length=half-2.5,mid=(half+2.5)/2;
+    const street=(offset:number,across=false)=>{
+      const strip=(x:number,w:number,color:string)=>across?box(offset,-.1,x,length,.2,w,color):box(x,-.1,offset,w,.2,length,color);
+      return [strip(0,4,road),strip(-2.25,.5,paving),strip(2.25,.5,paving)];
+    };
+    floor('avenue',0,0,5,span,0,road,0,[...street(-mid),box(0,-.1,0,5,.2,5,road),...street(mid)]);
+    for(const i of [-1,1])floor('cross'+i,i*mid,0,length,5,0,road,0,street(0,true));
   }
   const put=(id:string,key:string,x:number,z:number,t=0,parent?:string)=>{
     const p=kit.get(id);

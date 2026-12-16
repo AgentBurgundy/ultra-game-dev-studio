@@ -1,4 +1,5 @@
 import {installSteps,type Install} from './assetInstall.ts';
+import {customBrief,customIdentity,readCustomAgents,resolveCustomAgent} from './customAgents.ts';
 import {worldSteps,type WorldOrder} from './world/request.ts';
 import {settingsBrief,smokeImplementation} from './gameSettings.ts';
 import {qaContract,qaContractPrompt,motionCheck,artCheck,reviewFacts,type QaContract} from './quality.ts';
@@ -7,6 +8,7 @@ import {conceptFiles,subjectNames} from './conceptArt.ts';
 import {clipBoundary,clipSteps,type ClipOrder} from './animationWork.ts';
 import {motionIntegration,motionPlayback,motionReview} from './motionDirection.ts';
 import {isMotionSource} from './motionLibraryData.ts';
+import {starterBrief,starterPacks} from './starterLibrary.ts';
 import {withCinematics} from './cinematics.ts';
 import {cinematicIds} from './cinematicRoles.ts';
 import {sceneBoundary,type SceneRequest} from './cinematicIntent.ts';
@@ -112,21 +114,22 @@ export function productionAssets(input:string,description:string,index:GameIndex
 }
 // Preserve original slot numbers for persisted job links, including legacy
 // runs that inserted both production artists and a second integration task.
-export type QueueOptions={deliveryAware?:boolean;world?:WorldOrder;install?:Install;clips?:ClipOrder;reuseActors?:boolean;cinematics?:SceneRequest;iteration?:Iteration;staff?:Staff;skipped?:number[]; allowSprites?:boolean; revision?:number; ui?:boolean;pixelHud?:boolean; deliveredSprites?:number[];post?:boolean;nativeReview?:string;approvedReferences?:boolean;requestedRoles?:string[]};
+export type QueueOptions={deliveryAware?:boolean;starterIds?:string[];world?:WorldOrder;install?:Install;clips?:ClipOrder;reuseActors?:boolean;cinematics?:SceneRequest;iteration?:Iteration;staff?:Staff;skipped?:number[]; allowSprites?:boolean; revision?:number; ui?:boolean;pixelHud?:boolean; deliveredSprites?:number[];post?:boolean;nativeReview?:string;approvedReferences?:boolean;requestedRoles?:string[]};
 // Reserve slots outside the original five-task plan and its generated steps.
 export const hudSlot=100;
 const uiSlot=101,wireSlot=102,postSlot=103;
 const integration='Connect all finished assets, UI and gameplay to the playable entry point. Load the supplied production files. Verify project-relative URLs, visible animation, controls, level progression and start/reset in the running game. Keep the integrated game playable.';
 // Studio owns the optional cinematic sequence. Filter duplicate proposals and
 // unsolicited replacements before art staffing, preserving transitive dependencies.
-function scopedPlan(steps:Step[],reuseActors=false){
+function scopedPlan(steps:Step[],reuseActors=false,starters=false){
   const result:Step[]=[],positions:number[][]=[];
   for(const task of steps){
     const dependsOn=[...new Set(task.dependsOn.flatMap(n=>positions[n-1]))];
     const replacement=reuseActors&&(task.role==='character-3d'||task.role==='model-3d'&&
       /\b(?:model|create|build|replace|rebuild|export|deliver|produce)\b[^.!?]{0,45}\b(?:hero|player (?:model|character|mesh)|protagonist|playable character)\b/i.test(task.goal)&&
       !/\b(?:reuse|preserve|keep|leave)\b[^.!?]{0,35}\b(?:hero|player|protagonist)\b/i.test(task.goal));
-    if(cinematicIds.includes(task.role)||replacement)positions.push(dependsOn);
+    const supplied=starters&&['concept',...modelRoles,'textures','rigging','animation'].includes(task.role);
+    if(cinematicIds.includes(task.role)||replacement||supplied)positions.push(dependsOn);
     else positions.push([result.push({...task,dependsOn})]);
   }
   return result;
@@ -144,7 +147,7 @@ export function schedule(plan:Job,artFirst:boolean,inferredAssets:string[]=[],op
   if(options.world)return worldSteps(options.world,options.skipped);
   const parsed=parsePlan(plan.reply);
   if(!parsed.length)return [];
-  const scoped=options.install?installSteps(options.install,plan,parsed):scopedPlan(parsed,options.reuseActors);
+  const scoped=options.install?installSteps(options.install,plan,parsed):scopedPlan(parsed,options.reuseActors,!!options.starterIds);
   const raw=options.clips?clipSteps(plan,scoped,options.clips):scoped;
   const scene=options.cinematics;
   if(scene?.boardsOnly||!raw.length)return scene?withCinematics([],plan,scene,options.skipped):[];
@@ -162,7 +165,7 @@ export function schedule(plan:Job,artFirst:boolean,inferredAssets:string[]=[],op
   const remap=new Map<number,number>();
   if(art){
     const subjects=subjectNames(sheets.flatMap(t=>t.subjects??[]));
-    result.push({role:'concept',scope:'Art/References/plan-'+plan.id+(options.revision?'/revision-'+options.revision:''),dependsOn:[],
+    result.push({role:'concept',customAgentId:sheets[0]?.customAgentId,scope:'Art/References/plan-'+plan.id+(options.revision?'/revision-'+options.revision:''),dependsOn:[],
       summary:subjects.length?'Create '+subjects.length+(subjects.length===1?' concept image.':' individual concept images.'):sheets[0]?.summary,
       ...(subjects.length?{subjects}:{}),
       goal:sheets.map(t=>t.goal).join(' ').slice(0,2450)||'Generate separate reference images for the requested subjects. Establish silhouettes, palette, proportions, materials and scale for the production team.'});
@@ -266,6 +269,11 @@ export function schedule(plan:Job,artFirst:boolean,inferredAssets:string[]=[],op
   const extraRoles=options.requestedRoles?.filter(role=>!ordered.some(t=>t.role===role));
   if(extraRoles?.length&&!options.install&&!options.clips)
     ordered=withStaff(ordered,plan,{roles:extraRoles},is3d||plan.spec.engine==='Unreal',implementation,options.skipped,true);
+  if(ordered.some(t=>t.customAgentId)){
+    const roster=readCustomAgents(plan.spec.project_id);
+    for(const task of ordered)if(task.customAgentId)
+      task.customAgentName=roster.find(a=>a.id===task.customAgentId)?.name;
+  }
   if(!scene||!ordered.length&&visible.length)return ordered;
   const skipped=[...omit];
   // Respect a removed final task even when its original slot came from the planner.
@@ -282,7 +290,7 @@ export function findLinks(plan:Job,items:ReturnType<typeof schedule>,rows:Job[],
     const i=t.slot;
     if(result[i])continue;
     const match=rows.find(j=>j.spec.project_id===plan.spec.project_id&&j.id>plan.id&&(!next||j.id<next.id)&&
-      j.spec.role===t.role&&j.spec.scope===t.scope&&!Object.values(result).includes(j.id)&&
+      j.spec.role===t.role&&j.spec.scope===t.scope&&customIdentity(j.spec.prompt)?.id===t.customAgentId&&!Object.values(result).includes(j.id)&&
       (j.spec.goal===t.goal||j.spec.goal.startsWith(t.goal+'\nEarlier reports')));
     if(match)result[i]=match.id;
   }
@@ -413,7 +421,10 @@ export function jobLabel(j:Job,reviewArt=false){
   }
   return ({starting:'Connecting',running:'Working',failed:'Failed',interrupted:'Interrupted',cancelled:'Stopped'} as Record<string,string>)[j.status]||j.status;
 }
-export const stepName=(item:Assignment)=>item.prepareAssets?'Unreal asset preparation':item.slot>=200&&item.slot<=206&&item.summary?item.summary:item.integration?'Integration engineer':roleOf(item.role).name;
+export function stepName(item:Assignment){
+  const role=item.prepareAssets?'Unreal asset preparation':item.slot>=200&&item.slot<=206&&item.summary?item.summary:item.integration?'Integration engineer':roleOf(item.role).name;
+  return item.customAgentId?(item.customAgentName||'Unavailable agent')+' · '+role:role;
+}
 function scopeFor(item:Step){
   return advisory(item.role)?'':item.scope.trim()||(item.role==='model-3d'?'Art/Models':item.role==='textures'?'Art/Sprites':'');
 }
@@ -550,6 +561,7 @@ export function dependencies(items:Assignment[],step:Assignment,children:(Job|un
 }
 export function stepSpec(plan:Job,step:Step&{integration?:boolean;prepareAssets?:boolean},previous:Job[],root:string,index:GameIndex,notes:string,references:string[],iteration?:Iteration,resumeBrief?:string,clipRun=false,revisionChecks='',verifiedPackage?:string,production:ProductionContext&Pick<QaContract,'access'|'marked'>={}):Spec{
   const {project_id,agent,model}=plan.spec;
+  const custom=resolveCustomAgent(project_id,step);
   const engine=plan.spec.engine==='Auto'?index.profile.engine:plan.spec.engine;
   const {role,goal}=step;
   const scope=scopeFor(step);
@@ -560,7 +572,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean;prepareAssets?
   const motionSource=boundaries.find(line=>line.startsWith('Verified motion source · Art/MotionSources/'));
   const clips=clipRun||boundaries.includes(clipBoundary);
   const request=plan.spec.prompt.split(planningBoundary)[0].split('Current developer request\n')[1]||'';
-  const motion=clips||has('animation')||review&&/\b(animation|animations|locomotion|movement and transition|foot sliding|motion audit|rig stress)\b/i.test(request);
+  const motion=clips||has('animation')||starterPacks.some(p=>p.clips.length&&production.starterIds?.includes(p.id))||review&&/\b(animation|animations|locomotion|movement and transition|foot sliding|motion audit|rig stress)\b/i.test(request);
   const native=!clips&&unrealSourceWork(engine,role,step.scope);
   const nativeInputs=previous.some(j=>unrealSourceWork(engine,j.spec.role,j.spec.scope));
   const runtime=!clips&&(runtimeMotion(step)||native&&role==='animation');
@@ -584,6 +596,7 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean;prepareAssets?
   const task=[
     resumeBrief,
     goal,revisionChecks,context,
+    production.starterIds&&starterBrief(production.starterIds),
     production.display&&!step.prepareAssets?settingsBrief(engine,production.display,wiring?'integration':role,production.starter):'',
     production.display&&wiring&&engine==='Unreal'?smokeImplementation:'',
     step.prepareAssets?'':iterationGuide(iteration,review),
@@ -620,10 +633,13 @@ export function stepSpec(plan:Job,step:Step&{integration?:boolean;prepareAssets?
   // intact. Share the remaining space among design, real paths and evidence.
   const design=designContext(plan);
   let prompt=compileBrief(role,engine,index.profile,notes,task,scope,{integration:wiring,prepareAssets:step.prepareAssets,coordinated:{goal,design}});
+  if(custom)prompt=customBrief(custom)+'\n\n'+prompt;
   const qa=review?{...qaContract(verifiedPackage,playBeats(plan.reply)),access:production.access,marked:production.marked,display:production.display,motion,art:prompt.includes(artCheck)}:undefined;
   if(qa)prompt+='\n\n'+qaContractPrompt(qa);
   const close=step.prepareAssets?stagingReceipt:review?'Judge the running player independently. The requested evidence rules control the verdict. Prior reports cannot establish a pass.':
     'Verify your own delivery now. Report the output, the check you actually ran, its observed result and any remaining gap. Keep the handoff within your assigned scope.';
+  if(custom&&bytes(prompt)+bytes(close)+2>38400)
+    throw Error('The brief for '+custom.name+' is too long. Shorten the custom prompt or assignment before continuing.');
   const remaining=()=>Math.max(0,38400-bytes(prompt)-bytes(close));
   if(design&&remaining()>256)prompt+='\n\n'+shorten(design,Math.min(remaining(),12000));
   // Do not crowd out dependency files, actual handoffs or host diagnostics.

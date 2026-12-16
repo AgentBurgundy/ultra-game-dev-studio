@@ -192,6 +192,10 @@ const handlers: Record<string, (args: any) => any> = {
     return expected+1;
   },
   godot_pilot:()=>{throw Error('The Godot pilot requires the desktop app.')},
+  blender_status:()=>({installed:false,path:null,version:null,source:null,verified:false,custom:false,
+    probing_disabled:true,detection_failed:false,winget_available:false}),
+  choose_blender:()=>{throw Error('Choosing Blender requires the desktop app.')},
+  blender_setup:()=>{throw Error('Blender setup requires the desktop app.')},
   package_unreal:()=>{throw Error('Unreal packaging requires the desktop app.')},
   cancel_package:()=>false,
   export_shader:()=>['example.glsl','example.json','README.md'],

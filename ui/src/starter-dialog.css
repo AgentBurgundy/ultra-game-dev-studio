@@ -1,0 +1,66 @@
+.studio .open-starters{font-size:12px;padding:0 11px;color:#ede6ff;border-color:#735498;background:#392852;white-space:nowrap}
+.studio .open-starters:hover{background:#513677;border-color:#b08be3}
+.starter-dialog {
+  width:min(930px,95vw);height:min(680px,93vh);padding:0;margin:auto;overflow:auto;
+  background:#191827;border:1px solid #54466d;border-radius:16px;box-shadow:0 24px 96px #06051bc9;
+  font:13px/1.45 var(--sans);white-space:normal;color:#f3efff;text-align:left
+}
+.starter-dialog[open] {
+  display:grid;grid-template-columns:clamp(268px,32vw,312px) minmax(330px,1fr);
+  grid-template-rows:auto auto minmax(270px,1fr) auto
+}
+.starter-dialog::backdrop{background:#090516bf;backdrop-filter:blur(5px)}
+.starter-dialog :is(h2,p){margin:0}
+.starter-dialog :is(button,select){cursor:pointer}
+.starter-dialog button:disabled{opacity:.55;cursor:default}
+.starter-dialog :is(button,input,select,textarea):focus-visible{outline:2px solid #bda1ff;outline-offset:-2px}
+.starter-dialog>header,.starter-dialog>footer,.starter-match,.starter-preview>div:not(.starter-stage),.starter-examples{
+  display:flex;align-items:center;gap:10px;justify-content:space-between
+}
+.starter-dialog>header,.starter-dialog>footer,.starter-idea{grid-column:1/-1;padding:14px 20px;border-bottom:1px solid #38344f}
+.starter-dialog>header{background:linear-gradient(105deg,#30254b,#191827 70%);justify-content:flex-start}
+.starter-dialog h2{font-size:19px;font-weight:660;letter-spacing:-.4px}
+.starter-dialog>header span{font-size:11px;color:#96edd8}
+.starter-dialog>header .iconbtn{margin-left:auto}
+.starter-idea{display:grid;grid-template-columns:1fr auto;align-items:center;gap:9px}
+.starter-idea label,.starter-dialog strong{font-weight:600}
+.starter-examples{gap:6px}
+.starter-examples button{padding:4px 9px;font:12px var(--sans);border-radius:6px;background:#332845;color:#ddcfff;border:1px solid #55406f}
+.starter-examples button:hover{background:#473364;color:white}
+.starter-idea textarea,.studio .starter-preview select{
+  margin:0;min-width:0;padding:8px 11px;border-radius:8px;background:#111120;border:1px solid #46405c;color:#f4f0ff;font:inherit
+}
+.starter-idea textarea{resize:none;grid-column:1/-1}
+.starter-idea textarea::placeholder{color:#a9a4be}
+.starter-packs{min-height:0;overflow:auto;padding:9px;border-right:1px solid #38344f}
+.starter-match{padding:2px 6px 8px;color:#d4c9e9;font-size:12px}
+.starter-dialog .deck-btn{font-size:12px;min-height:30px;height:auto;flex:none;padding:5px 9px}
+.starter-row{display:flex;align-items:center;gap:9px;border:1px solid transparent;padding-left:8px;border-radius:9px}
+.starter-row:hover{background:#242137}
+.starter-row[data-preview=true]{border-color:#795fa9;background:linear-gradient(95deg,#3d2e5b,#302747)}
+.studio .starter-row input[type=checkbox]{cursor:pointer;flex:none;width:17px;height:17px;accent-color:#c4a4ff;padding:0;margin:0}
+.starter-row button{
+  color:inherit;font:600 13px var(--sans);padding:6px 7px 6px 0;flex:1;min-width:0;text-align:left;background:transparent;border:0;
+  display:grid;grid-template-columns:44px 1fr 15px;align-items:center;justify-items:start;gap:9px
+}
+.starter-row button .uw-thumb{width:44px;height:44px;object-fit:contain;background:#100e2044;border-radius:7px}
+.starter-row small{display:block;font-size:11px;margin-top:3px;color:#bbb1d1;font-weight:400}
+.starter-preview{display:grid;grid-template-rows:auto minmax(155px,1fr) auto;min-height:0;overflow:auto}
+.starter-preview>div:not(.starter-stage){padding:10px 16px}
+.starter-preview strong small{display:block;font-weight:400;color:#96edd8}
+.studio .starter-preview select{height:32px;padding:4px 8px;width:auto;max-width:55%;flex:none;font-size:12px}
+.starter-preview button[aria-pressed=true]{background:#1e3e3e;color:#9fedda;border-color:#456a68}
+.starter-stage{display:flex;background:#10111b;align-items:stretch;justify-content:center;border-block:1px solid #343049}
+.starter-stage>span{align-self:center}
+.starter-stage .local-asset{flex-direction:column-reverse}
+.starter-stage .local-asset .game-actions{margin:0;background:#161524;padding:8px 12px}
+.starter-stage .game-actions input[type=range]{background:transparent;padding:0;min-width:80px;flex:1;border:none}
+.starter-dialog p{color:#c0bbd4;font-size:12px;max-width:56ch}
+.starter-dialog>footer{border-bottom:0;border-top:1px solid #38344f;background:#171524}
+.starter-dialog>footer [role=alert]{color:#ffb0bd}
+.starter-dialog .launch{flex:none}
+@media(max-height:720px){
+  .starter-dialog>header,.starter-dialog>footer,.starter-idea{padding:9px 15px}
+  .starter-row button{padding-block:4px}
+  .starter-row button .uw-thumb{width:37px;height:37px}
+}

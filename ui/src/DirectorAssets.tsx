@@ -3,6 +3,7 @@ import {call,type Entry,type GameIndex} from './game';
 import {Icon,ICONS} from './kit';
 import {CopyText} from './CopyText';
 import {BlenderCheck} from './BlenderCheck';
+import {StarterButton} from './StarterButton';
 import {isMotionSource} from './motionLibraryData';
 import {annotationFor,captured,frames,frameGroup,frameRevision,runFrameGroups,type Gallery,type Annotation,type Mark} from './captures';
 import './qaReview.css';
@@ -174,7 +175,8 @@ export function ProjectFiles({id,index,refresh,mode,target,ask,openMotion}:Explo
     </footer>
   </div>;
   const browser=<div className="file-browser">
-    {(mode==='3d'||mode==='rig')&&<BlenderCheck/>}
+    {(mode==='3d'||mode==='rig')&&ask&&<StarterButton ask={ask}/>}
+    {(!mode||mode==='3d'||mode==='rig')&&<BlenderCheck/>}
     {mode==='rig'&&openMotion&&<button className="deck-btn open-motion-library" onClick={openMotion}>Free animations</button>}
     <div className="file-tools">
       <select aria-label="File type" value={filter} onChange={e=>{pick(e.target.value as Filter);select(undefined);showSheet(e.target.value==='Sprite sheets');showRig(false)}}>
