@@ -14,6 +14,7 @@ export const AGENT_TINT: Record<string, string> = {
   gemini: '#8db8ff',
   deepseek: '#779dff',
   ollama: '#f6ca81',
+  magnitude: '#c9a0ff',
 };
 export const tintFor = (id: string) => AGENT_TINT[id] ?? '#8b94a3';
 

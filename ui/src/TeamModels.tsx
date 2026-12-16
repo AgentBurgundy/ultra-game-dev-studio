@@ -2,6 +2,7 @@ import {useState} from 'react';
 import {ROLES} from './specialists';
 import {chooseModel,denyReason,optionId,projectAccess,readRouting,savedSelection,writeRouting,type Provider,type Selection} from './modelRouting';
 import {ProjectProviderPolicy} from './ProjectProviderPolicy';
+import {isServer} from './providerSetup';
 import {Portrait} from './pixel';
 import {RoutineApproval,WorkerApprovalButton,useWorkerApprovals} from './WorkerApprovals';
 import {CustomAgents} from './CustomAgents.tsx';
@@ -22,7 +23,7 @@ export function TeamModels({id,providers,director,connect}:{id:number;providers:
     try{writeRouting(id,next);setPolicy(next);setError('')}catch{setError('Could not save model settings.')}
   }
   function picker(key:string,label:string){
-    const value=policy[key]||(key==='team'?(director.agent==='ollama'?'director':'best'):'');
+    const value=policy[key]||(key==='team'?(isServer(director.agent)?'director':'best'):'');
     const saved=savedSelection(value);
     const options=providers.flatMap(p=>[null,...p.models].map(model=>({id:optionId(p.id,model),denied:!!denyReason(p.id,access),
       name:p.name+' · '+(model||'Provider default')+(!p.connected?(model?' (cached)':' (offline)'):'')})));
@@ -39,7 +40,7 @@ export function TeamModels({id,providers,director,connect}:{id:number;providers:
     {id>0&&<CustomAgents key={'agents-'+id} projectId={id}/>}
     {id>0&&<ProjectProviderPolicy key={id} id={id} providers={providers}/>}
     <label>Team default{picker('team','Team default')}</label>
-    {director.agent==='ollama'&&!access?.allowed&&<p>Best available and overrides can send project context to other providers. Use Project access to restrict this game.</p>}
+    {isServer(director.agent)&&!access?.allowed&&<p>Best available and overrides can send project context to other providers. Use Project access to restrict this game.</p>}
     {!!blocked.length&&<p role="alert" className="route-issue">{blocked.length} unavailable · {blocked.map(r=>r.name).join(', ')}. Choose replacements before starting these roles.</p>}
     <div className="route-filters">
       <button className="deck-btn" aria-pressed={focus==='all'} onClick={()=>setFocus('all')}>All roles</button>

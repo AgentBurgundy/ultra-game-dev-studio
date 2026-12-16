@@ -11,6 +11,7 @@ import {loadDraft,saveDraft} from './directorAction';
 import {moveIdea} from './gameIdeas';
 import {blockedReason,jobLabel,stepName,taskSummary} from './workflow';
 import {hudModule} from './hudRecovery';
+import {isServer} from './providerSetup';
 import {roleNames,studioInstructions,studioMarker,studioPages,type Destination,type Inspection} from './directorTools';
 import {directorExchange} from './directorExchange';
 import {layoutIssue,migrationSource,planEngine} from './buildReadiness';
@@ -176,7 +177,7 @@ export function useDirector(project:Project|null,agents:AgentStatus[],usage:()=>
     setThread(load(id));setProvided(loadArt(id));
     setError('');setStorageError('');setPartial('');setPending('');setSession(null);setPhase('idle');
   }
-  const available=agents.filter(a=>a.installed&&a.id!=='imported'&&(a.id!=='ollama'||a.auth==='configured'||a.catalogReady));
+  const available=agents.filter(a=>a.installed&&a.id!=='imported'&&(!isServer(a.id)||a.auth==='configured'||a.catalogReady));
   const verified=available.filter(a=>a.catalogReady);
   const ready=verified.length?verified:available.filter(a=>a.drivable!==false&&a.auth?.startsWith('signed in'));
   const fallback=ready.length?ready:available.filter(a=>a.drivable!==false&&a.auth!=='signed out');

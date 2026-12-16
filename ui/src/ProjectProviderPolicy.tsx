@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import {call} from './game';
 import {projectAccess,updateProjectAccess,type Provider,type ProviderPolicy} from './modelRouting';
-import {builtinNames} from './providerSetup';
+import {builtinNames,isServer,serverProviders} from './providerSetup';
 import './project-provider-policy.css';
 
 // Ignore slow reads that were issued before a save or an endpoint change.
@@ -19,7 +19,7 @@ async function load(id:number){
   }catch(e){
     // Keep the preview restrictive and explain how to retry. Never let a
     // stale failed request undo a later successful save.
-    if(tickets.get(id)===ticket)updateProjectAccess(id,{allowed:[],endpoint:null,configured:null,loadError:String(e)});
+    if(tickets.get(id)===ticket)updateProjectAccess(id,{allowed:[],endpoints:{},configured:{},loadError:String(e)});
   }
 }
 export function useProjectProviderPolicy(id:number|null,endpoint?:string){
@@ -30,7 +30,7 @@ export function useProjectProviderPolicy(id:number|null,endpoint?:string){
 
 type Mode='any'|'local'|'list';
 function mode(policy:ProviderPolicy):Mode{
-  return policy.allowed===null?'any':policy.allowed.length===1&&policy.allowed[0]==='ollama'?'local':'list';
+  return policy.allowed===null?'any':policy.allowed.length>0&&policy.allowed.every(isServer)?'local':'list';
 }
 export function ProjectProviderPolicy({id,providers}:{id:number;providers:Provider[]}){
   const policy=projectAccess(id);
@@ -47,19 +47,21 @@ export function ProjectProviderPolicy({id,providers}:{id:number;providers:Provid
     <button className="deck-btn" disabled={busy} onClick={refresh}>Reload access</button></p>;
   const current=draft?.mode??mode(policy);
   const selected=draft?.allowed??policy.allowed??providers.filter(p=>p.connected).map(p=>p.id);
-  const allowed=current==='any'?null:current==='local'?['ollama']:selected;
-  const server=policy.configured;
-  const endpoint=allowed?.includes('ollama')?server:null;
-  const changed=policy.allowed?.includes('ollama')&&server!==policy.endpoint;
-  const valid=!allowed?.includes('ollama')||!!server;
-  const dirty=JSON.stringify(allowed)!==JSON.stringify(policy.allowed)||endpoint!==policy.endpoint;
+  // "My servers only" keeps every self-hosted provider that has a saved server.
+  const local=serverProviders.filter(p=>policy.configured[p]);
+  const allowed=current==='any'?null:current==='local'?(local.length?local:['ollama']):selected;
+  const servers=(allowed??[]).filter(isServer);
+  const endpoints=Object.fromEntries(servers.filter(p=>policy.configured[p]).map(p=>[p,policy.configured[p]]));
+  const changed=(policy.allowed??[]).some(p=>isServer(p)&&policy.configured[p]!==policy.endpoints[p]);
+  const valid=servers.every(p=>!!policy.configured[p]);
+  const dirty=JSON.stringify(allowed)!==JSON.stringify(policy.allowed)||JSON.stringify(endpoints)!==JSON.stringify(policy.endpoints);
   const status=policy.allowed===null?'Any provider':policy.allowed.length===0?'All blocked':
-    mode(policy)==='local'?'Ollama only':policy.allowed.length+' approved';
+    mode(policy)==='local'?'My servers only':policy.allowed.length+' approved';
   async function save(){
     const ticket=next(id);
     working(true);fail('');
     try{
-      const saved=await call<ProviderPolicy>('set_project_provider_policy',{projectId:id,allowed,endpoint});
+      const saved=await call<ProviderPolicy>('set_project_provider_policy',{projectId:id,allowed,endpoints});
       if(tickets.get(id)===ticket){updateProjectAccess(id,saved);edit(undefined)}
     }catch(e){fail(String(e))}
     finally{working(false)}
@@ -70,7 +72,7 @@ export function ProjectProviderPolicy({id,providers}:{id:number;providers:Provid
     <label>Allowed providers
       <select value={current} disabled={busy} onChange={e=>edit({mode:e.target.value as Mode,allowed:selected})}>
         <option value="any">Any provider</option>
-        <option value="local">Ollama only</option>
+        <option value="local">My servers only</option>
         <option value="list">Choose providers</option>
       </select>
     </label>
@@ -79,16 +81,16 @@ export function ProjectProviderPolicy({id,providers}:{id:number;providers:Provid
         allowed:e.target.checked?[...selected,key]:selected.filter(a=>a!==key)})}/>
       {name}{!providers.some(p=>p.id===key&&p.connected)&&<small>Offline</small>}
     </label>)}
-    {allowed?.includes('ollama')&&<>
-      <p>Approve this exact server. Changing the address pauses Ollama requests until you approve again.</p>
-      {changed&&<p role="alert">Previously approved · {policy.endpoint}</p>}
-      <code>{server||'Add your model server in AI providers first.'}</code>
-      <p>For local work, use a trusted local server and local models. Studio can’t control forwarding by servers, tools or adapters.</p>
+    {!!servers.length&&<>
+      <p>Approve these exact servers. Changing an address pauses that provider until you approve again.</p>
+      {servers.map(p=><p key={p}>{builtinNames[p]} · <code>{policy.configured[p]||'Add this server in AI providers first.'}</code>
+        {policy.endpoints[p]&&policy.endpoints[p]!==policy.configured[p]&&<small role="alert"> Previously {policy.endpoints[p]}</small>}</p>)}
+      <p>Studio can’t control forwarding by servers, tools or adapters.</p>
     </>}
     {allowed?.length===0&&<p>No providers selected. All project prompts will be blocked.</p>}
     {error&&<p role="alert">{error}</p>}
     <div>
-      <button className="deck-btn" disabled={!dirty||!valid||busy} onClick={save}>{busy?'Checking…':endpoint?'Approve & save':'Save access'}</button>
+      <button className="deck-btn" disabled={!dirty||!valid||busy} onClick={save}>{busy?'Checking…':servers.length?'Approve & save':'Save access'}</button>
       <button className="deck-btn" disabled={busy} onClick={refresh}>Reload</button>
     </div>
   </details>;

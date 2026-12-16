@@ -1,4 +1,4 @@
-use crate::{acp::{AcpManager,ConnectInfo,ConnectOptions,EventSink},detect,ollama::Server,store::Store};
+use crate::{acp::{AcpManager,ConnectInfo,ConnectOptions,EventSink},detect,ollama::{Kind,Server},store::Store};
 use std::sync::Arc;
 use tauri::Manager;
 
@@ -29,27 +29,29 @@ pub async fn provider_catalog(app:tauri::AppHandle,store:tauri::State<'_,Store>,
     Ok(info)
 }
 
+fn kind(provider:&str)->Result<Kind,String>{Kind::from_agent(provider).ok_or_else(||"Unknown model server provider.".into())}
+
 #[tauri::command]
-pub fn saved_ollama(store:tauri::State<'_,Store>)->Result<Option<Server>,String>{store.ollama()}
+pub fn saved_model_server(store:tauri::State<'_,Store>,provider:String)->Result<Option<Server>,String>{store.model_server(kind(&provider)?)}
 
 /// `key` replaces the saved API key. Without one, a saved key is reused
 /// for the same address, so refreshing the list never asks for it again.
 #[tauri::command]
-pub async fn configure_ollama(store:tauri::State<'_,Store>,hub:tauri::State<'_,crate::jobs::Hub>,url:Option<String>,key:Option<String>)->Result<Option<Server>,String>{
-    let saved=store.ollama().ok().flatten();
+pub async fn configure_model_server(store:tauri::State<'_,Store>,hub:tauri::State<'_,crate::jobs::Hub>,provider:String,url:Option<String>,key:Option<String>)->Result<Option<Server>,String>{
+    let kind=kind(&provider)?;
+    let saved=store.model_server(kind).ok().flatten();
     let server=match url{
         Some(input)=>{
             let key=key.filter(|k|!k.trim().is_empty()).or_else(||saved.as_ref()
-                .filter(|s|crate::ollama::same_address(&s.url,&input)).and_then(|s|s.key().map(str::to_owned)));
-            let found=Server::discover(&input,key.as_deref()).await?;
-            Some(found)
+                .filter(|s|crate::ollama::same_address(kind,&s.url,&input)).and_then(|s|s.key().map(str::to_owned)));
+            Some(Server::discover(kind,&input,key.as_deref()).await?)
         }
         None=>None
     };
-    if hub.using_provider("ollama") && server.as_ref().map(|s|&s.url)!=saved.as_ref().map(|s|&s.url){
-        return Err("Wait for model server tasks in all projects to finish before changing servers.".into())
+    if hub.using_provider(kind.agent()) && server.as_ref().map(|s|&s.url)!=saved.as_ref().map(|s|&s.url){
+        return Err(format!("Wait for {} tasks in all projects to finish before changing servers.",kind.name()))
     }
-    store.set_ollama(server.as_ref())?;
+    store.set_model_server(kind,server.as_ref())?;
     Ok(server)
 }
 
@@ -63,6 +65,7 @@ pub fn provider_guide(id:String)->Result<(),String>{
         "gemini"=>"https://antigravity.google/docs/install/",
         "deepseek"=>"https://api-docs.deepseek.com/quick_start/agent_integrations/opencode/",
         "ollama"=>"https://docs.ollama.com/integrations/opencode",
+        "magnitude"=>"https://opencode.ai/docs/providers/",
         _=>return Err("Unknown provider.".into())
     };
     crate::play::open(std::ffi::OsStr::new(url))

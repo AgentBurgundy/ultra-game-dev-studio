@@ -226,13 +226,13 @@ fn exists(p: PathBuf) -> bool {
     p.exists()
 }
 
-pub const BUILTINS: [&str; 7] = ["codex", "claude", "mcode", "grok", "gemini", "deepseek", "ollama"];
+pub const BUILTINS: [&str; 8] = ["codex", "claude", "mcode", "grok", "gemini", "deepseek", "ollama", "magnitude"];
 
 pub fn executable_name(id: &str) -> Option<&'static str> {
     match id {
         "gemini" if find_on_path("agy").is_some() => Some("agy"),
         "gemini" => Some("gemini"),
-        "deepseek" | "ollama" => Some("opencode"),
+        "deepseek" | "ollama" | "magnitude" => Some("opencode"),
         _ => BUILTINS.into_iter().find(|name| *name == id),
     }
 }
@@ -311,10 +311,14 @@ pub fn detect_all() -> Vec<AgentStatus> {
             &[".gemini/oauth_creds.json"],vec![]),
         agent("deepseek","DeepSeek","opencode","opencode acp",&[],vec![]),
     ];
-    let mut ollama=agents.last().unwrap().clone();
-    ollama.id="ollama".into();
-    ollama.name="Ollama / Magnitude".into();
-    agents.push(ollama);
+    // Self-hosted servers run through OpenCode, each as its own provider.
+    let opencode=agents.last().unwrap().clone();
+    for (id,name) in [("ollama","Ollama"),("magnitude","Magnitude")]{
+        let mut server=opencode.clone();
+        server.id=id.into();
+        server.name=name.into();
+        agents.push(server);
+    }
     agents
 }
 
@@ -496,7 +500,7 @@ pub async fn probe(id: &str) -> Result<ProbeResult, String> {
         "mcode" => ("mcode", vec!["exec", "--output-format", "json", "--max-steps", "2", "Reply with exactly OK."]),
         "codex" => ("codex", vec!["exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "Reply with exactly OK."]),
         "claude" => ("claude", vec!["-p", "--output-format", "json", "Reply with exactly OK."]),
-        "grok"|"gemini"|"deepseek"|"ollama"=>return Err("Use AI providers to check the connection without sending a prompt.".into()),
+        "grok"|"gemini"|"deepseek"|"ollama"|"magnitude"=>return Err("Use AI providers to check the connection without sending a prompt.".into()),
         other => return Err(format!("unknown agent: {other}")),
     };
     let path = find_on_path(exe).ok_or_else(|| format!("{exe} not found on PATH"))?;

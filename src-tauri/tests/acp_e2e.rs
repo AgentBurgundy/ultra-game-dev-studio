@@ -185,9 +185,11 @@ async fn opencode_pins_the_provider_and_rejects_cross_provider_overrides(){
     let dir=workdir("opencode-models");
     let s=store(&dir);
     let project=s.create_project("example","C:/work").unwrap();
-    let server=serde_json::from_value(json!({"url":"http://nas.local:11434","models":["code:q4","code:q8"]})).unwrap();
-    s.set_ollama(Some(&server)).unwrap();
-    for (id,prefix,role) in [("deepseek","deepseek","plan"),("ollama","studio-ollama","build")]{
+    for kind in ugds_lib::ollama::Kind::ALL{
+        let server=serde_json::from_value(json!({"kind":kind.agent(),"url":"http://nas.local:11434","models":["code:q4","code:q8"]})).unwrap();
+        s.set_model_server(kind,Some(&server)).unwrap();
+    }
+    for (id,prefix,role) in [("deepseek","deepseek","plan"),("ollama","studio-ollama","build"),("magnitude","studio-magnitude","build")]{
         let models=[format!("{prefix}/code:q4"),format!("{prefix}/code:q8")];
         let log=dir.join(format!("{id}.jsonl"));
         let cfg=write_config(&dir,json!({"dialect":"opencode","expectedProvider":prefix,"log":log,

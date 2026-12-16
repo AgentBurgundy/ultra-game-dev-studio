@@ -1,19 +1,27 @@
 //! Per-game dispatch restrictions. The UI can preview routing, but every
 //! session and prompt is checked against the persisted decision in Studio.
-use crate::{detect::BUILTINS, store::Store};
+use crate::{detect::BUILTINS, ollama::Kind, store::Store};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Policy {
     // No row means unrestricted. An empty allowlist explicitly blocks all.
     allowed: Option<Vec<String>>,
+    /// The approved server address for each allowed self-hosted provider.
+    #[serde(default)]
+    endpoints: BTreeMap<String, String>,
+    /// Saved before Magnitude was its own provider: Ollama's approved address.
+    #[serde(default, skip_serializing)]
     endpoint: Option<String>,
     #[serde(skip_deserializing)]
-    configured: Option<String>,
+    configured: BTreeMap<String, String>,
 }
 
-const ENDPOINT_CHANGED: &str = "Ollama’s address changed. Review and approve the server in Team models, then reconnect.";
+fn changed(kind: Kind) -> String {
+    format!("{}’s address changed. Review and approve the server in Team models, then reconnect.", kind.name())
+}
 
 fn load(store: &Store, project: i64) -> Result<Policy, String> {
     let value: Option<String> = store.conn.lock().map_err(|e| e.to_string())?
@@ -22,11 +30,20 @@ fn load(store: &Store, project: i64) -> Result<Policy, String> {
     match value {
         None => Ok(Policy::default()),
         Some(raw) => {
-            let policy: Policy = serde_json::from_str(&raw).map_err(|_| "Review this project’s provider access in Team models.")?;
+            let mut policy: Policy = serde_json::from_str(&raw).map_err(|_| "Review this project’s provider access in Team models.")?;
             if policy.allowed.is_none() {return Err("Review this project’s provider access in Team models.".into())}
+            if let Some(url) = policy.endpoint.take() {policy.endpoints.entry("ollama".into()).or_insert(url);}
             Ok(policy)
         }
     }
+}
+
+fn configured(store: &Store) -> Result<BTreeMap<String, String>, String> {
+    let mut found = BTreeMap::new();
+    for kind in Kind::ALL {
+        if let Some(server) = store.model_server(kind)? {found.insert(kind.agent().to_string(), server.url);}
+    }
+    Ok(found)
 }
 
 pub(crate) fn check(store: &Store, project: i64, agent: &str, session_endpoint: Option<&str>) -> Result<(), String> {
@@ -37,32 +54,34 @@ pub(crate) fn check(store: &Store, project: i64, agent: &str, session_endpoint: 
             return Err(format!("This game does not allow {agent}. Choose an approved provider in Team models."));
         }
     }
-    if agent == "ollama" {
-        let address = store.ollama()?.ok_or("Add your model server in AI providers first.")?.url;
+    if let Some(kind) = Kind::from_agent(agent) {
+        let address = store.model_server(kind)?.ok_or_else(|| format!("Add your {} server in AI providers first.", kind.name()))?.url;
         if session_endpoint.is_some_and(|url| url != address)
-            || (policy.allowed.is_some() && policy.endpoint.as_ref() != Some(&address)) {
-            return Err(ENDPOINT_CHANGED.into());
+            || (policy.allowed.is_some() && policy.endpoints.get(agent) != Some(&address)) {
+            return Err(changed(kind));
         }
     }
     Ok(())
 }
 
-fn save(store: &Store, project: i64, allowed: Option<Vec<String>>, endpoint: Option<String>) -> Result<Policy,String> {
+fn save(store: &Store, project: i64, allowed: Option<Vec<String>>, endpoints: BTreeMap<String, String>) -> Result<Policy,String> {
     store.project(project)?;
-    let configured = store.ollama()?.map(|server|server.url);
+    let configured = configured(store)?;
     if let Some(agents) = &allowed {
         if agents.len()>BUILTINS.len() || agents.iter().any(|id|!BUILTINS.contains(&id.as_str())) {
             return Err("Choose installed Studio providers.".into());
         }
-        if agents.iter().any(|id| id == "ollama") && (endpoint.is_none() || endpoint != configured) {
-            return Err(ENDPOINT_CHANGED.into());
+        for kind in Kind::ALL.into_iter().filter(|k| agents.iter().any(|id| id == k.agent())) {
+            let approved = endpoints.get(kind.agent());
+            if approved.is_none() || approved != configured.get(kind.agent()) {return Err(changed(kind))}
         }
     }
-    let endpoint = endpoint.filter(|_| allowed.as_ref().is_some_and(|a|a.iter().any(|id|id=="ollama")));
-    let policy = Policy {allowed, endpoint, configured};
+    let endpoints = endpoints.into_iter()
+        .filter(|(id,_)| Kind::from_agent(id).is_some() && allowed.as_ref().is_some_and(|a| a.contains(id))).collect();
+    let policy = Policy {allowed, endpoints, endpoint: None, configured};
     let db = store.conn.lock().map_err(|e|e.to_string())?;
     if let Some(agents) = &policy.allowed {
-        let rules = serde_json::json!({"allowed":agents,"endpoint":policy.endpoint});
+        let rules = serde_json::json!({"allowed":agents,"endpoints":policy.endpoints});
         db.execute("INSERT OR REPLACE INTO studio_provider_policy(project_id, rules) VALUES(?1,?2)",
             params![project,rules.to_string()]).map_err(|e|e.to_string())?;
     } else {
@@ -75,13 +94,13 @@ fn save(store: &Store, project: i64, allowed: Option<Vec<String>>, endpoint: Opt
 pub(crate) fn project_provider_policy(store: tauri::State<'_,Store>,project_id:i64) -> Result<Policy,String> {
     store.project(project_id)?;
     let mut policy = load(&store, project_id)?;
-    policy.configured = store.ollama()?.map(|s|s.url);
+    policy.configured = configured(&store)?;
     Ok(policy)
 }
 
 #[tauri::command]
-pub(crate) fn set_project_provider_policy(store: tauri::State<'_,Store>,project_id:i64,allowed:Option<Vec<String>>,endpoint:Option<String>) -> Result<Policy,String> {
-    save(&store,project_id,allowed,endpoint)
+pub(crate) fn set_project_provider_policy(store: tauri::State<'_,Store>,project_id:i64,allowed:Option<Vec<String>>,endpoints:Option<BTreeMap<String,String>>) -> Result<Policy,String> {
+    save(&store,project_id,allowed,endpoints.unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -114,7 +133,7 @@ mod tests {
         assert!(denied.contains("did not offer"));
         opts.model=Some("new-choice".into());
         manager.connect_for(&store,Arc::new(Silent),opts.clone()).await.unwrap();
-        save(&store,project,Some(vec![]),None).unwrap();
+        save(&store,project,Some(vec![]),BTreeMap::new()).unwrap();
         let pricing=Pricing::from_json(include_str!("../pricing.json")).unwrap();
         let error=manager.prompt("must stay local",&store,&pricing).await.unwrap_err();
         assert!(error.contains("does not allow"));
@@ -130,8 +149,8 @@ mod tests {
         let store = Store::open(Path::new(":memory:")).unwrap();
         let a = store.create_project("A","game").unwrap().id;
         let b = store.create_project("B","game-b").unwrap().id;
-        let approve = |url:&str|save(&store,a,Some(vec!["ollama".into()]),Some(url.into()));
-        let set_server = |url:&str|store.set_ollama(Some(&Server{url:url.into(),models:vec!["toy".into()],..Server::default()})).unwrap();
+        let approve = |url:&str|save(&store,a,Some(vec!["ollama".into()]),BTreeMap::from([("ollama".to_string(),url.to_string())]));
+        let set_server = |url:&str|store.set_model_server(Kind::Ollama,Some(&Server{url:url.into(),models:vec!["toy".into()],..Server::default()})).unwrap();
         let first = "http://127.0.0.1:1234";
         let next = "http://127.0.0.1:5678";
         set_server(first);
@@ -147,9 +166,9 @@ mod tests {
         approve(next).unwrap();
         assert!(check(&store,a,"ollama",Some(first)).is_err());
         assert!(check(&store,a,"ollama",Some(next)).is_ok());
-        save(&store,a,Some(vec![]),None).unwrap();
+        save(&store,a,Some(vec![]),BTreeMap::new()).unwrap();
         assert!(check(&store,a,"ollama",Some(next)).is_err());
-        save(&store,a,None,None).unwrap();
+        save(&store,a,None,BTreeMap::new()).unwrap();
         assert!(check(&store,a,"codex",None).is_ok());
     }
 }

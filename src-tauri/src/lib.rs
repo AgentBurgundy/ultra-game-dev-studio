@@ -9,7 +9,7 @@ pub mod detect;
 mod dictation;
 mod autopilot;
 mod sculta;
-mod ollama;
+pub mod ollama;
 mod provider_setup;
 pub mod files;
 mod sources;
@@ -461,7 +461,7 @@ async fn discussion(
         (dir, std::sync::Arc::new(events))
     };
     manager.set_policy("deny").await;
-    let mode=if matches!(agent_id.as_str(),"deepseek"|"ollama"){"plan"}else{"default"};
+    let mode=if matches!(agent_id.as_str(),"deepseek"|"ollama"|"magnitude"){"plan"}else{"default"};
     let opts = acp::ConnectOptions {
         agent_id, project_id, model, cwd: dir.display().to_string(),
         effort: Some("medium".into()), permission_mode: Some(mode.into()),
@@ -965,8 +965,8 @@ pub fn run() {
             detect_agents,
             provider_setup::provider_catalog,
             provider_setup::provider_guide,
-            provider_setup::saved_ollama,
-            provider_setup::configure_ollama,
+            provider_setup::saved_model_server,
+            provider_setup::configure_model_server,
             account_status,
             scan_agents,
             probe_agent,

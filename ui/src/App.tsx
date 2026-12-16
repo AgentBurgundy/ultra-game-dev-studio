@@ -22,7 +22,7 @@ import {getDetails} from './design';
 import {useBranding} from './branding';
 import {Connections} from './Connections';
 import {StudioTour,useStudioTour} from './StudioTour';
-import {builtinNames,useProviderSetup} from './providerSetup';
+import {builtinNames,isServer,useProviderSetup} from './providerSetup';
 import {GameMap} from './gamemap';
 import {Playtests} from './playtest';
 import {ImportGame} from './importgame';
@@ -131,7 +131,7 @@ export default function App(){
     update(key,c=>({...c,log:[...c.log,{role,text,id,files}]}));
   };
   useEffect(()=>{setFocus(old=>old||installed.find(x=>x.installed)?.id||installed[0]?.id||'')},[installed]);
-  useProjectProviderPolicy(pid,setup.server?.url);
+  useProjectProviderPolicy(pid,Object.values(setup.servers).map(s=>s?.url||'').join(' '));
   const usage=async()=>{
     const stamp=generation.current;
     try{
@@ -417,7 +417,7 @@ export default function App(){
   const focused=sessions.find(row=>row.id===focus);
   liveModels.current=catalogs;
   const chatAgents=installed.filter(a=>a.installed&&a.auth!=='signed out'&&
-    (a.id!=='ollama'||setup.server)&&(a.id!=='deepseek'||setup.links.deepseek?.info||a.auth==='signed in'||a.auth==='configured'));
+    (!isServer(a.id)||setup.servers[a.id])&&(a.id!=='deepseek'||setup.links.deepseek?.info||a.auth==='signed in'||a.auth==='configured'));
   const canConnect=chatAgents.some(a=>!channels[a.id]?.conn&&!channels[a.id]?.connecting);
   const connectBuiltins=()=>{
     if(!active)return importGame();
@@ -470,7 +470,7 @@ export default function App(){
       <div className="topright">
         {conn&&tab==='chat'&&<ConnectedAgentButton probe={null} agentId={conn.agent} name={names[conn.agent]} version={agents.find(a=>a.id===focus)?.version??null} sessionId={conn.session_id} onDisconnect={disconnect}/>}
         <Connections project={pid} jobs={board.rows} channels={channels} setup={setup} catalogs={catalogs}
-          locked={!!channels.ollama?.conn||director.session?.agent==='ollama'||board.allRunning.some(j=>j.spec.agent==='ollama')}
+          locked={id=>!!channels[id]?.conn||director.session?.agent===id||board.allRunning.some(j=>j.spec.agent===id)}
           busy={director.busy||switching} current={director.provider} currentModel={director.thread.model}
           choose={async(id,model)=>{await director.choose(id,model);setTab('director')}}/>
         <UsageButton refresh={usage} running={board.allRunning.length} ledger={ledger} projectName={active?.name??'Design chats'} totals={totals} activeProjectId={pid} models={(tab==='director'?director.session:conn)?.models??[]} currentModel={tab==='director'?director.session?.current_model??null:current.current.model??null} onSelectProject={switchProject}/>

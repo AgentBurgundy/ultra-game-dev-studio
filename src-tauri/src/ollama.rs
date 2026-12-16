@@ -1,7 +1,7 @@
-//! One user-selected model server: Ollama, or any OpenAI-compatible server
-//! such as Magnitude. Only its address, model names and an optional API key
-//! are saved. The key is encrypted for the current Windows user and is never
-//! sent back to the UI.
+//! Self-hosted model servers. Ollama and Magnitude are separate providers,
+//! each with one saved server. Only its address, model names and an optional
+//! API key are saved. The key is encrypted for the current Windows user and is
+//! never sent back to the UI.
 use crate::store::Store;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::OptionalExtension;
@@ -10,10 +10,32 @@ use serde_json::{json,Value};
 use std::{path::PathBuf, process::Stdio};
 use tokio::{io::{AsyncReadExt,AsyncWriteExt},process::Command};
 
-pub const PREFIX:&str="studio-ollama/";
+/// Which self-hosted provider a server belongs to. Each has its own saved
+/// server, OpenCode provider id and model prefix, so the two never mix.
+#[derive(Serialize,Deserialize,Clone,Copy,Debug,Default,PartialEq,Eq)]
+#[serde(rename_all="lowercase")]
+pub enum Kind{#[default]Ollama,Magnitude}
+
+impl Kind{
+    pub const ALL:[Kind;2]=[Kind::Ollama,Kind::Magnitude];
+    pub fn from_agent(id:&str)->Option<Self>{
+        match id{"ollama"=>Some(Self::Ollama),"magnitude"=>Some(Self::Magnitude),_=>None}
+    }
+    pub fn agent(self)->&'static str{match self{Self::Ollama=>"ollama",Self::Magnitude=>"magnitude"}}
+    pub fn name(self)->&'static str{match self{Self::Ollama=>"Ollama",Self::Magnitude=>"Magnitude"}}
+    fn row(self)->i64{match self{Self::Ollama=>1,Self::Magnitude=>2}}
+    fn provider(self)->&'static str{match self{Self::Ollama=>"studio-ollama",Self::Magnitude=>"studio-magnitude"}}
+    pub fn prefix(self)->&'static str{match self{Self::Ollama=>"studio-ollama/",Self::Magnitude=>"studio-magnitude/"}}
+    fn default_port(self)->u16{match self{Self::Ollama=>11434,Self::Magnitude=>10100}}
+}
+
+/// True for a model id served by one of the self-hosted providers.
+pub fn local_model(id:&str)->bool{Kind::ALL.iter().any(|k|id.starts_with(k.prefix()))}
 
 #[derive(Serialize,Deserialize,Clone,Debug,Default)]
 pub struct Server {
+    #[serde(default)]
+    pub kind:Kind,
     pub url:String,
     pub models:Vec<String>,
     /// Models came from the OpenAI-style /v1/models list instead of Ollama's /api/tags.
@@ -28,7 +50,7 @@ pub struct Server {
 
 const HINT:&str="Enter the server address without credentials, such as http://nas.local:11434 or http://gpu-box:10100/inference/v1.";
 
-fn address(input:&str)->Result<String,String>{
+fn address(kind:Kind,input:&str)->Result<String,String>{
     let raw=input.trim();
     if raw.is_empty()||raw.len()>512||raw.contains(['@','\\','?','#','{','}'])||raw.chars().any(char::is_whitespace){
         return Err(HINT.into());
@@ -45,7 +67,7 @@ fn address(input:&str)->Result<String,String>{
     if parts.len()>3||parts.iter().any(|p|p.len()>40||matches!(*p,"api"|"v1"|"models"|"tags"|"chat"|"completions"|"."|"..")
         ||!p.bytes().all(|c|c.is_ascii_alphanumeric()||b"-_.".contains(&c))){return Err(HINT.into())}
     if bare && url.port().is_none() && !raw.split('/').next().unwrap_or("").ends_with(":80"){
-        url.set_port(Some(11434)).map_err(|_|HINT)?;
+        url.set_port(Some(kind.default_port())).map_err(|_|HINT)?;
     }
     let mut base=url.origin().ascii_serialization();
     for p in parts{base.push('/');base.push_str(p)}
@@ -53,7 +75,7 @@ fn address(input:&str)->Result<String,String>{
 }
 
 /// True when `input` names the saved server address.
-pub fn same_address(saved:&str,input:&str)->bool{address(input).is_ok_and(|a|a==saved)}
+pub fn same_address(kind:Kind,saved:&str,input:&str)->bool{address(kind,input).is_ok_and(|a|a==saved)}
 
 fn clean_key(key:&str)->Result<String,String>{
     let key=key.trim();
@@ -98,7 +120,7 @@ fn discovery_error(url:&str,code:Option<i32>)->String{
     match code{
         Some(6)=>format!("Could not resolve the host in {url}. Check the name or use the server’s IP address."),
         Some(7)=>format!("Could not connect to {url}. Check that the server is running and reachable on this port. For a server listening only on localhost, use the SSH instructions below."),
-        Some(22)=>format!("The server rejected {url}. Check the address, and add the API key if the server needs one (Magnitude does: Settings → Network access)."),
+        Some(22)=>format!("The server rejected {url}. Check the address, and the API key if the server needs one."),
         Some(28)=>format!("No response from {url} within 10 seconds. Check the network and firewall."),
         Some(35|60)=>format!("Could not verify the HTTPS connection to {url}. Check the protocol and certificate."),
         Some(63)=>"The model list exceeds the 1 MiB limit.".into(),
@@ -134,25 +156,28 @@ async fn fetch(url:&str,key:Option<&str>)->Result<Vec<u8>,String>{
 }
 
 impl Server{
-    /// Finds the models on a server. Without a key Ollama's list is tried
-    /// first; an OpenAI-compatible /v1/models list (Magnitude, LM Studio,
-    /// llama.cpp, vLLM) is the fallback, and the only path when a key is given.
-    pub async fn discover(input:&str,key:Option<&str>)->Result<Self,String>{
-        let url=address(input)?;
+    /// Finds the models on a server. For Ollama without a key, its own list
+    /// is tried first. The OpenAI-compatible /v1/models list is the fallback,
+    /// and the only path for Magnitude or when a key is given.
+    pub async fn discover(kind:Kind,input:&str,key:Option<&str>)->Result<Self,String>{
+        let url=address(kind,input)?;
         let key=key.map(clean_key).transpose()?;
-        if key.is_none(){
+        if kind==Kind::Ollama&&key.is_none(){
             if let Ok(models)=fetch(&format!("{url}/api/tags"),None).await.and_then(|b|tags(&b)){
-                return Ok(Self{url,models,..Self::default()})
+                return Ok(Self{kind,url,models,..Self::default()})
             }
         }
-        let body=fetch(&format!("{url}/v1/models"),key.as_deref()).await?;
+        let body=fetch(&format!("{url}/v1/models"),key.as_deref()).await.map_err(|e|match kind{
+            Kind::Magnitude if key.is_none()=>e+" Magnitude needs the API key from Settings → Network access.",
+            _=>e,
+        })?;
         let models=openai_models(&body)?;
-        Ok(Self{url,models,openai:true,keyed:key.is_some(),key})
+        Ok(Self{kind,url,models,openai:true,keyed:key.is_some(),key})
     }
 
     /// Lists the models again with the saved key.
     pub async fn refresh(&self)->Result<Self,String>{
-        Self::discover(&self.url,self.key.as_deref()).await
+        Self::discover(self.kind,&self.url,self.key.as_deref()).await
     }
 
     pub fn key(&self)->Option<&str>{self.key.as_deref()}
@@ -162,10 +187,11 @@ impl Server{
         let mut options=json!({"baseURL":format!("{}/v1",self.url)});
         // OPENCODE_CONFIG_CONTENT only reaches the child process environment.
         if let Some(key)=&self.key{options["apiKey"]=json!(key)}
+        let id=self.kind.provider();
         json!({
-            "enabled_providers":["studio-ollama"],
-            "model":format!("{PREFIX}{}",self.models[0]),
-            "provider":{"studio-ollama":{"name":if self.openai{"Model server"}else{"Ollama"},"npm":"@ai-sdk/openai-compatible",
+            "enabled_providers":[id],
+            "model":format!("{}{}",self.kind.prefix(),self.models[0]),
+            "provider":{id:{"name":self.kind.name(),"npm":"@ai-sdk/openai-compatible",
                 "options":options,"models":models}}
         })
     }
@@ -191,14 +217,15 @@ fn protect(data:&[u8],encrypt:bool)->Result<Vec<u8>,String>{
 fn protect(data:&[u8],_encrypt:bool)->Result<Vec<u8>,String>{Ok(data.to_vec())}
 
 impl Store{
-    pub fn ollama(&self)->Result<Option<Server>,String>{
+    pub fn model_server(&self,kind:Kind)->Result<Option<Server>,String>{
         let db=self.conn.lock().map_err(|e|e.to_string())?;
-        let data:Option<String>=db.query_row("SELECT settings FROM studio_ollama WHERE id=1",[],|r|r.get(0))
+        let data:Option<String>=db.query_row("SELECT settings FROM studio_ollama WHERE id=?1",[kind.row()],|r|r.get(0))
             .optional().map_err(|e|e.to_string())?;
         data.map(|raw|{
             let value:Value=serde_json::from_str(&raw).map_err(|e|e.to_string())?;
             let mut server:Server=serde_json::from_value(value.clone()).map_err(|e|e.to_string())?;
-            if server.models.is_empty() || address(&server.url)?!=server.url {
+            server.kind=kind;
+            if server.models.is_empty() || address(kind,&server.url)?!=server.url {
                 return Err("Refresh your model server in AI providers.".into())
             }
             if let Some(secret)=value["secret"].as_str(){
@@ -210,13 +237,14 @@ impl Store{
         }).transpose()
     }
 
-    pub fn set_ollama(&self,server:Option<&Server>)->Result<(),String>{
+    pub fn set_model_server(&self,kind:Kind,server:Option<&Server>)->Result<(),String>{
         let db=self.conn.lock().map_err(|e|e.to_string())?;
         if let Some(s)=server{
+            if s.kind!=kind{return Err("This server belongs to a different provider.".into())}
             let mut value=json!(s);
             if let Some(key)=&s.key{value["secret"]=json!(STANDARD.encode(protect(key.as_bytes(),true)?))}
-            db.execute("INSERT OR REPLACE INTO studio_ollama(id,settings) VALUES(1,?1)",[value.to_string()])
-        }else{db.execute("DELETE FROM studio_ollama WHERE id=1",[])}.map_err(|e|e.to_string())?;
+            db.execute("INSERT OR REPLACE INTO studio_ollama(id,settings) VALUES(?1,?2)",rusqlite::params![kind.row(),value.to_string()])
+        }else{db.execute("DELETE FROM studio_ollama WHERE id=?1",[kind.row()])}.map_err(|e|e.to_string())?;
         Ok(())
     }
 }
@@ -245,7 +273,7 @@ mod tests{
             let reply=format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
             reader.get_mut().write_all(reply.as_bytes()).await.unwrap();
         });
-        let found=Server::discover(&url,None).await.unwrap();
+        let found=Server::discover(Kind::Ollama,&url,None).await.unwrap();
         request.await.unwrap();
         assert_eq!(found.models,["my-local-model:latest"]);
         assert_eq!(found.url,url);
@@ -263,26 +291,27 @@ mod tests{
 
     #[test]
     fn addresses_and_models_stay_in_the_selected_provider(){
-        assert_eq!(address("nas.local").unwrap(),"http://nas.local:11434");
-        assert_eq!(address("https://gpu.example.org/v1").unwrap(),"https://gpu.example.org");
-        assert_eq!(address("[::1]:11434").unwrap(),"http://[::1]:11434");
-        assert_eq!(address("http://100.82.235.9:10100/inference/v1").unwrap(),"http://100.82.235.9:10100/inference");
-        assert_eq!(address("gpu-box:10100/inference/").unwrap(),"http://gpu-box:10100/inference");
+        assert_eq!(address(Kind::Ollama,"nas.local").unwrap(),"http://nas.local:11434");
+        assert_eq!(address(Kind::Ollama,"https://gpu.example.org/v1").unwrap(),"https://gpu.example.org");
+        assert_eq!(address(Kind::Ollama,"[::1]:11434").unwrap(),"http://[::1]:11434");
+        assert_eq!(address(Kind::Ollama,"http://100.82.235.9:10100/inference/v1").unwrap(),"http://100.82.235.9:10100/inference");
+        assert_eq!(address(Kind::Ollama,"gpu-box:10100/inference/").unwrap(),"http://gpu-box:10100/inference");
         for bad in ["file:///etc","http://key@nas","http://nas?a=b","nas/api/tags","https://nas/#key","http://nas/v1/models","http://nas/a/b/c/d"]{
-            assert!(address(bad).is_err());
+            assert!(address(Kind::Ollama,bad).is_err());
         }
         let models=tags(br#"{"models":[{"name":"team/code:q4"},{"name":"{env:VAR}"},{"name":"team/code:q4"},{"model":"b"}]}"#).unwrap();
         assert_eq!(models,["team/code:q4","b"]);
         assert!(tags(br#"{"models":[]}"#).is_err());
-        let server=Server{url:address("nas").unwrap(),models,..Server::default()};
+        let server=Server{url:address(Kind::Ollama,"nas").unwrap(),models,..Server::default()};
         let db=Store::open(std::path::Path::new(":memory:")).unwrap();
-        db.set_ollama(Some(&server)).unwrap();
-        let config=db.ollama().unwrap().unwrap().config();
+        db.set_model_server(Kind::Ollama,Some(&server)).unwrap();
+        assert!(db.model_server(Kind::Magnitude).unwrap().is_none());
+        let config=db.model_server(Kind::Ollama).unwrap().unwrap().config();
         assert_eq!(config["provider"]["studio-ollama"]["options"]["baseURL"],"http://nas:11434/v1");
         assert_eq!(config["model"],"studio-ollama/team/code:q4");
         assert!(config["provider"]["studio-ollama"]["options"].get("apiKey").is_none());
-        db.set_ollama(None).unwrap();
-        assert!(db.ollama().unwrap().is_none());
+        db.set_model_server(Kind::Ollama,None).unwrap();
+        assert!(db.model_server(Kind::Ollama).unwrap().is_none());
     }
 
     #[test]
@@ -291,20 +320,26 @@ mod tests{
         assert_eq!(models,["lfm3-1.7b","qwen3:8b"]);
         assert!(openai_models(br#"{"data":[]}"#).is_err());
         assert!(clean_key("two words").is_err());
-        let server=Server{url:address("http://gpu:10100/inference/v1").unwrap(),models,openai:true,keyed:true,key:Some(clean_key(" sk-test-123 ").unwrap())};
+        assert_eq!(address(Kind::Magnitude,"gpu").unwrap(),"http://gpu:10100");
+        let server=Server{kind:Kind::Magnitude,url:address(Kind::Magnitude,"http://gpu:10100/inference/v1").unwrap(),models,openai:true,keyed:true,key:Some(clean_key(" sk-test-123 ").unwrap())};
         let shown=serde_json::to_string(&server).unwrap();
         assert!(!shown.contains("sk-test-123"));
         let db=Store::open(std::path::Path::new(":memory:")).unwrap();
-        db.set_ollama(Some(&server)).unwrap();
-        let raw:String=db.conn.lock().unwrap().query_row("SELECT settings FROM studio_ollama WHERE id=1",[],|r|r.get(0)).unwrap();
+        assert!(db.set_model_server(Kind::Ollama,Some(&server)).is_err());
+        db.set_model_server(Kind::Magnitude,Some(&server)).unwrap();
+        assert!(db.model_server(Kind::Ollama).unwrap().is_none());
+        let raw:String=db.conn.lock().unwrap().query_row("SELECT settings FROM studio_ollama WHERE id=2",[],|r|r.get(0)).unwrap();
         #[cfg(windows)]
         assert!(!raw.contains("sk-test-123"));
         let _=raw;
-        let saved=db.ollama().unwrap().unwrap();
+        let saved=db.model_server(Kind::Magnitude).unwrap().unwrap();
         assert!(saved.keyed);
         assert_eq!(saved.key(),Some("sk-test-123"));
         let config=saved.config();
-        assert_eq!(config["provider"]["studio-ollama"]["options"]["baseURL"],"http://gpu:10100/inference/v1");
-        assert_eq!(config["provider"]["studio-ollama"]["options"]["apiKey"],"sk-test-123");
+        assert_eq!(config["enabled_providers"][0],"studio-magnitude");
+        assert_eq!(config["model"],"studio-magnitude/lfm3-1.7b");
+        assert_eq!(config["provider"]["studio-magnitude"]["options"]["baseURL"],"http://gpu:10100/inference/v1");
+        assert_eq!(config["provider"]["studio-magnitude"]["options"]["apiKey"],"sk-test-123");
+        assert!(local_model("studio-magnitude/x")&&local_model("studio-ollama/x")&&!local_model("deepseek/x"));
     }
 }

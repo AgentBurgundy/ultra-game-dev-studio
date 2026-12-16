@@ -9,7 +9,7 @@ const roles = {
 type Role=keyof typeof roles;
 type Member={id:string;name:string;model:string;status:string;ready:boolean};
 type Props={team:Member[];project:string;engine:string;send:(id:string,text:string)=>void};
-const initial:Record<string,Role>={claude:'world',codex:'code',mcode:'review',grok:'review',gemini:'world',deepseek:'code',ollama:'review'};
+const initial:Record<string,Role>={claude:'world',codex:'code',mcode:'review',grok:'review',gemini:'world',deepseek:'code',ollama:'review',magnitude:'review'};
 
 export function TeamReview({team,project,engine,send}:Props){
   const modal=useRef<HTMLDialogElement>(null);

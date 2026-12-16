@@ -112,7 +112,7 @@ fn migration_guard(root:&Path,engine:&str,writes:&[String])->Result<Option<&'sta
 fn advisory(id:&str)->bool{matches!(id,"orchestrator"|"review"|"import")}
 fn permission_mode(spec:&Spec,auto_review:bool)->&'static str{
     match spec.agent.as_str(){
-        "deepseek"|"ollama" if advisory(&spec.role)=>"plan",
+        "deepseek"|"ollama"|"magnitude" if advisory(&spec.role)=>"plan",
         "codex" if !advisory(&spec.role)=>"workspace-write",
         "claude" if auto_review && !advisory(&spec.role) && !spec.scope.trim().is_empty()=>"auto",
         _=>"default",

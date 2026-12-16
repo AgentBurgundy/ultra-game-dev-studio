@@ -32,7 +32,7 @@ import {teamPlanning,teamWorker} from './collab/jobs.ts';
 const invoke=(cmd:string,args:object)=>window.__TAURI__.core.invoke(cmd,args);
 const tone=(c:string)=>({'--tone':c} as CSSProperties);
 const empty:Profile={engine:'Auto',markers:[],checks:[]};
-import {builtinNames} from './providerSetup';
+import {builtinNames,isServer} from './providerSetup';
 const nameOf=(id:string)=>id==='imported'?'Imported ACP':builtinNames[id]??id;
 const when=(n:number)=>new Date(n*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
 const arrow='M6 12h12m-5-5 5 5-5 5';
@@ -358,7 +358,7 @@ function LaunchForm({git,initial,project,agents,profile,notes,models,rows,engine
  const specialist=roleOf(custom?.role??(role==='auto'?suggest(goal):role));
  const [target,setTarget]=useState(initial.engine??engine);
  const [scope,setScope]=useState(initial.scope);
- const installed=agents.filter(a=>a.installed&&a.auth!=='signed out'&&(a.id!=='ollama'||a.auth==='configured'));
+ const installed=agents.filter(a=>a.installed&&a.auth!=='signed out'&&(!isServer(a.id)||a.auth==='configured'));
  const last=localStorage.getItem('worker-'+project.id+'-'+specialist.id);
  const [pick,setPick]=useState(initial.agent??'');
  const agent=pick||(installed.some(a=>a.id===last)?last:installed[0]?.id) || '';
@@ -367,7 +367,7 @@ function LaunchForm({git,initial,project,agents,profile,notes,models,rows,engine
  const [override,setOverride]=useState<string|null>(null);
  const [advanced,setAdvanced]=useState(false);
  const provider=models[agent];
- const options=provider?.models??(agent==='ollama'?[]:rows.find(j=>j.spec.agent===agent&&j.models.length)?.models??[]);
+ const options=provider?.models??(isServer(agent)?[]:rows.find(j=>j.spec.agent===agent&&j.models.length)?.models??[]);
  const selectedModel=options.includes(model)?model:'';
  const effortField=provider?.settings?.find(s=>['thinkingEffort','effort','reasoning_effort','thought_level'].includes(s.id));
  const choices=choiceValues(effortField?.options);

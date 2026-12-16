@@ -1,12 +1,13 @@
 import type {AgentStatus,ConfigChoice,ConnectInfo} from './types';
 import type {Job} from './specialists';
+import {builtinNames,isServer} from './providerSetup';
 
 export type Routing=Record<string,string>;
 export type Provider={id:string;name:string;models:string[];hints:Record<string,string>;current?:string;connected:boolean;
   imageInput?:boolean;imageGeneration?:boolean;studioTools?:boolean};
 export type Selection={agent:string;model:string|null};
 export type Route=Selection&{reason:string;blocked?:boolean;warning?:string};
-export type ProviderPolicy={allowed:string[]|null;endpoint:string|null;configured:string|null;loadError?:string};
+export type ProviderPolicy={allowed:string[]|null;endpoints:Record<string,string>;configured:Record<string,string>;loadError?:string};
 // Preview only. The native dispatcher rechecks persisted access when it
 // opens a session and again before sending a prompt, including retries.
 const policies=new Map<number,ProviderPolicy>();
@@ -19,8 +20,8 @@ export function denyReason(agent:string,access?:ProviderPolicy){
   if(access?.loadError)return 'Project access could not be checked. Reload access in Team models.';
   if(!access?.allowed)return '';
   if(!access.allowed.includes(agent))return 'This game does not allow '+agent+'. Choose an approved provider in Team models.';
-  if(agent==='ollama'&&(!access.endpoint||access.configured!==access.endpoint))
-    return 'Ollama’s address changed. Approve the server in Team models and reconnect.';
+  if(isServer(agent)&&(!access.endpoints[agent]||access.configured[agent]!==access.endpoints[agent]))
+    return (builtinNames[agent]||agent)+'’s address changed. Approve the server in Team models and reconnect.';
   return '';
 }
 export const routingEvent='studio-models';
@@ -45,11 +46,11 @@ function catalogHints(options:ConfigChoice[],hints:Record<string,string>){
 }
 export function providers(agents:AgentStatus[],live:Record<string,ConnectInfo>,rows:Job[],_director:string):Provider[]{
   return agents.filter(a=>a.installed&&a.id!=='imported'&&a.auth!=='signed out'&&a.drivable!==false&&
-    (a.id!=='ollama'||a.auth==='configured'||!!live[a.id])).map(a=>{
+    (!isServer(a.id)||a.auth==='configured'||!!live[a.id])).map(a=>{
     const session=live[a.id];
     // A failed turn can still have a successful model handshake. Retain
     // that catalog for explicit overrides after restart. Live IDs win.
-    const known=a.id==='ollama'?[]:rows.filter(j=>j.spec.agent===a.id&&j.models?.length);
+    const known=isServer(a.id)?[]:rows.filter(j=>j.spec.agent===a.id&&j.models?.length);
     const recent=known.find(j=>j.outcome||j.status==='running'||j.session_model);
     const connected=!!session;
     const hints={...(session?session.model_hints:recent?.model_hints)};
@@ -117,7 +118,7 @@ function selected(role:string,route:Route,available:Provider[],access?:ProviderP
 }
 export function chooseModel(role:string,policy:Routing,available:Provider[],director:Selection,access?:ProviderPolicy):Route{
   // A private server should not silently opt a project into cloud routing.
-  const preference=policy[role]||policy.team||(director.agent==='ollama'?'director':'best');
+  const preference=policy[role]||policy.team||(isServer(director.agent)?'director':'best');
   const use=(route:Route)=>selected(role,route,available,access);
   if(preference==='director')return use({...director,reason:'Follow Director'});
   if(preference!=='best'){

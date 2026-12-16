@@ -2,14 +2,14 @@ import {useEffect,useRef,useState} from 'react';
 import {Icon,ICONS,tintFor} from './kit';
 import {Portrait} from './pixel';
 import {call} from './game';
-import {accountLabel,builtinNames,hostTool,loginCommand,ollamaTunnel,tunnelUrl,type ProviderSetup} from './providerSetup';
+import {accountLabel,builtinNames,hostTool,isServer,loginCommand,modelName,ollamaTunnel,tunnelUrl,type ProviderSetup} from './providerSetup';
 import type {ConnectInfo,ProbeResult} from './types';
 import type {Job} from './specialists';
 import {providerProof} from './providerProof';
 import './providers.css';
 export {accountLabel} from './providerSetup';
 
-type Props={setup:ProviderSetup;catalogs:Record<string,ConnectInfo>;busy:boolean;locked:boolean;
+type Props={setup:ProviderSetup;catalogs:Record<string,ConnectInfo>;busy:boolean;locked:(id:string)=>boolean;
   project?:number|null;jobs?:Job[];channels?:Record<string,{turn?:string}>;
   current:string;currentModel?:string;choose:(id:string,model:string)=>Promise<void>};
 export function Connections({setup:s,catalogs,busy,locked,current,currentModel,choose,project=null,jobs=[],channels={}}:Props){
@@ -56,7 +56,8 @@ export function Connections({setup:s,catalogs,busy,locked,current,currentModel,c
     }
     dialog.current?.close();
   },[s.open,s.automatic]);
-  useEffect(()=>{setUrl(s.server?.url||'')},[s.server?.url]);
+  const editing=isServer(details)?s.servers[details]:null;
+  useEffect(()=>{setUrl(editing?.url||'');setApiKey('')},[details,editing?.url]);
   useEffect(()=>{
     if(!s.open){setError('');setCopied('');setSshTarget('');setModels({});waiting.current=false;return}
     const panel=dialog.current?.querySelector('.provider-detail');
@@ -67,9 +68,9 @@ export function Connections({setup:s,catalogs,busy,locked,current,currentModel,c
     setError('');waiting.current=true;
     try{await call('provider_guide',{id})}catch(e){waiting.current=false;setError(String(e))}
   }
-  async function configure(value:string|null){
+  async function configure(id:string,value:string|null){
     setError('');setWorking(true);
-    try{await s.configure(value,apiKey.trim());setApiKey('');setModels(old=>({...old,ollama:''}))}
+    try{await s.configure(id,value,apiKey.trim());setApiKey('');setModels(old=>({...old,[id]:''}))}
     catch(e){setError(String(e))}finally{setWorking(false)}
   }
   function expand(id:string){setError('');setCopied('');setDetails(details===id?'':id)}
@@ -114,7 +115,9 @@ export function Connections({setup:s,catalogs,busy,locked,current,currentModel,c
       <div className="provider-scroll">
         {rows.map(({id,name,agent,link,info})=>{
           const tool=hostTool(id,agent);
-          const ollama=id==='ollama';
+          const server=isServer(id);
+          const saved=s.servers[id];
+          const blocked=locked(id);
           const login=loginCommand(id,agent);
           const missing=agent&&!agent.installed;
           const unavailable=!agent&&!s.scanning&&!preview;
@@ -122,15 +125,15 @@ export function Connections({setup:s,catalogs,busy,locked,current,currentModel,c
           const proof=providerProof(id,project,s.open?jobs:[],channels[id]?.turn,replies[id]);
           const tested=test?.id===id&&test.project===project?test:undefined;
           if(tested?.failed)proof.failure=tested.status;
-          const status=preview?'Demo':proof.failure?'Review turn':info?info.models.length?'Models listed':'Session open':unavailable?'Unavailable':link?.busy?'Connecting…':missing?'Not installed':ollama&&!s.server?'No server':link?.error?'Check setup':accountLabel(agent);
+          const status=preview?'Demo':proof.failure?'Review turn':info?info.models.length?'Models listed':'Session open':unavailable?'Unavailable':link?.busy?'Connecting…':missing?'Not installed':server&&!saved?'No server':link?.error?'Check setup':accountLabel(agent);
           const chosen=models[id]??(current===id?currentModel:'');
           const model=chosen&&info?.models.includes(chosen)?chosen:'';
-          const setup=missing||unavailable||ollama&&!s.server||agent?.auth==='signed out'||!!link?.error;
+          const setup=missing||unavailable||server&&!saved||agent?.auth==='signed out'||!!link?.error;
           const expanded=details===id;
           const panel='provider-details-'+id;
           const action=expanded?'Collapse':info?current===id?'Model':'Choose':preview?'Preview':
-            ollama&&!s.server&&!missing?'Add server':setup?'Set up':checking?'Details':'Connect';
-          const canConnect=!!agent&&!missing&&(!ollama||s.server)&&!info&&!checking;
+            server&&!saved&&!missing?'Add server':setup?'Set up':checking?'Details':'Connect';
+          const canConnect=!!agent&&!missing&&(!server||saved)&&!info&&!checking;
           const showCommand=!preview&&!info&&!checking&&login&&(unavailable||missing||agent?.auth==='signed out'||!!link?.error||agent?.auth==='unknown');
           const subtitle=tool===name?'Command line':tool;
           return <section key={id} data-ready={!!info&&!proof.failure} data-expanded={expanded} data-attention={!!proof.failure||!!link?.error||agent?.auth==='signed out'}>
@@ -162,10 +165,10 @@ export function Connections({setup:s,catalogs,busy,locked,current,currentModel,c
                   </>:<p>In Direct chat, choose {name} and your model, then send “Reply with exactly OK.” This uses your account quota and may incur a charge.</p>}
                 </details>}
               </div>}
-              {info&&<label>Director model<select aria-label={name+' Director model'} title={(model||info.current_model||'Provider default').replace(/^studio-ollama\//,'')} value={model} disabled={!!applying||working}
+              {info&&<label>Director model<select aria-label={name+' Director model'} title={modelName(model||info.current_model||'Provider default')} value={model} disabled={!!applying||working}
                 onChange={e=>setModels({...models,[id]:e.target.value})}>
-                <option value="">Provider default{info.current_model?' · '+info.current_model.replace(/^studio-ollama\//,''):''}</option>
-                {info.models.map(m=><option key={m} value={m}>{m.replace(/^studio-ollama\//,'')}</option>)}
+                <option value="">Provider default{info.current_model?' · '+modelName(info.current_model):''}</option>
+                {info.models.map(m=><option key={m} value={m}>{modelName(m)}</option>)}
               </select></label>}
               {info&&busy&&<p role="status">You can switch models when the Director finishes this turn.</p>}
               {!info&&checking&&!missing&&<p role="status">{link?.busy?'Requesting the model list from '+tool+'…':'Checking '+tool+' on this computer…'}</p>}
@@ -182,21 +185,22 @@ export function Connections({setup:s,catalogs,busy,locked,current,currentModel,c
               </div>}
               {!preview&&!info&&!showCommand&&!checking&&login&&agent&&<p>Select Connect to request the model list from {tool}.</p>}
               {!preview&&(id==='codex'||id==='claude')&&<p className="provider-privacy"><Icon d={ICONS.shield} size={15}/>Studio requests temporary sessions. Existing {name} chats stay untouched.</p>}
-              {ollama&&<>
-                <p>Choose a trusted Ollama or Magnitude server. Studio sends it project context. Use a coding model with tool support and at least 64K context.</p>
-                <form onSubmit={e=>{e.preventDefault();void configure(url.trim())}}>
-                  <input aria-label="Model server address" value={url} disabled={working||locked} placeholder="http://nas.local:11434" onChange={e=>setUrl(e.target.value)}/>
-                  <input aria-label="API key" type="password" autoComplete="off" value={apiKey} disabled={working||locked}
-                    placeholder={s.server?.keyed?'API key saved':'API key, if the server needs one'} onChange={e=>setApiKey(e.target.value)}/>
-                  <button className="deck-btn" disabled={scanning||locked||!url.trim()}>{working?'Checking…':'Find models'}</button>
-                  {s.server&&<button className="deck-btn" type="button" disabled={scanning||locked} onClick={()=>void configure(null)}>Forget</button>}
+              {server&&<>
+                <p>{id==='magnitude'?'Enter your Magnitude address and the API key from Magnitude Settings → Network access.':'Enter a trusted Ollama server.'} Studio sends it project context. Use a coding model with tool support.</p>
+                <form onSubmit={e=>{e.preventDefault();void configure(id,url.trim())}}>
+                  <input aria-label={name+' address'} value={url} disabled={working||blocked}
+                    placeholder={id==='magnitude'?'http://100.82.235.9:10100/inference/v1':'http://nas.local:11434'} onChange={e=>setUrl(e.target.value)}/>
+                  {id==='magnitude'&&<input aria-label="API key" type="password" autoComplete="off" value={apiKey} disabled={working||blocked}
+                    placeholder={saved?.keyed?'API key saved':'API key'} onChange={e=>setApiKey(e.target.value)}/>}
+                  <button className="deck-btn" disabled={scanning||blocked||!url.trim()}>{working?'Checking…':'Find models'}</button>
+                  {saved&&<button className="deck-btn" type="button" disabled={scanning||blocked} onClick={()=>void configure(id,null)}>Forget</button>}
                 </form>
-                {locked&&<p>Close the active model server sessions before changing servers.</p>}
-                {s.server&&<p>{s.server.models.length} models on {s.server.url} · {s.server.models.slice(0,4).join(', ')}</p>}
+                {blocked&&<p>Close the active {name} sessions before changing servers.</p>}
+                {saved&&<p>{saved.models.length} models on {saved.url} · {saved.models.slice(0,4).join(', ')}</p>}
               </>}
               {link?.error&&<p role="alert">{link.error}</p>}
               {error&&<p role="alert">{error}</p>}
-              {ollama&&<details className="tunnel-help">
+              {id==='ollama'&&<details className="tunnel-help">
                 <summary>Connect through SSH</summary>
                 <p>For Ollama listening on the server’s localhost port 11434, enter your SSH username and host. Enter passwords only in your terminal.</p>
                 <label>SSH destination<input autoComplete="off" spellCheck={false} value={sshTarget}
@@ -207,7 +211,7 @@ export function Connections({setup:s,catalogs,busy,locked,current,currentModel,c
                   {command(tunnel)}
                 </>}
                 <p>With the tunnel open, use {tunnelUrl} and select Find models.</p>
-                <button className="deck-btn" disabled={working||locked} onClick={()=>{setUrl(tunnelUrl);setError('')}}>Use tunnel address</button>
+                <button className="deck-btn" disabled={working||blocked} onClick={()=>{setUrl(tunnelUrl);setError('')}}>Use tunnel address</button>
               </details>}
               {(!missing&&!unavailable||info)&&<div className="provider-links">
                 {!preview&&<button className="deck-btn" onClick={()=>void guide(id)}>Setup guide ↗</button>}

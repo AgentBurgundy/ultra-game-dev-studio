@@ -259,7 +259,7 @@ fn resolve_command(opts: &ConnectOptions) -> Result<(String, Vec<String>), Strin
         "grok" => Ok(("grok".into(),vec!["agent".into(),"stdio".into()])),
         "gemini" if crate::detect::executable_name("gemini")==Some("agy") => Ok(("agy".into(),vec!["acp".into()])),
         "gemini" => Ok(("gemini".into(),vec!["--acp".into()])),
-        "deepseek"|"ollama" => Ok(("opencode".into(),vec!["acp".into()])),
+        "deepseek"|"ollama"|"magnitude" => Ok(("opencode".into(),vec!["acp".into()])),
         other => Err(format!("unknown agent: {other}")),
     }
 }
@@ -527,7 +527,7 @@ fn model_setting(settings: &Value) -> Option<&Value> {
 // default, a stale override or an interactive model switch cross providers.
 fn pin_models(models:&mut Vec<String>,server:Option<&crate::ollama::Server>,requested:Option<&str>,current:Option<&str>)->Result<String,String>{
     models.retain(|m|match server{
-        Some(s)=>m.strip_prefix(crate::ollama::PREFIX).is_some_and(|name|s.models.iter().any(|n|n==name)),
+        Some(s)=>m.strip_prefix(s.kind.prefix()).is_some_and(|name|s.models.iter().any(|n|n==name)),
         None=>m.starts_with("deepseek/")&&m.len()>"deepseek/".len()
     });
     let first=models.first().ok_or(if server.is_some(){
@@ -670,8 +670,8 @@ impl AcpManager {
     }
 
     pub async fn connect_specialist(&self,store:&Store,sink:Arc<dyn EventSink>,opts:ConnectOptions,unreal:Option<crate::unreal::background::Request>)->Result<ConnectInfo,String>{
-        let mut server=if opts.agent_id=="ollama" {
-            Some(store.ollama()?.ok_or("Add your model server in AI providers first.")?)
+        let mut server=if let Some(kind)=crate::ollama::Kind::from_agent(&opts.agent_id) {
+            Some(store.model_server(kind)?.ok_or_else(||format!("Add your {} server in AI providers first.",kind.name()))?)
         }else{None};
         crate::provider_policy::check(store,opts.project_id,&opts.agent_id,server.as_ref().map(|s|s.url.as_str()))?;
         // OpenCode reflects the configured Ollama model list. Refresh it
@@ -701,7 +701,7 @@ impl AcpManager {
         if builtin_adapter&&opts.agent_id=="codex" {
             provider_history::configure_codex(&mut command,&args);
         }
-        let opencode=matches!(opts.agent_id.as_str(),"deepseek"|"ollama");
+        let opencode=matches!(opts.agent_id.as_str(),"deepseek"|"ollama"|"magnitude");
         if sink.isolated_session().is_some() ||
             (opts.command_override.is_none() && (opencode||matches!(opts.agent_id.as_str(),"grok"|"gemini")) && std::path::Path::new(&opts.cwd).is_dir()) {
             command.current_dir(&opts.cwd);

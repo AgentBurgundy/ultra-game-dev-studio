@@ -9,6 +9,7 @@ import {
 } from './kit';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {accountLabel} from './Connections';
+import {isServer} from './providerSetup';
 import { choiceValues } from './types';
 import type { AgentStatus, ConnectInfo, ProbeState, Project } from './types';
 import type {Idea} from './gameIdeas';
@@ -295,7 +296,7 @@ export function AgentsPanel({
       {agents.map((a) => {
         const probe = probes[a.id];
         const checked = !!probe?.checked;
-        const setup=!a.installed||a.auth==='signed out'||(a.id==='ollama'&&a.auth!=='configured');
+        const setup=!a.installed||a.auth==='signed out'||(isServer(a.id)&&a.auth!=='configured');
         return (
           <article
             className="agentcard"
@@ -470,7 +471,7 @@ export function SessionBar({
       {conn.settings?.filter(s=>['thinkingEffort','contextWindow','permissionMode','mode','effort','thought_level','reasoning_effort'].includes(s.id)).map(s=>{
         const options=choiceValues(s.options);
         if(!options.length)return null;
-        const mode=s.id==='mode'&&['deepseek','ollama'].includes(conn.agent);
+        const mode=s.id==='mode'&&['deepseek','ollama','magnitude'].includes(conn.agent);
         const label=mode?'OpenCode agent':(s.id==='permissionMode'||s.id==='mode')?'Agent permissions':s.id==='contextWindow'?'Context':'Effort';
         return <Field key={s.id} label={label}>
           <select aria-label={label} title={current[s.id]??s.currentValue} value={current[s.id]??s.currentValue} onChange={e=>onConfig(s.id,e.target.value)}>
